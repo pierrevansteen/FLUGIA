@@ -1378,7 +1378,8 @@ def _cb_write(fn, *args):
 
 PLATFORM_URL_HINT = {"crunchbase": "https://www.crunchbase.com/organization/…", "alternativeto": "https://alternativeto.net/software/…/about/",
                      "aiagentsdirectory": "https://aiagentsdirectory.com/agent/… (page publique)",
-                     "producthunt": "https://www.producthunt.com/products/… (après le lancement)"}
+                     "producthunt": "https://www.producthunt.com/products/… (après le lancement)",
+                     "aiagentsinfo": "https://www.aiagentsinfo.com/directory/…"}
 
 
 def ph_launch_settings(p: dict):
@@ -1440,6 +1441,16 @@ def platform_settings(platform: str, p: dict):
 
     if platform == "producthunt":
         ph_launch_settings(p)
+    if not fields:  # fiche lue automatiquement chaque nuit : pas de liste à cocher
+        auto = {r["champ"]: r["valeur"] for r in load_crunchbase(DB_URL)["current"] if r["champ"].startswith(f"annuaire.{platform}.")}
+        if auto:
+            labels = {k: v[0].split(" : ", 1)[-1] for k, v in cb.FIELDS.items()}
+            st.caption("Relevé automatique de la fiche (chaque nuit) : " + " · ".join(
+                f"{labels.get(k, k)} : {v}" for k, v in sorted(auto.items())))
+        else:
+            st.caption("La fiche est lue automatiquement chaque nuit (champs manquants, logo, prix affiché) ; "
+                       "premier relevé lors de la prochaine collecte.")
+        return
     present = p.get(f"{platform}_fiche")
     done = set(filter(None, (present or "").split(",")))
     with st.form(f"{platform}_fiche_form", border=False):
@@ -1461,7 +1472,7 @@ def crunchbase_settings():
     data = load_crunchbase(DB_URL)
     p = data["params"]
     section("Veille des annuaires", "Les fiches se mettent à jour à la main ; ces réglages déclenchent les alertes "
-                                    "« Crunchbase », « AlternativeTo », « AI Agents Directory » et « Product Hunt » de la vue d'ensemble.")
+                                    "« Crunchbase », « AlternativeTo », « AI Agents Directory », « AI Agents Info » et « Product Hunt » de la vue d'ensemble.")
     tabs = st.tabs([conf["nom"] for conf in cb.PLATFORMS.values()])
     for tab, platform in zip(tabs, cb.PLATFORMS):
         with tab:
