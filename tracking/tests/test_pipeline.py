@@ -208,3 +208,23 @@ def test_producthunt_launch_alerts(tmp_path):
     keys = ph()
     assert any(k.startswith("producthunt_lancement:suite:") for k in keys)
     assert any(k.startswith("producthunt_revue:") or k.startswith("producthunt_fiche:") for k in keys)
+
+
+def test_aiagentsinfo_listing_alerts(tmp_path):
+    from flugia_tracking import crunchbase
+
+    listing = ('<title>FLUGIA · AI Agents Info</title><p>Community submitted</p><h2>Complete your listing</h2>'
+               '<p>Screenshots<span>Missing</span></p><p>Demo video<span>Missing</span></p><p>Pricing<span>On file</span></p>'
+               '<p>Use cases<span>Missing</span></p><p>Links<span>On file</span></p><p>Free trial · starting at €49/mo</p>')
+    url = "https://www.aiagentsinfo.com/directory/flugia"
+    pages = {"/": "<title>FLUGIA</title>", "/pricing-flugia/": "<p>59 €</p><p>99 €</p>"}
+    fetch = lambda u: listing if u == url else pages[u.replace(crunchbase.SITE, "")]  # noqa: E731
+    db = DB(f"sqlite:///{tmp_path / 'i.db'}")
+    as_of = seed(db)
+    snap = kpis.compute(db, as_of)
+    crunchbase.set_param(db, "aiagentsinfo_url", url)
+    crunchbase.set_param(db, "aiagentsinfo_maj", as_of.isoformat())
+    crunchbase.watch_site(db, fetch)
+    keys = sorted(a.key for a in alerts.evaluate(snap, None, db) if a.key.startswith("aiagentsinfo_"))
+    assert keys == ["aiagentsinfo_manque:captures", "aiagentsinfo_manque:cas_usage", "aiagentsinfo_manque:logo",
+                    "aiagentsinfo_manque:video", "aiagentsinfo_prix:49"]
