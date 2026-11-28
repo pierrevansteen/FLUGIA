@@ -1,5 +1,5 @@
-"""Veille des annuaires (sans API) : signale quand les fiches FLUGIA sur Crunchbase, AlternativeTo, AI Agents Directory et
-Product Hunt doivent être mises à jour ou complétées, et prépare le lancement Product Hunt.
+"""Veille des annuaires (sans API) : signale quand les fiches FLUGIA sur Crunchbase, AlternativeTo, AI Agents Directory,
+AI Agents Info et Product Hunt doivent être mises à jour ou complétées, et prépare le lancement Product Hunt.
 
 Ces sites ne permettent pas de modifier une fiche par programme et bloquent la lecture automatique de leurs pages :
 les alertes indiquent quoi corriger, la mise à jour se fait à la main.
@@ -41,6 +41,14 @@ FIELDS = {
     "annuaire.aiagentsdirectory.statut": ("AI Agents Directory : fiche publique", "info", ""),
     "annuaire.aiagentsdirectory.avis": ("AI Agents Directory : nombre d'avis", "info", ""),
     "annuaire.aiagentsdirectory.note": ("AI Agents Directory : note moyenne", "info", ""),
+    "annuaire.aiagentsinfo.statut": ("AI Agents Info : fiche publique", "info", ""),
+    "annuaire.aiagentsinfo.logo": ("AI Agents Info : logo", "info", ""),
+    "annuaire.aiagentsinfo.captures": ("AI Agents Info : captures d'écran", "info", ""),
+    "annuaire.aiagentsinfo.video": ("AI Agents Info : vidéo de démo", "info", ""),
+    "annuaire.aiagentsinfo.tarifs": ("AI Agents Info : prix", "info", ""),
+    "annuaire.aiagentsinfo.cas_usage": ("AI Agents Info : cas d'usage", "info", ""),
+    "annuaire.aiagentsinfo.liens": ("AI Agents Info : liens sociaux", "info", ""),
+    "annuaire.aiagentsinfo.prix": ("AI Agents Info : prix de départ affiché (€)", "info", ""),
 }
 
 EVENT_TYPES = ["Levée de fonds", "Nouvelle offre ou nouveau produit", "Effectif (recrutements, départs)", "Partenariat",
@@ -173,8 +181,21 @@ PLATFORMS = {
                     "revue": "tagline, description, galerie, offre, makers et liens",
                     "pourquoi": "la fiche reste consultée et référencée longtemps après le lancement",
                     "complet": "Une fiche complète convertit mieux les visiteurs qui arrivent de Product Hunt."},
+    "aiagentsinfo": {"nom": "AI Agents Info", "fields": {}, "presse": False,
+                     "revue": "accroche, description, prix, cas d'usage, captures et liens",
+                     "pourquoi": "l'annuaire est lu par les assistants IA et repris dans leurs réponses",
+                     "complet": ""},
 }
-SITE_ACTIONS = {"alternativeto": AT_SITE_ACTIONS, "aiagentsdirectory": AAD_SITE_ACTIONS, "producthunt": PH_SITE_ACTIONS}
+AAI_SITE_ACTIONS = {
+    "accueil.titre": "Mettre à jour l'accroche de la fiche via « Claim / update this listing ».",
+    "accueil.description": "Aligner la description de la fiche via « Claim / update this listing ».",
+    "accueil.accroche": "Vérifier que l'accroche de la fiche reflète toujours le positionnement.",
+    "offre.co_workers": "Mettre à jour la description et les cas d'usage via « Claim / update this listing ».",
+    "tarifs.prix": "Mettre à jour le prix de départ via « Claim / update this listing ».",
+    "reseaux": "Mettre à jour les liens sociaux via « Claim / update this listing ».",
+}
+SITE_ACTIONS = {"alternativeto": AT_SITE_ACTIONS, "aiagentsdirectory": AAD_SITE_ACTIONS, "producthunt": PH_SITE_ACTIONS,
+                "aiagentsinfo": AAI_SITE_ACTIONS}
 
 
 def _cfg() -> dict:
@@ -227,27 +248,55 @@ def parse_pricing(page: str) -> dict[str, str]:
     return {"tarifs.prix": ", ".join(prices)}
 
 
+AAI_CHECKS = {  # libellé sur la fiche AI Agents Info -> (clé, libellé FR, priorité)
+    "Screenshots": ("captures", "Captures d'écran", "moyenne"),
+    "Demo video": ("video", "Vidéo de démo", "info"),
+    "Pricing": ("tarifs", "Prix", "moyenne"),
+    "Use cases": ("cas_usage", "Cas d'usage", "info"),
+    "Links": ("liens", "Liens sociaux", "info"),
+}
+
+
+def parse_aai_listing(page: str) -> dict[str, str]:
+    """Fiche publique AI Agents Info : l'annuaire affiche lui-même les champs manquants (« Complete your listing »)."""
+    pre = "annuaire.aiagentsinfo."
+    if not page or re.search(r"<title>[^<]*(Not Found|404)", page, re.I):
+        return {pre + "statut": "non publiée"}
+    text = _text(re.sub(r"<script.*?</script>|<style.*?</style>", " ", page, flags=re.S | re.I))
+    out = {pre + "statut": "publiée", pre + "logo": "oui" if re.search(r"/logos/makers/flugia", page) else "non"}
+    for label, (key, _l, _s) in AAI_CHECKS.items():
+        m = re.search(rf"{re.escape(label)}\s+(Missing|On file)", text)
+        if m:
+            out[pre + key] = "manquant" if m.group(1) == "Missing" else "présent"
+    price = re.search(r"starting at\s*€\s?([\d.,]+)", text)
+    if price:
+        out[pre + "prix"] = price.group(1).replace(",", ".")
+    return out
+
+
 def _get(url: str) -> str:
     resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0 (FLUGIA-tracking/1.0)"}, timeout=30)
     return resp.text if resp.status_code < 500 else ""
 
 
-def snapshot_site(fetch=None, aad_url: str | None = None) -> dict[str, str]:
+def snapshot_site(fetch=None, aad_url: str | None = None, aai_url: str | None = None) -> dict[str, str]:
     fetch = fetch or _get
     out = parse_home(fetch(SITE + PAGES["accueil"]))
     out.update(parse_pricing(fetch(SITE + PAGES["tarifs"])))
-    if aad_url:
-        try:
-            out.update(parse_aad_listing(fetch(aad_url)))
-        except Exception:  # noqa: BLE001  (annuaire injoignable : on garde le relevé précédent)
-            pass
+    for listing_url, parser in ((aad_url, parse_aad_listing), (aai_url, parse_aai_listing)):
+        if listing_url:
+            try:
+                out.update(parser(fetch(listing_url)))
+            except Exception:  # noqa: BLE001  (annuaire injoignable : on garde le relevé précédent)
+                pass
     return {k: v for k, v in out.items() if v}  # un champ vide = page modifiée ou erreur de lecture : on ne conclut rien
 
 
 def watch_site(db, fetch=None, now: datetime | None = None) -> list[dict]:
     """Relève le site, enregistre les changements par rapport au relevé précédent. Premier passage : simple référence."""
     now = now or datetime.now(timezone.utc)
-    current = snapshot_site(fetch, params(db).get("aiagentsdirectory_url"))
+    p = params(db)
+    current = snapshot_site(fetch, p.get("aiagentsdirectory_url"), p.get("aiagentsinfo_url"))
     previous = {r["champ"]: r["valeur"] for r in db.query("SELECT champ, valeur FROM veille_site")}
     changes = []
     for champ, valeur in current.items():
@@ -403,7 +452,9 @@ def platform_alerts(db, snapshot: dict, as_of: date, platform: str) -> list:
 
     # 4. Informations manquantes sur la fiche (liste cochée dans Paramétrages)
     present = p.get(f"{platform}_fiche")
-    if present is None and url:
+    if not conf["fields"]:  # fiche lue automatiquement (AI Agents Info) : pas de liste à cocher
+        pass
+    elif present is None and url:
         out.append(Alert(
             key=f"{platform}_fiche:liste", etape="Visibilité", severite="info",
             titre=f"{nom} : indiquer ce qui figure déjà sur la fiche",
@@ -435,6 +486,8 @@ def platform_alerts(db, snapshot: dict, as_of: date, platform: str) -> list:
             ))
     if platform == "aiagentsdirectory":
         out.extend(_aad_alerts(db, as_of, url, latest))
+    if platform == "aiagentsinfo":
+        out.extend(_aai_alerts(db, url))
     if platform != "crunchbase":  # seuls les événements qui changent la description du produit ; « Fait » les masque définitivement
         recent = (as_of - timedelta(days=180)).isoformat()
         for e in events(db):
@@ -558,6 +611,43 @@ def _ph_launch_alerts(p: dict, as_of: date, cfg: dict) -> tuple[list, bool]:
             action=steps.get(days_to, "Relire la fiche, finaliser la galerie et l'offre, confirmer la liste des soutiens."),
         ))
     return out, False
+
+
+def _aai_alerts(db, url: str) -> list:
+    """AI Agents Info : champs signalés manquants par l'annuaire, logo, prix affiché différent des tarifs du site (relevés automatiques)."""
+    from .alerts import Alert
+
+    try:
+        cur = {r["champ"]: r["valeur"] for r in db.query("SELECT champ, valeur FROM veille_site WHERE champ LIKE 'annuaire.%' OR champ = 'tarifs.prix'")}
+    except Exception:
+        cur = {}
+    pre, out = "annuaire.aiagentsinfo.", []
+    how = f"Remplir le formulaire « Claim / update this listing » de la fiche{f' ({url})' if url else ''} : il est envoyé par e-mail " \
+          "à l'équipe de l'annuaire, sans compte. L'alerte disparaît d'elle-même quand l'information apparaît sur la fiche."
+    if cur.get(pre + "statut") == "non publiée":
+        out.append(Alert(key="aiagentsinfo_statut:absente", etape="Visibilité", severite="moyenne",
+                         titre="AI Agents Info : la fiche FLUGIA n'est plus en ligne",
+                         detail="La page de la fiche ne répond plus lors du dernier relevé.",
+                         action="Vérifier l'adresse dans Paramétrages, sinon soumettre à nouveau FLUGIA (gratuit, sans compte)."))
+        return out
+    for _label, (key, lbl, sev) in AAI_CHECKS.items():
+        if cur.get(pre + key) == "manquant":
+            out.append(Alert(key=f"aiagentsinfo_manque:{key}", etape="Visibilité", severite=sev,
+                             titre=f"AI Agents Info : information à ajouter sur la fiche ({_lower(lbl)})",
+                             detail="L'annuaire signale ce champ comme manquant ; il sert aux filtres et aux réponses des assistants IA.",
+                             action=how))
+    if cur.get(pre + "logo") == "non":
+        out.append(Alert(key="aiagentsinfo_manque:logo", etape="Visibilité", severite="info",
+                         titre="AI Agents Info : logo à ajouter sur la fiche",
+                         detail="La fiche affiche une simple initiale à la place du logo.", action=how))
+    shown, site = cur.get(pre + "prix"), cur.get("tarifs.prix")
+    if shown and site:
+        site_prices = {p_.replace(",", ".").rstrip("€").strip() for p_ in site.split(", ")}
+        if shown not in site_prices and shown.rstrip("0").rstrip(".") not in {x.rstrip("0").rstrip(".") for x in site_prices}:
+            out.append(Alert(key=f"aiagentsinfo_prix:{shown}", etape="Visibilité", severite="moyenne",
+                             titre=f"AI Agents Info : prix affiché (€{shown}) absent des tarifs de flugia.com",
+                             detail=f"Tarifs relevés sur le site : {site}.", action=how))
+    return out
 
 
 def _aad_alerts(db, as_of: date, url: str, latest_changes: dict) -> list:
