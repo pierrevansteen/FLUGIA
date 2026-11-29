@@ -209,7 +209,7 @@ def ratio(a, b, mult=100):
 
 
 def resample(df: pd.DataFrame, by: str | None = None, how: str = "sum") -> pd.DataFrame:
-    rule = {"Jour": "D", "Semaine": "W-MON", "Mois": "MS"}[GRAN]
+    rule = {"Jour": "D", "Semaine": "W-MON", "Mois": "MS"}.get(GRAN, "D")
     keys = [pd.Grouper(key="day", freq=rule, label="left", closed="left")] + ([by] if by else [])
     return df.groupby(keys)["value"].agg(how).reset_index()
 
@@ -307,8 +307,8 @@ def delta_html(cur, prev, good_up=True, points=False):
     return f'<span class="fl-delta {d["tone"]}">{arrow}{esc(d["text"])}</span>'
 
 
-def kpi_cards(items: list[dict]):
-    """items : {titre, valeur, cur, prev, good_up, points, aide, objectif}"""
+def kpi_cards(items: list[dict], hero: bool = False):
+    """items : {titre, valeur, cur, prev, good_up, points, aide}. hero=True : bandeau des chiffres clés en tête de page."""
     cells = []
     for it in items:
         sub = it.get("aide") or ""
@@ -317,12 +317,27 @@ def kpi_cards(items: list[dict]):
             f'<div class="d">{delta_html(it.get("cur"), it.get("prev"), it.get("good_up", True), it.get("points", False))}'
             f'{"<span class=cmp>" + esc(COMPARE_TXT) + "</span>" if COMPARE_ON and it.get("cur") is not None else ""}</div>'
             + (f'<div class="s">{esc(sub)}</div>' if sub else "") + "</div>")
-    st.markdown(f'<div class="fl-kpis">{"".join(cells)}</div>', unsafe_allow_html=True)
+    if hero:
+        st.markdown(f'<div class="fl-hero"><div class="fl-hero-label">Chiffres clés · {esc(fmt_period(start, end))}</div>'
+                    f'<div class="fl-kpis">{"".join(cells)}</div></div>', unsafe_allow_html=True)
+    else:
+        st.markdown(f'<div class="fl-kpis">{"".join(cells)}</div>', unsafe_allow_html=True)
 
 
-def section(title: str, caption: str | None = None):
-    st.markdown(f'<div class="fl-section"><h3>{esc(title)}</h3>' + (f"<p>{esc(caption)}</p>" if caption else "") + "</div>",
-                unsafe_allow_html=True)
+SEC = {"n": 0, "color": "#4361EE", "flat": False}  # numérotation des sections de la page en cours
+
+
+def section(title: str, caption: str | None = None, numbered: bool = True):
+    """Titre de section : numéro dans la couleur de l'étape, filet de séparation, sous-titre."""
+    num, cls = "", "fl-section"
+    if SEC["flat"]:  # première section d'un onglet : pas de filet juste sous les onglets
+        cls += " first"
+        SEC["flat"] = False
+    if numbered:
+        SEC["n"] += 1
+        num = f'<span class="num" style="--c:{SEC["color"]}">{SEC["n"]:02d}</span>'
+    st.markdown(f'<div class="{cls}">{num}<div><h3>{esc(title)}</h3>' + (f"<p>{esc(caption)}</p>" if caption else "")
+                + "</div></div>", unsafe_allow_html=True)
 
 
 def empty(msg: str):
@@ -331,6 +346,7 @@ def empty(msg: str):
 
 def page_header(stage: str, title: str, question: str):
     color = STAGE_COLORS.get(stage, C["cta"])
+    SEC.update(n=0, color=color)
     st.markdown(f'<div class="fl-head"><span class="fl-chip" style="--c:{color}">{esc(stage)}</span>'
                 f'<h1>{esc(title)}</h1><p>{esc(question)}</p></div>', unsafe_allow_html=True)
 
@@ -382,10 +398,28 @@ st.markdown(
     .fl-dot {{ width: .5rem; height: .5rem; border-radius: 50%; background: #34C759; display: inline-block; }}
     .fl-dot.warn {{ background: #FF9F0A; }}
 
-    /* Sections */
-    .fl-section {{ margin: 2.2rem 0 .7rem; }}
-    .fl-section h3 {{ font-size: 1.12rem; font-weight: 700; color: #3F3F3F; letter-spacing: -0.01em; margin: 0; padding: 0; }}
-    .fl-section p {{ font-size: .86rem; color: #6B7280; margin: .2rem 0 0; }}
+    /* Sections : numéro, filet, titre */
+    .fl-section {{ display: flex; gap: 14px; align-items: flex-start; margin: 2.6rem 0 1rem; padding-top: 1.3rem; border-top: 1px solid #E5EAF1; }}
+    .fl-section.first {{ border-top: 0; padding-top: 0; margin-top: 1rem; }}
+    .fl-section .num {{ flex: none; font-size: .78rem; font-weight: 700; color: var(--c); background: color-mix(in srgb, var(--c) 10%, white);
+        border-radius: 8px; padding: 4px 8px; margin-top: 2px; font-variant-numeric: tabular-nums; }}
+    .fl-section h3 {{ font-size: 1.2rem; font-weight: 700; color: #3F3F3F; letter-spacing: -0.01em; margin: 0; padding: 0; }}
+    .fl-section p {{ font-size: .86rem; color: #6B7280; margin: .25rem 0 0; }}
+
+    /* Bandeau des chiffres clés (premier bloc de chaque page) */
+    .fl-hero {{ background: linear-gradient(135deg, #1334CB 0%, #4361EE 55%, #4CC9F0 120%); border-radius: 22px; padding: 18px 18px 18px;
+        box-shadow: 0 10px 30px rgba(67,97,238,0.22); margin: .2rem 0 .4rem; }}
+    .fl-hero-label {{ color: rgba(255,255,255,0.85); font-size: .74rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+        margin: 0 0 12px 4px; }}
+    .fl-hero .fl-kpi {{ background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.22); box-shadow: none; }}
+    .fl-hero .fl-kpi .t, .fl-hero .fl-kpi .s, .fl-hero .cmp {{ color: rgba(255,255,255,0.82); }}
+    .fl-hero .fl-kpi .v {{ color: #fff; font-size: 2rem; }}
+    .fl-hero .fl-delta.good {{ color: #B9F6CA; }} .fl-hero .fl-delta.bad {{ color: #FFD1D1; }} .fl-hero .fl-delta.flat {{ color: rgba(255,255,255,0.8); }}
+    .fl-hero-panel {{ background: linear-gradient(135deg, #1334CB 0%, #4361EE 55%, #4CC9F0 120%); border-radius: 24px; padding: 16px;
+        box-shadow: 0 10px 30px rgba(67,97,238,0.22); }}
+    .fl-hero-panel .fl-step {{ border: 0; }}
+    .fl-hero-panel .fl-conv b, .fl-hero-panel .fl-conv small, .fl-hero-panel .fl-conv .arrow {{ color: #fff; }}
+    .fl-hero-panel .fl-conv .fl-delta.good {{ color: #B9F6CA; }} .fl-hero-panel .fl-conv .fl-delta.bad {{ color: #FFD1D1; }}
     .fl-empty {{ border: 1px dashed #DCE3EC; border-radius: 14px; padding: 18px 20px; color: #6B7280; font-size: .9rem; background: #FBFCFE; }}
 
     /* Cartes indicateurs */
@@ -459,7 +493,6 @@ def p_visibilite(): page_visibilite()
 def p_interet(): page_interet()
 def p_conversion(): page_conversion()
 def p_retention(): page_retention()
-def p_geo(): page_geo()
 def p_explorer(): page_explorer()
 def p_parametres(): page_parametres()
 
@@ -470,7 +503,6 @@ nav = st.navigation([
     st.Page(p_interet, title="Intérêt", url_path="interet"),
     st.Page(p_conversion, title="Conversion", url_path="conversion"),
     st.Page(p_retention, title="Rétention", url_path="retention"),
-    st.Page(p_geo, title="GEO", url_path="geo"),
     st.Page(p_explorer, title="Explorer", url_path="explorer"),
     st.Page(p_parametres, title="Paramétrages", url_path="parametrages"),
 ], position="top")
@@ -482,7 +514,9 @@ COMPARES = ["Période précédente", "Même période l'an dernier", "Aucune comp
 ss = st.session_state
 ss.setdefault("f_preset", "30 derniers jours")
 ss.setdefault("f_compare", "Période précédente")
-ss.setdefault("f_gran", "Auto")
+GRANS = ["Auto", "Jour", "Semaine", "Mois"]
+if ss.get("f_gran") not in GRANS:  # valeur invalide (ancienne version, libellé) : retour à l'automatique
+    ss["f_gran"] = "Auto"
 ss.setdefault("f_custom", (last_day - timedelta(days=29), last_day))
 for f in FAMILIES:
     ss.setdefault(f"ch_{f}", True)
@@ -510,12 +544,12 @@ days_n = (end - start).days + 1
 GRAN = ss["f_gran"] if ss["f_gran"] != "Auto" else ("Jour" if days_n <= 31 else "Semaine" if days_n <= 180 else "Mois")
 chosen = [f for f in FAMILIES if ss.get(f"ch_{f}", True)]
 
-bar = st.columns([3.8, 2.1, 1.5, 2.6], gap="small", vertical_alignment="bottom")
+bar = st.columns([3.8, 2.2, 1.7, 2.3], gap="small", vertical_alignment="bottom")
 with bar[0]:
     st.markdown('<div class="fl-filterlabel">Période</div>', unsafe_allow_html=True)
     cmp_lbl = f"{brand.day(pstart.date())} – {brand.day(pend.date(), pstart.year != end.year)}"
     with st.popover(f"📅  {fmt_period(start, end)}" + (f"  ·  vs {cmp_lbl}" if COMPARE_ON else ""),
-                    use_container_width=True):
+                    width="stretch"):
         c1_, c2_ = st.columns([1, 1.3])
         c1_.radio("Plage de dates", PRESETS, key="f_preset", on_change=_preset_changed)
         with c2_:
@@ -526,33 +560,18 @@ with bar[1]:
     st.markdown('<div class="fl-filterlabel">Canaux</div>', unsafe_allow_html=True)
     ch_label = "Tous les canaux" if len(chosen) == len(FAMILIES) else (
         "Aucun canal" if not chosen else f"{len(chosen)} canaux sur {len(FAMILIES)}")
-    with st.popover(f"◎  {ch_label}", use_container_width=True):
+    with st.popover(f"◎  {ch_label}", width="stretch"):
         b1, b2 = st.columns(2)
-        b1.button("Tout sélectionner", on_click=_all_channels, args=(True,), type="tertiary", use_container_width=True)
-        b2.button("Tout désélectionner", on_click=_all_channels, args=(False,), type="tertiary", use_container_width=True)
+        b1.button("Tout sélectionner", on_click=_all_channels, args=(True,), type="tertiary", width="stretch")
+        b2.button("Tout désélectionner", on_click=_all_channels, args=(False,), type="tertiary", width="stretch")
         for f in FAMILIES:
             st.checkbox(fam_label(f), key=f"ch_{f}")
         st.caption("Les données sans canal (démos, comportement Clarity, facturation) restent toujours affichées.")
 with bar[2]:
     st.markdown('<div class="fl-filterlabel">Afficher par</div>', unsafe_allow_html=True)
-    st.selectbox("Afficher par", ["Auto", "Jour", "Semaine", "Mois"], key="f_gran", label_visibility="collapsed",
-                 format_func=lambda g: f"Auto ({GRAN.lower()})" if g == "Auto" else g)
-with bar[3]:
-    latest_run = pd.to_datetime(runs["run_at"].max(), utc=True) if not runs.empty else None
-    age_h = (datetime.now(timezone.utc) - latest_run).total_seconds() / 3600 if latest_run is not None else None
-    failing = []
-    if not runs.empty:
-        last_runs = runs.sort_values("run_at").groupby("collector").tail(1)
-        failing = list(last_runs[last_runs["status"] == "erreur"]["collector"])
-    warn = failing or age_h is None or age_h > 30
-    status = ("Données à jour" if not warn else "Données à vérifier") + (
-        f" · il y a {brand.num(age_h, 0)} h" if age_h is not None else "") + (f" · {len(failing)} source(s) en erreur" if failing else "")
-    s1, s2 = st.columns([4, 1], vertical_alignment="center")
-    s1.markdown(f'<div class="fl-status"><span class="fl-dot {"warn" if warn else ""}"></span>{esc(status)}</div>', unsafe_allow_html=True)
-    if s2.button("", icon=":material/refresh:", help="Actualiser les données", type="tertiary"):
-        st.cache_data.clear()
-        st.rerun()
-
+    st.selectbox("Afficher par", GRANS, key="f_gran", label_visibility="collapsed",
+                 format_func=lambda g: "Automatique" if g == "Auto" else g,
+                 help="Automatique : par jour jusqu'à 31 jours, par semaine jusqu'à 6 mois, par mois au-delà.")
 if not chosen:
     st.warning("Aucun canal sélectionné : tous les canaux sont affichés.", icon=":material/info:")
     chosen = FAMILIES
@@ -719,7 +738,8 @@ def page_accueil():
             dec = 2 if (r_c or 0) < 10 else 1
             parts.append(f'<div class="fl-conv"><span class="arrow">→</span><b>{brand.pct(r_c, dec) if r_c is not None else "—"}</b>'
                          f'<small>{conv_labels[i]}</small>{delta_html(r_c, r_p, points=True) if r_c is not None else ""}</div>')
-    st.markdown(f'<div class="fl-funnel">{"".join(parts)}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="fl-hero-panel"><div class="fl-hero-label">Tunnel · {esc(fmt_period(start, end))}</div>'
+                f'<div class="fl-funnel">{"".join(parts)}</div></div>', unsafe_allow_html=True)
 
     behind = {s: r for s, r in attain.items() if r < 100}
     if behind:
@@ -803,7 +823,7 @@ def geo_block(context: str):
             fig.update_layout(title=dict(text="Marques citées dans les réponses IA (dernière mesure)", font=dict(size=13, color="#3F3F3F"), x=0))
             st.plotly_chart(style(fig, 70 + 30 * len(sov), legend=False).update_xaxes(tickformat=",d", rangemode="tozero")
                             .update_yaxes(type="category", tickmode="linear", ticksuffix="  ").update_layout(hovermode="closest", margin=dict(t=36)),
-                            use_container_width=True)
+                            width="stretch")
         else:
             ai = cur[cur["metric"] == "ai_sessions"]
             if ai.empty:
@@ -811,7 +831,7 @@ def geo_block(context: str):
             else:
                 fig = px.line(resample(ai), x="day", y="value", markers=True, color_discrete_sequence=["#7B61FF"])
                 fig.update_layout(title=dict(text="Évolution des visites venant des IA", font=dict(size=13, color="#3F3F3F"), x=0))
-                st.plotly_chart(style(fig, 260, legend=False).update_layout(margin=dict(t=36)), use_container_width=True)
+                st.plotly_chart(style(fig, 260, legend=False).update_layout(margin=dict(t=36)), width="stretch")
 
 
 def page_visibilite():
@@ -822,7 +842,7 @@ def page_visibilite():
     paid_imp_c = tot(cur[cur["channel"].isin(["google_ads", "meta_ads", "linkedin_ads"])], "impressions")
     paid_imp_p = tot(prev[prev["channel"].isin(["google_ads", "meta_ads", "linkedin_ads"])], "impressions")
     budget = objective("budget_pub")
-    kpi_cards([
+    kpi_cards(hero=True, items=[
         {"titre": "Vues (tous canaux)", "valeur": brand.num(v_c, 0), "cur": v_c, "prev": v_p,
          "aide": f"Objectif : {brand.num(objective('impressions'), 0)}" if objective("impressions") else None},
         {"titre": "Clics", "valeur": brand.num(clicks_c, 0), "cur": clicks_c, "prev": clicks_p},
@@ -845,13 +865,13 @@ def page_visibilite():
             share = vis.groupby("famille")["value"].sum().reset_index()
             share["famille"] = share["famille"].map(fam_label)
             st.plotly_chart(donut(share, "famille", "value", {fam_label(k): v for k, v in FAMILY_COLORS.items()}, center=brand.num(v_c, 0)),
-                            use_container_width=True)
+                            width="stretch")
     with r:
         if not vis.empty:
             t = resample(vis.assign(famille=vis["famille"].map(fam_label)), "famille")
             fig = px.line(t, x="day", y="value", color="famille", markers=True,
                           color_discrete_map={fam_label(k): v for k, v in FAMILY_COLORS.items()}, labels={"famille": ""})
-            st.plotly_chart(style(fig, 300), use_container_width=True)
+            st.plotly_chart(style(fig, 300), width="stretch")
 
     section("GEO : présence dans les réponses des IA")
     geo_block("visibilite")
@@ -871,7 +891,7 @@ def page_visibilite():
         vt = numeric(pd.DataFrame(rows)).sort_values("Vues", ascending=False)
         vt = dash(vt, {"Clics": lambda v: brand.num(v, 0), "Taux de clic": lambda v: brand.pct(v, 2), "Dépenses": brand.eur,
                        "Coût / 1 000 vues": lambda v: f"{brand.num(v, 2)} €"})
-        st.dataframe(vt, hide_index=True, use_container_width=True,
+        st.dataframe(vt, hide_index=True, width="stretch",
                      column_config={
                          "Vues": st.column_config.ProgressColumn("Vues", format="%d", min_value=0, max_value=float(max(r_["Vues"] for r_ in rows))),
                          "Évolution": st.column_config.NumberColumn(f"Évolution ({COMPARE_TXT})", format="%+.0f %%"),
@@ -882,10 +902,10 @@ def page_visibilite():
         l, r = st.columns([1, 1.6], gap="medium")
         with l:
             sh = sp.groupby("canal")["value"].sum().reset_index()
-            st.plotly_chart(donut(sh, "canal", "value", AD_COLORS, center=brand.eur(spend_c)), use_container_width=True)
+            st.plotly_chart(donut(sh, "canal", "value", AD_COLORS, center=brand.eur(spend_c)), width="stretch")
         with r:
             fig = px.bar(resample(sp, "canal"), x="day", y="value", color="canal", color_discrete_map=AD_COLORS, labels={"canal": ""})
-            st.plotly_chart(style(fig, 300, money=True), use_container_width=True)
+            st.plotly_chart(style(fig, 300, money=True), width="stretch")
 
 
 # ------------------------------------------------------------------ 3. Intérêt
@@ -903,7 +923,7 @@ def page_interet():
     ]
     if tot(cur, "visitors"):
         items.insert(1, {"titre": "Visiteurs", "valeur": brand.num(tot(cur, "visitors"), 0), "cur": tot(cur, "visitors"), "prev": tot(prev, "visitors")})
-    kpi_cards(items)
+    kpi_cards(items, hero=True)
 
     section("D'où viennent les visites", "Répartition par source et tendance du trafic.")
     s = cur[cur["metric"] == "sessions"]
@@ -913,7 +933,7 @@ def page_interet():
     else:
         with l:
             sh = s.assign(source=s["channel"].map(lambda c: label(c).replace("Site · ", ""))).groupby("source")["value"].sum().reset_index()
-            st.plotly_chart(donut(sh, "source", "value", center=brand.num(s_c, 0)), use_container_width=True)
+            st.plotly_chart(donut(sh, "source", "value", center=brand.num(s_c, 0)), width="stretch")
         with r:
             t = resample(s)
             tp = resample(prev[prev["metric"] == "sessions"]) if COMPARE_ON else pd.DataFrame()
@@ -922,7 +942,7 @@ def page_interet():
                 shift = start - pstart
                 fig.add_trace(go.Scatter(x=tp["day"] + shift, y=tp["value"], name="Période de comparaison", mode="lines",
                                          line=dict(color="#C9D3DF", dash="dot")))
-            st.plotly_chart(style(fig, 300), use_container_width=True)
+            st.plotly_chart(style(fig, 300), width="stretch")
 
     section("GEO : trafic venant des assistants IA")
     geo_block("interet")
@@ -939,7 +959,7 @@ def page_interet():
         if sg.empty:  # inscriptions suivies par la base de l'application : voir l'onglet Conversion
             t = t.drop(columns=["Inscriptions", "Taux d'inscription"])
         st.dataframe(t.drop(columns="prev").rename(columns={"canal": "Source"}).sort_values("Visites", ascending=False), hide_index=True,
-                     use_container_width=True, column_config={
+                     width="stretch", column_config={
                          "Visites": st.column_config.ProgressColumn(format="%d", min_value=0, max_value=float(t["Visites"].max())),
                          "Évolution": st.column_config.NumberColumn(f"Évolution ({COMPARE_TXT})", format="%+.0f %%"),
                          "Inscriptions": st.column_config.NumberColumn(format="%d"),
@@ -974,7 +994,7 @@ def page_interet():
                             "Inscriptions": rc.get("referral_signups", pd.Series(dtype=float))}).fillna(0)
         out["Première visite"] = r_[r_["metric"] == "referral_sessions"].groupby("site")["day"].min().dt.strftime("%d/%m/%Y")
         out = out[(out["Visites"] > 0) | (out["Période de comparaison"] > 0)].sort_values("Visites", ascending=False)
-        st.dataframe(out.reset_index().rename(columns={"site": "Site"}), hide_index=True, use_container_width=True)
+        st.dataframe(out.reset_index().rename(columns={"site": "Site"}), hide_index=True, width="stretch")
 
 
 # ------------------------------------------------------------------ 4. Conversion
@@ -984,7 +1004,7 @@ def page_conversion():
     s_c, s_p = tot(cur, "sessions"), tot(prev, "sessions")
     d_c, d_p = demos(cur), demos(prev)
     sp_c, sp_p = tot(cur, "spend"), tot(prev, "spend")
-    kpi_cards([
+    kpi_cards(hero=True, items=[
         {"titre": "Inscriptions", "valeur": brand.num(sg_c, 0), "cur": sg_c, "prev": sg_p,
          "aide": f"Objectif : {brand.num(objective('signups'), 0)}" if objective("signups") else ("base de l'application" if not acc.empty else "événement GA4")},
         {"titre": "Taux visite → inscription", "valeur": brand.pct(ratio(sg_c, s_c), 2), "cur": ratio(sg_c, s_c), "prev": ratio(sg_p, s_p), "points": True,
@@ -1011,7 +1031,7 @@ def page_conversion():
         else:
             by["famille"] = by["famille"].map(fam_label)
             st.plotly_chart(donut(by, "famille", "value", {fam_label(k): v for k, v in FAMILY_COLORS.items()}, center=brand.num(sg_c, 0)),
-                            use_container_width=True)
+                            width="stretch")
     with r:
         frames = []
         if not trend.empty:
@@ -1022,7 +1042,7 @@ def page_conversion():
         if frames:
             fig = px.line(pd.concat(frames), x="day", y="value", color="serie", markers=True,
                           color_discrete_map={"Inscriptions": C["cta"], "Démos réservées": C["cyan"]}, labels={"serie": ""})
-            st.plotly_chart(style(fig, 300), use_container_width=True)
+            st.plotly_chart(style(fig, 300), width="stretch")
 
     section("Performance par canal", "Quel canal convertit le mieux, et à quel coût par inscription.")
     rows = []
@@ -1038,7 +1058,7 @@ def page_conversion():
     if rows:
         ct = numeric(pd.DataFrame(rows)).sort_values("Inscriptions", ascending=False)
         ct = dash(ct, {"Taux d'inscription": lambda v: brand.pct(v, 2), "Dépenses": brand.eur, "Coût par inscription": brand.eur})
-        st.dataframe(ct, hide_index=True, use_container_width=True,
+        st.dataframe(ct, hide_index=True, width="stretch",
                      column_config={"Visites": st.column_config.NumberColumn(format="%d"),
                                     "Inscriptions": st.column_config.ProgressColumn(format="%d", min_value=0, max_value=float(max(r_["Inscriptions"] for r_ in rows) or 1)),
                                     })
@@ -1050,7 +1070,7 @@ def page_conversion():
         section("Démos", "Réservations par langue de page (FR, NL, EN) et tenue des rendez-vous.")
         d = d.assign(serie=d["metric"].map(METRIC_NAMES))
         fig = px.bar(resample(d, "serie"), x="day", y="value", color="serie", barmode="group", labels={"serie": ""})
-        st.plotly_chart(style(fig, 260), use_container_width=True)
+        st.plotly_chart(style(fig, 260), width="stretch")
 
 
 # ------------------------------------------------------------------ 5. Rétention
@@ -1061,7 +1081,7 @@ def page_retention():
         empty("Cette page s'activera quand la base de l'application (ou la facturation Stripe) sera raccordée : clients payants, "
               "conversion après l'essai, revenu mensuel, résiliations et comptes à relancer.")
         if not mrr.empty:
-            kpi_cards([{"titre": "Revenu mensuel récurrent", "valeur": brand.eur(mrr["value"].iloc[-1])}])
+            kpi_cards([{"titre": "Revenu mensuel récurrent", "valeur": brand.eur(mrr["value"].iloc[-1])}], hero=True)
         return
     a = acc
     pay_c, pay_p = payments(start, end), payments(pstart, pend)
@@ -1074,7 +1094,7 @@ def page_retention():
     churn_p = float(((a["churned_at"] >= pstart) & (a["churned_at"] <= pend)).sum())
     mrr_c = between(mrr, "day", start, end)["value"]
     mrr_p = between(mrr, "day", pstart, pend)["value"]
-    kpi_cards([
+    kpi_cards(hero=True, items=[
         {"titre": "Nouveaux clients payants", "valeur": brand.num(pay_c, 0), "cur": pay_c, "prev": pay_p,
          "aide": f"Objectif : {brand.num(objective('trial_conversions'), 0)}" if objective("trial_conversions") else None},
         {"titre": "Conversion après l'essai", "valeur": brand.pct(conv, 0), "cur": conv, "prev": conv_p, "points": True,
@@ -1095,15 +1115,15 @@ def page_retention():
             by = conv_rows.groupby("famille").size().rename("value").reset_index()
             by["famille"] = by["famille"].map(fam_label)
             st.plotly_chart(donut(by, "famille", "value", {fam_label(k): v for k, v in FAMILY_COLORS.items()}, center=brand.num(pay_c, 0)),
-                            use_container_width=True)
+                            width="stretch")
     with r:
         if not mrr.empty:
             t = between(mrr, "day", start, end)
-            t = t.groupby(pd.Grouper(key="day", freq={"Jour": "D", "Semaine": "W-MON", "Mois": "MS"}[GRAN]))["value"].last().reset_index()
+            t = t.groupby(pd.Grouper(key="day", freq={"Jour": "D", "Semaine": "W-MON", "Mois": "MS"}.get(GRAN, "D")))["value"].last().reset_index()
             fig = px.area(t, x="day", y="value", color_discrete_sequence=[C["deep"]])
             fig.update_traces(fillcolor="rgba(19,52,203,0.08)")
             fig.update_layout(title=dict(text="Revenu mensuel récurrent", font=dict(size=13, color="#3F3F3F"), x=0))
-            st.plotly_chart(style(fig, 300, money=True, legend=False).update_layout(margin=dict(t=36)), use_container_width=True)
+            st.plotly_chart(style(fig, 300, money=True, legend=False).update_layout(margin=dict(t=36)), width="stretch")
 
     section("Conversion par canal", "Taux d'essais convertis en clients, par canal d'origine (essais terminés sur la période).")
     if len(ended):
@@ -1115,7 +1135,7 @@ def page_retention():
         fig = style(fig, 60 + 36 * len(g), legend=False).update_layout(hovermode="closest")
         fig.update_yaxes(type="category", tickmode="linear", ticksuffix="  ").update_xaxes(ticksuffix=" %", range=[0, 100])
         fig.update_traces(hovertemplate="%{y} : %{x:.0f} %<extra></extra>")
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
 
     section("Comptes à traiter")
     t1, t2, t3 = st.tabs(["Essais à conclure", "Essais non activés", "Clients à risque"])
@@ -1129,19 +1149,19 @@ def page_retention():
         if hot.empty:
             empty("Aucun essai actif à forte utilisation.")
         else:
-            st.dataframe(hot[["name", "famille", "created_at", "trial_ends_at", "usage_7d"]], hide_index=True, use_container_width=True, column_config=cols)
+            st.dataframe(hot[["name", "famille", "created_at", "trial_ends_at", "usage_7d"]], hide_index=True, width="stretch", column_config=cols)
     with t2:
         cold = trial[trial["activated_at"].isna() & ((today - trial["created_at"]).dt.days >= 3)].sort_values("created_at")
         if cold.empty:
             empty("Aucun essai bloqué.")
         else:
-            st.dataframe(cold[["name", "famille", "created_at", "trial_ends_at"]], hide_index=True, use_container_width=True, column_config=cols)
+            st.dataframe(cold[["name", "famille", "created_at", "trial_ends_at"]], hide_index=True, width="stretch", column_config=cols)
     with t3:
         risk = paying[(paying["usage_prev_30d"].fillna(0) >= 20) & (paying["usage_30d"].fillna(0) < 0.5 * paying["usage_prev_30d"].fillna(0))]
         if risk.empty:
             empty("Aucun client dont l'usage s'effondre.")
         else:
-            st.dataframe(risk[["name", "famille", "usage_30d", "usage_prev_30d", "mrr"]], hide_index=True, use_container_width=True, column_config=cols)
+            st.dataframe(risk[["name", "famille", "usage_30d", "usage_prev_30d", "mrr"]], hide_index=True, width="stretch", column_config=cols)
 
 
 # ------------------------------------------------------------------ 6. GEO
@@ -1153,9 +1173,9 @@ def geo_questions() -> dict[str, str]:
         return {}
 
 
-def page_geo():
-    page_header("Visibilité", "GEO : FLUGIA dans les réponses des IA",
-                "Chaque lundi, Claude pose les questions d'un prospect type et vérifie si FLUGIA est citée.")
+def geo_content():
+    """Onglet GEO de l'Explorer : citation de FLUGIA dans les réponses des IA."""
+    st.caption("Chaque lundi, Claude pose les questions d'un prospect type et vérifie si FLUGIA est citée.")
     g = geo_rate_points()
     if g.empty:
         empty("Pas encore de mesure GEO. La mesure est faite chaque lundi à partir des questions de config/geo_prompts.yaml.")
@@ -1165,7 +1185,7 @@ def page_geo():
     last_day_geo = g["day"].iloc[-1]
     last_q = q[q["day"] == last_day_geo]
     target = OBJ.get("geo_taux")
-    kpi_cards([
+    kpi_cards(hero=True, items=[
         {"titre": "Citée par les IA (dernière mesure)", "valeur": brand.pct(g["value"].iloc[-1], 0), "cur": g["value"].iloc[-1],
          "prev": g["value"].iloc[-2] if len(g) > 1 else None, "points": True,
          "aide": f"Objectif : {brand.pct(target, 0)}" if target else brand.day(last_day_geo.date(), True)},
@@ -1180,7 +1200,7 @@ def page_geo():
         fig.add_hline(y=target, line_dash="dot", line_color="#9AA5B1", annotation_text=f"Objectif {brand.pct(target, 0)}",
                       annotation_font_color="#6B7280")
     fig.update_yaxes(range=[0, 100])
-    st.plotly_chart(style(fig, 280, percent=True, legend=False), use_container_width=True)
+    st.plotly_chart(style(fig, 280, percent=True, legend=False), width="stretch")
 
     section("Historique par question", "Chaque colonne est une mesure hebdomadaire : bleu = FLUGIA citée, gris = absente.")
     labels = geo_questions()
@@ -1201,7 +1221,7 @@ def page_geo():
                            plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
         heat.update_xaxes(side="top", showgrid=False)
         heat.update_yaxes(showgrid=False)
-        st.plotly_chart(heat, use_container_width=True)
+        st.plotly_chart(heat, width="stretch")
         with st.expander("Voir les questions complètes"):
             for i in piv.index[::-1]:
                 st.markdown(f"**{brand.pct(rate[i], 0)}** · {labels.get(i, i)}")
@@ -1212,12 +1232,23 @@ def page_geo():
         comp = comp.assign(concurrent=comp["channel"].str.split(":", n=1).str[1])
         fig = px.line(comp.groupby(["day", "concurrent"])["value"].sum().reset_index(), x="day", y="value", color="concurrent", markers=True,
                       labels={"concurrent": ""})
-        st.plotly_chart(style(fig, 300), use_container_width=True)
+        st.plotly_chart(style(fig, 300), width="stretch")
 
 
 # ------------------------------------------------------------------ 7. Explorer
 def page_explorer():
-    page_header("Explorer", "Explorer les données", "Choisissez un indicateur, la façon de le découper et le type de graphique.")
+    page_header("Explorer", "Explorer les données", "Analysez n'importe quel indicateur, ou suivez la citation de FLUGIA par les IA (GEO).")
+    t_ind, t_geo = st.tabs(["Indicateurs", "GEO : citations par les IA"])
+    with t_ind:
+        SEC["flat"] = True
+        explorer_indicators()
+    with t_geo:
+        SEC.update(n=0, flat=False)
+        geo_content()
+
+
+def explorer_indicators():
+    section("Choisir l'indicateur", "Un indicateur, éventuellement comparé à un second, découpé par canal ou par source.")
     present = [x for x in METRIC_NAMES if x in set(m["metric"])] + sorted(set(m["metric"]) - set(METRIC_NAMES))
     stage_of_m = lambda x: METRIC_STAGE.get(x, "Comportement" if x.startswith("clarity_") else "Autres")  # noqa: E731
     order = {s: i for i, s in enumerate(obj_mod.STAGES + ["Comportement", "Autres"])}
@@ -1241,11 +1272,11 @@ def page_explorer():
     total_c = ex["value"].agg(how)
     total_p = prev[prev["metric"] == met]["value"].agg(how) if not prev[prev["metric"] == met].empty else None
     kpi_cards([{"titre": METRIC_NAMES.get(met, met) + (" (moyenne)" if how == "mean" else ""), "valeur": brand.num(total_c),
-                "cur": total_c, "prev": total_p}])
-    st.write("")
+                "cur": total_c, "prev": total_p}], hero=True)
+    section("Évolution" if kind != "Camembert" else "Répartition", f"{METRIC_NAMES.get(met, met)} · {fmt_period(start, end)}")
     if kind == "Camembert" and by:
         sh = ex.groupby(by)["value"].agg(how).reset_index()
-        st.plotly_chart(donut(sh, by, "value", height=380), use_container_width=True)
+        st.plotly_chart(donut(sh, by, "value", height=380), width="stretch")
     elif kind != "Tableau":
         r_ = resample(ex, by, how)
         if kind == "Courbes" or kind == "Camembert":
@@ -1262,7 +1293,7 @@ def page_explorer():
                                       line=dict(color="#9AA5B1", dash="dot", width=2)), secondary_y=True)
             fig2.update_layout(barmode=fig.layout.barmode)
             fig = fig2
-        st.plotly_chart(style(fig, 380), use_container_width=True)
+        st.plotly_chart(style(fig, 380), width="stretch")
 
     section("Tableau", "Totaux par découpage, comparés à la période de comparaison.")
     key = by or "metric"
@@ -1274,7 +1305,7 @@ def page_explorer():
     t = t.merge(tp, on=key, how="left")
     t["Évolution"] = [(100 * (a_ - b_) / b_) if b_ else None for a_, b_ in zip(t["Période"], t["Comparaison"].fillna(0))]
     t = t.rename(columns={"famille": "Canal", "canal": "Source", "metric": "Indicateur"}).sort_values("Période", ascending=False)
-    st.dataframe(t, hide_index=True, use_container_width=True,
+    st.dataframe(t, hide_index=True, width="stretch",
                  column_config={"Période": st.column_config.NumberColumn(format="localized"),
                                 "Comparaison": st.column_config.NumberColumn(format="localized"),
                                 "Évolution": st.column_config.NumberColumn(format="%+.0f %%")})
@@ -1295,8 +1326,58 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ui_objectifs, ui_alertes_traitees, ui_pa
 GRANT SELECT ON veille_site, veille_changements TO lecture_tableau;"""
 
 
+def data_settings():
+    """État de la collecte de nuit et actualisation des données affichées."""
+    latest_run = pd.to_datetime(runs["run_at"].max(), utc=True) if not runs.empty else None
+    age_h = (datetime.now(timezone.utc) - latest_run).total_seconds() / 3600 if latest_run is not None else None
+    failing = []
+    if not runs.empty:
+        last_runs = runs.sort_values("run_at").groupby("collector").tail(1)
+        failing = list(last_runs[last_runs["status"] == "erreur"]["collector"])
+    warn = failing or age_h is None or age_h > 30
+    status = ("Données à jour" if not warn else "Données à vérifier") + (
+        f" · dernière collecte il y a {brand.num(age_h, 0)} h" if age_h is not None else "") + (
+        f" · {len(failing)} source(s) en erreur" if failing else "")
+    c1, c2 = st.columns([4, 1.3], vertical_alignment="center")
+    c1.markdown(f'<div class="fl-status" style="justify-content:flex-start;padding-top:0"><span class="fl-dot {"warn" if warn else ""}">'
+                f'</span>{esc(status)}</div>', unsafe_allow_html=True)
+    if c2.button("Actualiser les données", icon=":material/refresh:", type="secondary", width="stretch",
+                 help="Recharge les données depuis la base (la collecte elle-même a lieu chaque nuit)."):
+        st.cache_data.clear()
+        st.rerun()
+    st.caption(f"Données disponibles jusqu'au {brand.day(last_day, True)}. La collecte tourne chaque nuit depuis GitHub Actions ; "
+               "le tableau de bord garde les données en cache 10 minutes.")
+    if not runs.empty:
+        lr = runs.sort_values("run_at").groupby("collector").tail(1).sort_values("collector")
+        lr = lr.assign(run_at=pd.to_datetime(lr["run_at"], utc=True).dt.tz_convert("Europe/Brussels").dt.strftime("%d/%m/%Y %H:%M"))
+        st.dataframe(lr.rename(columns={"collector": "Source", "run_at": "Dernière collecte", "status": "Statut",
+                                        "rows_written": "Lignes", "message": "Message"}),
+                     hide_index=True, width="stretch")
+
+
 def page_parametres():
-    page_header("Paramétrages", "Objectifs", "Fixez les objectifs mensuels : ils alimentent le tunnel, les alertes et les actions recommandées.")
+    page_header("Paramétrages", "Réglages du tableau de bord", "Objectifs mensuels, veille des annuaires et état de la collecte des données.")
+    t_obj, t_ann, t_data = st.tabs(["Objectifs", "Veille des annuaires", "Données et collecte"])
+    with t_obj:
+        SEC["flat"] = True
+        objectives_settings()
+    with t_ann:
+        SEC.update(n=0, flat=True)
+        crunchbase_settings()
+    with t_data:
+        SEC.update(n=0, flat=True)
+        section("État des données", "Dernière collecte, sources en erreur et actualisation de l'affichage.")
+        data_settings()
+        section("Enregistrement des réglages", "Droits d'écriture nécessaires à l'interface.")
+        with st.expander("Script SQL des tables de l'interface", expanded=bool(ss.get("persist_error"))):
+            st.markdown("L'interface lit la base avec un utilisateur en lecture seule. Pour enregistrer les objectifs, les alertes "
+                        "cochées « Fait » et la veille des annuaires, cet utilisateur doit pouvoir écrire dans quelques petites tables dédiées "
+                        "(et uniquement celles-ci) :")
+            st.code(SETUP_SQL, language="sql")
+
+
+def objectives_settings():
+    section("Objectifs mensuels", "Ils alimentent le tunnel, les alertes et les actions recommandées.")
     st.caption("Les objectifs sont saisis par mois et ramenés automatiquement à la durée de la période affichée. "
                "La collecte de nuit s'en sert aussi pour les alertes Slack et le rapport du lundi. Laissez vide pour ne pas suivre un objectif.")
     with st.form("objectifs", border=False):
@@ -1305,7 +1386,7 @@ def page_parametres():
             keys = [k for k, v in obj_mod.OBJECTIVES.items() if v[2] == stage]
             if not keys:
                 continue
-            section(f"{stage} · {obj_mod.STAGE_SUB[stage]}")
+            st.markdown(f"**{stage} · {obj_mod.STAGE_SUB[stage]}**")
             cols = st.columns(3)
             for i, k in enumerate(keys):
                 lbl, unit, _s, _m, kind = obj_mod.OBJECTIVES[k]
@@ -1348,18 +1429,11 @@ def page_parametres():
         rows.append({"Étape": stage, "Objectif": lbl + (" (plafond)" if kind == "plafond" else ""),
                      "Cible sur la période": f_(target), "Réalisé": f_(got) if got is not None else "—", "Atteinte": att})
     if rows:
-        st.dataframe(numeric(pd.DataFrame(rows)), hide_index=True, use_container_width=True,
+        st.dataframe(numeric(pd.DataFrame(rows)), hide_index=True, width="stretch",
                      column_config={"Atteinte": st.column_config.ProgressColumn("Atteinte (%)", format="%.0f %%", min_value=0, max_value=100)})
     else:
         empty("Aucun objectif fixé.")
 
-    crunchbase_settings()
-
-    with st.expander("Enregistrement des objectifs et des alertes traitées", expanded=bool(ss.get("persist_error"))):
-        st.markdown("L'interface lit la base avec un utilisateur en lecture seule. Pour enregistrer les objectifs, les alertes "
-                    "cochées « Fait » et la veille Crunchbase, cet utilisateur doit pouvoir écrire dans quatre petites tables dédiées "
-                    "(et uniquement celles-ci) :")
-        st.code(SETUP_SQL, language="sql")
 
 
 def _cb_write(fn, *args):
@@ -1399,7 +1473,7 @@ def ph_launch_settings(p: dict):
     planned = p.get("producthunt_lancement")
     launch = c3.date_input("Lancement prévu le", value=date.fromisoformat(planned[:10]) if planned else None,
                            format="DD/MM/YYYY", key="ph_launch_in", help="Laisser vide tant que le lancement n'est pas programmé.")
-    if c4.button("Enregistrer", key="ph_launch_save", type="secondary", use_container_width=True):
+    if c4.button("Enregistrer", key="ph_launch_save", type="secondary", width="stretch"):
         if _cb_write(lambda db: (cb.set_param(db, "producthunt_g2", str(int(g2))),
                                  cb.set_param(db, "producthunt_compte", compte.isoformat() if compte else None),
                                  cb.set_param(db, "producthunt_lancement", launch.isoformat() if launch else None))):
@@ -1434,7 +1508,7 @@ def platform_settings(platform: str, p: dict):
     last = p.get(f"{platform}_maj")
     maj = c2.date_input("Dernière mise à jour de la fiche", value=date.fromisoformat(last[:10]) if last else None,
                         max_value=date.today(), format="DD/MM/YYYY", key=f"{platform}_maj_in")
-    if c3.button("Enregistrer", key=f"{platform}_save", type="secondary", use_container_width=True):
+    if c3.button("Enregistrer", key=f"{platform}_save", type="secondary", width="stretch"):
         if _cb_write(lambda db: (cb.set_param(db, f"{platform}_url", url.strip()),
                                  cb.set_param(db, f"{platform}_maj", maj.isoformat() if maj else None))):
             st.toast(f"Réglages {nom} enregistrés.", icon=":material/check_circle:")
@@ -1451,7 +1525,7 @@ def platform_settings(platform: str, p: dict):
         u1, u2 = st.columns([1.4, 1], vertical_alignment="bottom")
         launch = u1.date_input("Lancement prévu le", value=date.fromisoformat(planned[:10]) if planned else None,
                                format="DD/MM/YYYY", key="uneed_launch_in")
-        if u2.button("Enregistrer la date", key="uneed_launch_save", type="secondary", use_container_width=True):
+        if u2.button("Enregistrer la date", key="uneed_launch_save", type="secondary", width="stretch"):
             if _cb_write(cb.set_param, "uneed_lancement", launch.isoformat() if launch else None):
                 st.rerun()
         st.markdown("**Préparation du lancement** (alerte à partir de J-30, compte à rebours à J-7, J-1 et le jour J)")
@@ -1485,19 +1559,19 @@ def platform_settings(platform: str, p: dict):
 def crunchbase_settings():
     data = load_crunchbase(DB_URL)
     p = data["params"]
-    section("Veille des annuaires", "Les fiches se mettent à jour à la main ; ces réglages déclenchent les alertes "
+    section("Réglages par annuaire", "Les fiches se mettent à jour à la main ; ces réglages déclenchent les alertes "
                                     "« Crunchbase », « AlternativeTo », « AI Agents Directory », « AI Agents Info », « European Alternatives », « SaaSHub », « AgentHiveX », « StartuPage », « Uneed » et « Product Hunt » de la vue d'ensemble.")
     tabs = st.tabs([conf["nom"] for conf in cb.PLATFORMS.values()])
     for tab, platform in zip(tabs, cb.PLATFORMS):
         with tab:
             platform_settings(platform, p)
 
-    st.markdown("**Événements à reporter sur les fiches**")
+    section("Événements à reporter sur les fiches", "Levées, lancements, prix : à ajouter sur chaque fiche.")
     with st.form("cb_event", clear_on_submit=True, border=False):
         e1, e2, e3 = st.columns([1.6, 3, 1], vertical_alignment="bottom")
         kind = e1.selectbox("Type", cb.EVENT_TYPES)
         desc = e2.text_input("Description", placeholder="Ex. : levée de 1,2 M€ auprès de …, lancement du Co-Worker juridique…")
-        if e3.form_submit_button("Ajouter", use_container_width=True) and desc.strip():
+        if e3.form_submit_button("Ajouter", width="stretch") and desc.strip():
             if _cb_write(cb.add_event, kind, desc.strip()):
                 st.rerun()
     evs = data["events"]
@@ -1521,7 +1595,7 @@ def crunchbase_settings():
             for e in done_evs:
                 st.markdown(f"~~{esc(e['type'])} · {esc(e['description'])}~~ — reporté le {brand.day(str(e['reporte_le'])[:10], True)}")
 
-    st.markdown("**Veille de flugia.com**")
+    section("Veille de flugia.com", "Changements détectés chaque nuit sur le site, à reporter sur les fiches.")
     labels = {k: v[0] for k, v in cb.FIELDS.items()}
     if not data["current"]:
         st.caption("Premier relevé lors de la prochaine collecte de nuit. Ensuite, chaque changement (titre, description, accroche, "
@@ -1534,12 +1608,12 @@ def crunchbase_settings():
             ch["detecte_le"] = pd.to_datetime(ch["detecte_le"], utc=True).dt.strftime("%d/%m/%Y")
             ch["champ"] = ch["champ"].map(lambda c: labels.get(c, c))
             st.dataframe(ch.rename(columns={"detecte_le": "Détecté le", "champ": "Élément", "avant": "Avant", "apres": "Maintenant"}),
-                         hide_index=True, use_container_width=True)
+                         hide_index=True, width="stretch")
         with st.expander("Valeurs suivies actuellement"):
             cur_df = pd.DataFrame(data["current"])
             cur_df["champ"] = cur_df["champ"].map(lambda c: labels.get(c, c))
             st.dataframe(cur_df[["champ", "valeur"]].rename(columns={"champ": "Élément", "valeur": "Valeur relevée"}),
-                         hide_index=True, use_container_width=True)
+                         hide_index=True, width="stretch")
 
 
 nav.run()
