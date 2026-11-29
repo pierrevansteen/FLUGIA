@@ -45,6 +45,7 @@ FIELDS = {
     "annuaire.europeanalternatives.statut": ("European Alternatives : page publique", "info", ""),
     "annuaire.agenthivex.statut": ("AgentHiveX : page publique", "info", ""),
     "annuaire.startupage.statut": ("StartuPage : page publique", "info", ""),
+    "annuaire.uneed.statut": ("Uneed : lancement", "info", ""),
     "annuaire.startupage.logo": ("StartuPage : logo", "info", ""),
     "annuaire.startupage.captures": ("StartuPage : captures d'écran", "info", ""),
     "annuaire.startupage.video": ("StartuPage : vidéo", "info", ""),
@@ -216,6 +217,29 @@ PLATFORMS = {
                    "revue": "description, prix, proposition de valeur, captures, vidéo et équipe",
                    "pourquoi": "investisseurs, talents et partenaires y découvrent les startups",
                    "complet": ""},
+    "uneed": {"nom": "Uneed", "fields": {}, "presse": False,
+              "revue": "accroche, description, images, tags et offre",
+              "pourquoi": "la fiche reste en ligne (lien à forte autorité) et continue d'attirer des visiteurs après le lancement",
+              "complet": ""},
+}
+UNEED_PREP = {
+    "fiche": ("Fiche complète : logo, images, description et tags", "info", "Compléter la fiche dans l'espace Uneed."),
+    "abonnes": ("Abonnés au lancement : page de lancement partagée (LinkedIn, newsletter, clients)", "info",
+                "Partager la page de lancement : chaque abonné reçoit un e-mail le jour J."),
+    "votes": ("Votes pour 3 lancements du jour", "info", "Voter pour 3 produits lancés le jour même."),
+    "makers": ("3 makers suivis", "info", "Suivre 3 makers sur Uneed."),
+    "avis": ("Un avis laissé sur un produit utilisé", "info", "Laisser un avis sur un produit que vous utilisez."),
+    "message": ("Message et offre de lancement prêts", "info", "Préparer le message de lancement et une offre pour la communauté Uneed."),
+    "soutiens": ("Soutiens prévenus du jour J (clients, réseau, équipe)", "info", "Prévenir les soutiens de la date de lancement."),
+}
+PLATFORMS["uneed"]["fields"] = UNEED_PREP
+UNEED_SITE_ACTIONS = {
+    "accueil.titre": "Mettre à jour l'accroche de la fiche Uneed.",
+    "accueil.description": "Aligner la description de la fiche Uneed sur celle du site.",
+    "accueil.accroche": "Vérifier que l'accroche de la fiche Uneed reflète toujours le positionnement.",
+    "offre.co_workers": "Mettre à jour la description et les images de la fiche Uneed.",
+    "tarifs.prix": "Mettre à jour le prix et l'offre cités sur la fiche Uneed.",
+    "reseaux": "Mettre à jour les liens de la fiche Uneed.",
 }
 SP_EDIT = "Sur startupa.ge : tableau de bord > Startups > FLUGIA > modifier la page"
 SP_SITE_ACTIONS = {
@@ -281,7 +305,7 @@ AAI_SITE_ACTIONS = {
 }
 SITE_ACTIONS = {"alternativeto": AT_SITE_ACTIONS, "aiagentsdirectory": AAD_SITE_ACTIONS, "producthunt": PH_SITE_ACTIONS,
                 "aiagentsinfo": AAI_SITE_ACTIONS, "europeanalternatives": EA_SITE_ACTIONS, "saashub": SH_SITE_ACTIONS,
-                "agenthivex": AHX_SITE_ACTIONS, "startupage": SP_SITE_ACTIONS}
+                "agenthivex": AHX_SITE_ACTIONS, "startupage": SP_SITE_ACTIONS, "uneed": UNEED_SITE_ACTIONS}
 
 
 def _cfg() -> dict:
@@ -418,18 +442,30 @@ def parse_sp_listing(page: str) -> dict[str, str]:
     return out
 
 
+def parse_uneed_listing(page: str) -> dict[str, str]:
+    """Page Uneed (/tool/…) : « Launching Soon » tant que le lancement n'a pas eu lieu, fiche complète ensuite."""
+    pre = "annuaire.uneed."
+    if not page:
+        return {}
+    if "Launching Soon" in page or "tool-not-found" in page:
+        return {pre + "statut": "programmée"}
+    if re.search(r"<title>[^<]*\| Uneed</title>", page):
+        return {pre + "statut": "lancée"}
+    return {}
+
+
 def _get(url: str) -> str:
     resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0 (FLUGIA-tracking/1.0)"}, timeout=30)
     return resp.text if resp.status_code < 500 else ""
 
 
 def snapshot_site(fetch=None, aad_url: str | None = None, aai_url: str | None = None, ea_url: str | None = None,
-                  ahx_url: str | None = None, sp_url: str | None = None) -> dict[str, str]:
+                  ahx_url: str | None = None, sp_url: str | None = None, uneed_url: str | None = None) -> dict[str, str]:
     fetch = fetch or _get
     out = parse_home(fetch(SITE + PAGES["accueil"]))
     out.update(parse_pricing(fetch(SITE + PAGES["tarifs"])))
     for listing_url, parser in ((aad_url, parse_aad_listing), (aai_url, parse_aai_listing), (ea_url, parse_ea_listing),
-                                (ahx_url, parse_ahx_listing), (sp_url, parse_sp_listing)):
+                                (ahx_url, parse_ahx_listing), (sp_url, parse_sp_listing), (uneed_url, parse_uneed_listing)):
         if listing_url:
             try:
                 out.update(parser(fetch(listing_url)))
@@ -443,7 +479,7 @@ def watch_site(db, fetch=None, now: datetime | None = None) -> list[dict]:
     now = now or datetime.now(timezone.utc)
     p = params(db)
     current = snapshot_site(fetch, p.get("aiagentsdirectory_url"), p.get("aiagentsinfo_url"), p.get("europeanalternatives_url"),
-                            p.get("agenthivex_url"), p.get("startupage_url"))
+                            p.get("agenthivex_url"), p.get("startupage_url"), p.get("uneed_url"))
     previous = {r["champ"]: r["valeur"] for r in db.query("SELECT champ, valeur FROM veille_site")}
     changes = []
     for champ, valeur in current.items():
@@ -545,6 +581,11 @@ def platform_alerts(db, snapshot: dict, as_of: date, platform: str) -> list:
         out.extend(ea)
     if platform == "startupage":
         out.extend(_sp_alerts(db, url))
+    if platform == "uneed":  # avant le lancement : préparation et compte à rebours uniquement
+        launch_alerts, launched = _uneed_alerts(db, p, as_of)
+        out.extend(launch_alerts)
+        if not launched:
+            return out
     if platform == "agenthivex":  # en modération : seule l'alerte d'attente
         ahx = _ahx_alerts(db, url, as_of, p, latest_changes=_recent_changes(db, as_of, cfg))
         if _site_value(db, "annuaire.agenthivex.statut") != "publiée":
@@ -611,7 +652,7 @@ def platform_alerts(db, snapshot: dict, as_of: date, platform: str) -> list:
 
     # 4. Informations manquantes sur la fiche (liste cochée dans Paramétrages)
     present = p.get(f"{platform}_fiche")
-    if not conf["fields"]:  # fiche lue automatiquement (AI Agents Info) : pas de liste à cocher
+    if not conf["fields"] or platform == "uneed":  # fiche lue automatiquement, ou liste de préparation (Uneed)
         pass
     elif present is None and url:
         out.append(Alert(
@@ -788,6 +829,58 @@ def _recent_changes(db, as_of: date, cfg: dict) -> dict:
     except Exception:
         return {}
     return {r["champ"]: r for r in rows}
+
+
+def _uneed_alerts(db, p: dict, as_of: date) -> tuple[list, bool]:
+    """Uneed : préparation à partir de J-30, compte à rebours J-7 / J-1 / jour J, suites du lancement."""
+    from .alerts import Alert
+    from .brand import day as fday
+
+    if not p.get("uneed_url"):
+        return [], False
+    planned = date.fromisoformat(p["uneed_lancement"][:10]) if p.get("uneed_lancement") else None
+    launched = _site_value(db, "annuaire.uneed.statut") == "lancée" or (planned is not None and planned < as_of)
+    out = []
+    if launched:
+        if planned and 0 <= (as_of - planned).days <= 3:
+            out.append(Alert(
+                key=f"uneed_lancement:suite:{planned}", etape="Visibilité", severite="info",
+                titre="Uneed : suites du lancement",
+                detail=f"Lancement du {fday(planned, True)}.",
+                action="Remercier les soutiens, répondre aux derniers commentaires et ajouter le badge Uneed sur flugia.com.",
+            ))
+        return out, True
+    if not planned:
+        return [Alert(key="uneed_lancement:date", etape="Visibilité", severite="info",
+                      titre="Uneed : date de lancement non renseignée",
+                      detail="Sans date, impossible de préparer le compte à rebours du lancement.",
+                      action="Saisir la date de lancement dans Paramétrages > Veille des annuaires > Uneed.")], False
+    days_to = (planned - as_of).days
+    when = f"{JOURS[planned.weekday()]} {fday(planned, True)}"
+    done = set(filter(None, (p.get("uneed_fiche") or "").split(",")))
+    missing = [lbl[0].lower() + lbl[1:] for k, (lbl, _s, _a) in UNEED_PREP.items() if k not in done]
+    if days_to <= 30 and missing:
+        out.append(Alert(
+            key=f"uneed_lancement:prepa:{planned}", etape="Visibilité", severite="haute" if days_to <= 7 else "moyenne",
+            titre=f"Uneed : lancement le {fday(planned)}, {len(missing)} point(s) de préparation restant(s)",
+            detail="À faire : " + " ; ".join(missing) + ".",
+            action="Cocher chaque point dans Paramétrages > Veille des annuaires > Uneed une fois réalisé.",
+        ))
+    steps = {
+        7: "Annoncer la date du lancement (LinkedIn, newsletter) et partager la page de lancement pour gagner des abonnés.",
+        1: "Préparer les messages aux soutiens et bloquer l'agenda de demain pour répondre aux commentaires.",
+        0: "Partager la page dès la mise en ligne, prévenir les soutiens et répondre à chaque commentaire toute la journée.",
+    }
+    for threshold in (0, 1, 7):
+        if days_to <= threshold:
+            out.append(Alert(
+                key=f"uneed_lancement:J-{threshold}:{planned}", etape="Visibilité", severite="haute" if threshold <= 1 else "moyenne",
+                titre="Uneed : lancement " + ("aujourd'hui" if days_to == 0 else f"dans {days_to} jour(s)"),
+                detail=f"Lancement prévu le {when}.",
+                action=steps[threshold],
+            ))
+            break
+    return out, False
 
 
 def _sp_alerts(db, url: str) -> list:
