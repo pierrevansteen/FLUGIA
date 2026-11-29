@@ -1381,7 +1381,8 @@ PLATFORM_URL_HINT = {"crunchbase": "https://www.crunchbase.com/organization/…"
                      "producthunt": "https://www.producthunt.com/products/… (après le lancement)",
                      "aiagentsinfo": "https://www.aiagentsinfo.com/directory/…",
                      "europeanalternatives": "https://european-alternatives.eu/product/… (page publique)",
-                     "saashub": "https://www.saashub.com/…"}
+                     "saashub": "https://www.saashub.com/…",
+                     "agenthivex": "https://agenthivex.com/agent/… (page publique)"}
 
 
 def ph_launch_settings(p: dict):
@@ -1474,7 +1475,7 @@ def crunchbase_settings():
     data = load_crunchbase(DB_URL)
     p = data["params"]
     section("Veille des annuaires", "Les fiches se mettent à jour à la main ; ces réglages déclenchent les alertes "
-                                    "« Crunchbase », « AlternativeTo », « AI Agents Directory », « AI Agents Info », « European Alternatives », « SaaSHub » et « Product Hunt » de la vue d'ensemble.")
+                                    "« Crunchbase », « AlternativeTo », « AI Agents Directory », « AI Agents Info », « European Alternatives », « SaaSHub », « AgentHiveX » et « Product Hunt » de la vue d'ensemble.")
     tabs = st.tabs([conf["nom"] for conf in cb.PLATFORMS.values()])
     for tab, platform in zip(tabs, cb.PLATFORMS):
         with tab:
