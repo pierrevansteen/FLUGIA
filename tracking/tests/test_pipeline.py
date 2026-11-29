@@ -315,3 +315,25 @@ def test_startupage_alerts(tmp_path):
     crunchbase.watch_site(db, fetch)
     keys = sorted(a.key for a in alerts.evaluate(snap, None, db) if a.key.startswith("startupage_"))
     assert keys == ["startupage_manque:captures", "startupage_manque:equipe", "startupage_manque:video", "startupage_prix:49"]
+
+
+def test_uneed_launch_alerts(tmp_path):
+    from datetime import timedelta as td
+
+    from flugia_tracking import crunchbase
+
+    db = DB(f"sqlite:///{tmp_path / 'u.db'}")
+    as_of = seed(db)
+    snap = kpis.compute(db, as_of)
+    un = lambda: {a.key: a for a in alerts.evaluate(snap, None, db) if a.key.startswith("uneed_")}  # noqa: E731
+    crunchbase.set_param(db, "uneed_url", "https://www.uneed.best/tool/flugia")
+    assert list(un()) == ["uneed_lancement:date"]
+    crunchbase.set_param(db, "uneed_lancement", (as_of + td(days=200)).isoformat())
+    assert un() == {}  # lancement lointain : rien à faire
+    crunchbase.set_param(db, "uneed_lancement", (as_of + td(days=5)).isoformat())
+    keys = un()
+    assert keys[f"uneed_lancement:prepa:{as_of + td(days=5)}"].severite == "haute"
+    assert f"uneed_lancement:J-7:{as_of + td(days=5)}" in keys
+    crunchbase.set_param(db, "uneed_fiche", ",".join(crunchbase.UNEED_PREP))
+    crunchbase.set_param(db, "uneed_lancement", (as_of - td(days=1)).isoformat())
+    assert any(k.startswith("uneed_lancement:suite:") for k in un())
