@@ -1383,7 +1383,8 @@ PLATFORM_URL_HINT = {"crunchbase": "https://www.crunchbase.com/organization/…"
                      "europeanalternatives": "https://european-alternatives.eu/product/… (page publique)",
                      "saashub": "https://www.saashub.com/…",
                      "agenthivex": "https://agenthivex.com/agent/… (page publique)",
-                     "startupage": "https://startupa.ge/startups/…"}
+                     "startupage": "https://startupa.ge/startups/…",
+                     "uneed": "https://www.uneed.best/tool/…"}
 
 
 def ph_launch_settings(p: dict):
@@ -1445,6 +1446,15 @@ def platform_settings(platform: str, p: dict):
 
     if platform == "producthunt":
         ph_launch_settings(p)
+    if platform == "uneed":
+        planned = p.get("uneed_lancement")
+        u1, u2 = st.columns([1.4, 1], vertical_alignment="bottom")
+        launch = u1.date_input("Lancement prévu le", value=date.fromisoformat(planned[:10]) if planned else None,
+                               format="DD/MM/YYYY", key="uneed_launch_in")
+        if u2.button("Enregistrer la date", key="uneed_launch_save", type="secondary", use_container_width=True):
+            if _cb_write(cb.set_param, "uneed_lancement", launch.isoformat() if launch else None):
+                st.rerun()
+        st.markdown("**Préparation du lancement** (alerte à partir de J-30, compte à rebours à J-7, J-1 et le jour J)")
     if not fields:  # fiche lue automatiquement chaque nuit : pas de liste à cocher
         auto = {r["champ"]: r["valeur"] for r in load_crunchbase(DB_URL)["current"] if r["champ"].startswith(f"annuaire.{platform}.")}
         if auto:
@@ -1476,7 +1486,7 @@ def crunchbase_settings():
     data = load_crunchbase(DB_URL)
     p = data["params"]
     section("Veille des annuaires", "Les fiches se mettent à jour à la main ; ces réglages déclenchent les alertes "
-                                    "« Crunchbase », « AlternativeTo », « AI Agents Directory », « AI Agents Info », « European Alternatives », « SaaSHub », « AgentHiveX », « StartuPage » et « Product Hunt » de la vue d'ensemble.")
+                                    "« Crunchbase », « AlternativeTo », « AI Agents Directory », « AI Agents Info », « European Alternatives », « SaaSHub », « AgentHiveX », « StartuPage », « Uneed » et « Product Hunt » de la vue d'ensemble.")
     tabs = st.tabs([conf["nom"] for conf in cb.PLATFORMS.values()])
     for tab, platform in zip(tabs, cb.PLATFORMS):
         with tab:
