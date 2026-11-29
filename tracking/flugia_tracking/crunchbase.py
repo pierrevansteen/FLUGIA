@@ -42,6 +42,9 @@ FIELDS = {
     "annuaire.aiagentsdirectory.avis": ("AI Agents Directory : nombre d'avis", "info", ""),
     "annuaire.aiagentsdirectory.note": ("AI Agents Directory : note moyenne", "info", ""),
     "annuaire.aiagentsinfo.statut": ("AI Agents Info : fiche publique", "info", ""),
+    "annuaire.europeanalternatives.statut": ("European Alternatives : page publique", "info", ""),
+    "annuaire.europeanalternatives.eu_hosted": ("European Alternatives : label « EU hosted »", "info", ""),
+    "annuaire.europeanalternatives.prix": ("European Alternatives : prix cités (€)", "info", ""),
     "annuaire.aiagentsinfo.logo": ("AI Agents Info : logo", "info", ""),
     "annuaire.aiagentsinfo.captures": ("AI Agents Info : captures d'écran", "info", ""),
     "annuaire.aiagentsinfo.video": ("AI Agents Info : vidéo de démo", "info", ""),
@@ -185,6 +188,19 @@ PLATFORMS = {
                      "revue": "accroche, description, prix, cas d'usage, captures et liens",
                      "pourquoi": "l'annuaire est lu par les assistants IA et repris dans leurs réponses",
                      "complet": ""},
+    "europeanalternatives": {"nom": "European Alternatives", "fields": {}, "presse": False,
+                             "revue": "description courte et longue, prix, hébergement, catégorie et liens",
+                             "pourquoi": "les entreprises qui cherchent une alternative européenne aux outils américains y comparent les solutions",
+                             "complet": ""},
+}
+EA_SUGGEST = "Sur european-alternatives.eu/admin : Products > FLUGIA > « Suggest change »"
+EA_SITE_ACTIONS = {
+    "accueil.titre": f"{EA_SUGGEST}, mettre à jour la description courte.",
+    "accueil.description": f"{EA_SUGGEST}, aligner la description (texte neutre, sans superlatifs).",
+    "accueil.accroche": f"Vérifier que la description reflète toujours le positionnement ; sinon {EA_SUGGEST}.",
+    "offre.co_workers": f"{EA_SUGGEST}, mettre à jour la description avec les Co-Workers ajoutés ou retirés.",
+    "tarifs.prix": f"{EA_SUGGEST}, mettre à jour la rubrique Pricing.",
+    "reseaux": f"{EA_SUGGEST}, mettre à jour les liens LinkedIn et Facebook.",
 }
 AAI_SITE_ACTIONS = {
     "accueil.titre": "Mettre à jour l'accroche de la fiche via « Claim / update this listing ».",
@@ -195,7 +211,7 @@ AAI_SITE_ACTIONS = {
     "reseaux": "Mettre à jour les liens sociaux via « Claim / update this listing ».",
 }
 SITE_ACTIONS = {"alternativeto": AT_SITE_ACTIONS, "aiagentsdirectory": AAD_SITE_ACTIONS, "producthunt": PH_SITE_ACTIONS,
-                "aiagentsinfo": AAI_SITE_ACTIONS}
+                "aiagentsinfo": AAI_SITE_ACTIONS, "europeanalternatives": EA_SITE_ACTIONS}
 
 
 def _cfg() -> dict:
@@ -274,16 +290,32 @@ def parse_aai_listing(page: str) -> dict[str, str]:
     return out
 
 
+def parse_ea_listing(page: str) -> dict[str, str]:
+    """Page publique European Alternatives : publiée ou non, label « EU hosted », prix cités dans la rubrique Pricing."""
+    pre = "annuaire.europeanalternatives."
+    if not page or re.search(r"<title>\s*\|", page) or "Pricing" not in page:
+        return {pre + "statut": "non publiée"}
+    text = _text(re.sub(r"<script.*?</script>|<style.*?</style>", " ", page, flags=re.S | re.I))
+    head = text.split("Pricing")[0]
+    pricing = text.split("Pricing", 1)[1].split("Hosting")[0] if "Pricing" in text else ""
+    nums = sorted({n.replace(",", ".") for n in re.findall(r"(?:€|EUR)\s?(\d[\d.,]*)|(\d[\d.,]*)\s?(?:€|EUR|euros?)", pricing)
+                   for n in n if n}, key=lambda x: float(x.rstrip(".") or 0))
+    out = {pre + "statut": "publiée", pre + "eu_hosted": "oui" if "EU hosted" in head else "non"}
+    if nums:
+        out[pre + "prix"] = ", ".join(nums)
+    return out
+
+
 def _get(url: str) -> str:
     resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0 (FLUGIA-tracking/1.0)"}, timeout=30)
     return resp.text if resp.status_code < 500 else ""
 
 
-def snapshot_site(fetch=None, aad_url: str | None = None, aai_url: str | None = None) -> dict[str, str]:
+def snapshot_site(fetch=None, aad_url: str | None = None, aai_url: str | None = None, ea_url: str | None = None) -> dict[str, str]:
     fetch = fetch or _get
     out = parse_home(fetch(SITE + PAGES["accueil"]))
     out.update(parse_pricing(fetch(SITE + PAGES["tarifs"])))
-    for listing_url, parser in ((aad_url, parse_aad_listing), (aai_url, parse_aai_listing)):
+    for listing_url, parser in ((aad_url, parse_aad_listing), (aai_url, parse_aai_listing), (ea_url, parse_ea_listing)):
         if listing_url:
             try:
                 out.update(parser(fetch(listing_url)))
@@ -296,7 +328,7 @@ def watch_site(db, fetch=None, now: datetime | None = None) -> list[dict]:
     """Relève le site, enregistre les changements par rapport au relevé précédent. Premier passage : simple référence."""
     now = now or datetime.now(timezone.utc)
     p = params(db)
-    current = snapshot_site(fetch, p.get("aiagentsdirectory_url"), p.get("aiagentsinfo_url"))
+    current = snapshot_site(fetch, p.get("aiagentsdirectory_url"), p.get("aiagentsinfo_url"), p.get("europeanalternatives_url"))
     previous = {r["champ"]: r["valeur"] for r in db.query("SELECT champ, valeur FROM veille_site")}
     changes = []
     for champ, valeur in current.items():
@@ -391,6 +423,11 @@ def platform_alerts(db, snapshot: dict, as_of: date, platform: str) -> list:
     url = p.get(f"{platform}_url")
     where = f" ({url})" if url else ""
     out = []
+    if platform == "europeanalternatives":  # suggestion en attente : pas encore de fiche à tenir à jour
+        ea = _ea_alerts(db, url)
+        if not _site_value(db, "annuaire.europeanalternatives.statut") == "publiée":
+            return ea if url else []
+        out.extend(ea)
     if platform == "producthunt":  # avant le lancement : seules les alertes de préparation et de calendrier
         launch_alerts, launched = _ph_launch_alerts(p, as_of, cfg)
         out.extend(launch_alerts)
@@ -611,6 +648,56 @@ def _ph_launch_alerts(p: dict, as_of: date, cfg: dict) -> tuple[list, bool]:
             action=steps.get(days_to, "Relire la fiche, finaliser la galerie et l'offre, confirmer la liste des soutiens."),
         ))
     return out, False
+
+
+def _site_value(db, champ: str) -> str | None:
+    try:
+        rows = db.query("SELECT valeur FROM veille_site WHERE champ = ?", (champ,))
+    except Exception:
+        return None
+    return rows[0]["valeur"] if rows else None
+
+
+def _ea_alerts(db, url: str) -> list:
+    """European Alternatives : suggestion en attente, prix cités différents du site, label « EU hosted » absent."""
+    from .alerts import Alert
+
+    if not url:
+        return []
+    pre = "annuaire.europeanalternatives."
+    status = _site_value(db, pre + "statut")
+    if status is None:
+        return []  # pas encore relevé
+    if status != "publiée":
+        return [Alert(
+            key="europeanalternatives_statut:attente", etape="Visibilité", severite="info",
+            titre="European Alternatives : suggestion en attente de validation",
+            detail="La page publique de FLUGIA n'est pas encore en ligne. L'alerte disparaît d'elle-même à la publication.",
+            action="Suivre le statut dans « Product Suggestions » (european-alternatives.eu/admin/product-suggestions). "
+                   "En attendant, voter pour une catégorie « AI agents » dans « Category Votes » : la suggestion est classée "
+                   "dans les chatbots d'IA générative faute de catégorie adaptée.",
+        )]
+    out = []
+    if _site_value(db, pre + "eu_hosted") == "non":
+        out.append(Alert(
+            key="europeanalternatives_label:eu", etape="Visibilité", severite="info",
+            titre="European Alternatives : label « EU hosted » absent de la fiche",
+            detail="FLUGIA est hébergée en Europe (AWS, centres de données européens) ; le label est un argument fort sur cet annuaire.",
+            action=f"{EA_SUGGEST}, cocher « Is hosted in the EU? » après avoir vérifié les critères du label sur le site de l'annuaire.",
+        ))
+    listed, site = _site_value(db, pre + "prix"), _site_value(db, "tarifs.prix")
+    if listed and site:
+        site_nums = {re.sub(r"[^\d,]", "", x).replace(",", ".") for x in site.split(", ")}
+        norm = lambda x: x.rstrip("0").rstrip(".") if "." in x else x  # noqa: E731
+        unknown = [n for n in listed.split(", ") if norm(n) not in {norm(x) for x in site_nums}]
+        if unknown:
+            out.append(Alert(
+                key=f"europeanalternatives_prix:{'-'.join(unknown)}", etape="Visibilité", severite="moyenne",
+                titre=f"European Alternatives : prix de la fiche absents des tarifs du site ({', '.join(unknown)} €)",
+                detail=f"Prix cités sur la fiche : {listed} € ; tarifs relevés sur flugia.com : {site}.",
+                action=f"{EA_SUGGEST}, mettre à jour la rubrique Pricing.",
+            ))
+    return out
 
 
 def _aai_alerts(db, url: str) -> list:
