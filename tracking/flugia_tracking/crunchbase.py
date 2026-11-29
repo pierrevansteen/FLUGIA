@@ -44,6 +44,12 @@ FIELDS = {
     "annuaire.aiagentsinfo.statut": ("AI Agents Info : fiche publique", "info", ""),
     "annuaire.europeanalternatives.statut": ("European Alternatives : page publique", "info", ""),
     "annuaire.agenthivex.statut": ("AgentHiveX : page publique", "info", ""),
+    "annuaire.startupage.statut": ("StartuPage : page publique", "info", ""),
+    "annuaire.startupage.logo": ("StartuPage : logo", "info", ""),
+    "annuaire.startupage.captures": ("StartuPage : captures d'écran", "info", ""),
+    "annuaire.startupage.video": ("StartuPage : vidéo", "info", ""),
+    "annuaire.startupage.equipe": ("StartuPage : membres de l'équipe", "info", ""),
+    "annuaire.startupage.prix": ("StartuPage : prix cités (€)", "info", ""),
     "annuaire.agenthivex.modele_prix": ("AgentHiveX : modèle de prix affiché", "info", ""),
     "annuaire.agenthivex.avis": ("AgentHiveX : nombre d'avis", "info", ""),
     "annuaire.agenthivex.note": ("AgentHiveX : note moyenne", "info", ""),
@@ -206,6 +212,19 @@ PLATFORMS = {
                    "revue": "accroche, description, prix, images et lien vers la documentation",
                    "pourquoi": "les fiches alimentent les comparatifs, classements et guides de l'annuaire",
                    "complet": ""},
+    "startupage": {"nom": "StartuPage", "fields": {}, "presse": False,
+                   "revue": "description, prix, proposition de valeur, captures, vidéo et équipe",
+                   "pourquoi": "investisseurs, talents et partenaires y découvrent les startups",
+                   "complet": ""},
+}
+SP_EDIT = "Sur startupa.ge : tableau de bord > Startups > FLUGIA > modifier la page"
+SP_SITE_ACTIONS = {
+    "accueil.titre": f"{SP_EDIT}, mettre à jour l'accroche.",
+    "accueil.description": f"{SP_EDIT}, aligner la description et la proposition de valeur.",
+    "accueil.accroche": f"Vérifier que l'accroche reflète toujours le positionnement ; sinon {SP_EDIT}.",
+    "offre.co_workers": f"{SP_EDIT}, mettre à jour « Problem solved » et « Additional info ».",
+    "tarifs.prix": f"{SP_EDIT}, mettre à jour la rubrique Pricing.",
+    "reseaux": f"{SP_EDIT}, vérifier les liens.",
 }
 AHX_EDIT = "Sur agenthivex.com : Profile > My Tools > « Edit submission »"
 AHX_SITE_ACTIONS = {
@@ -262,7 +281,7 @@ AAI_SITE_ACTIONS = {
 }
 SITE_ACTIONS = {"alternativeto": AT_SITE_ACTIONS, "aiagentsdirectory": AAD_SITE_ACTIONS, "producthunt": PH_SITE_ACTIONS,
                 "aiagentsinfo": AAI_SITE_ACTIONS, "europeanalternatives": EA_SITE_ACTIONS, "saashub": SH_SITE_ACTIONS,
-                "agenthivex": AHX_SITE_ACTIONS}
+                "agenthivex": AHX_SITE_ACTIONS, "startupage": SP_SITE_ACTIONS}
 
 
 def _cfg() -> dict:
@@ -376,18 +395,41 @@ def parse_ahx_listing(page: str) -> dict[str, str]:
     return out
 
 
+def parse_sp_listing(page: str) -> dict[str, str]:
+    """Page publique StartuPage (startupa.ge/startups/…) : logo, captures, vidéo, équipe et prix affichés."""
+    pre = "annuaire.startupage."
+    if not page or not re.search(r"<title>[^<]*Startup Profile", page):
+        return {pre + "statut": "non publiée"}
+    main = page.split(">Team")[0]
+    text = _text(re.sub(r"<script.*?</script>|<style.*?</style>", " ", page, flags=re.S | re.I))
+    team = re.search(r"\bTeam\s+(\d+)", text)
+    pricing = text.split("Pricing", 1)[1].split("Value proposition")[0] if "Pricing" in text else ""
+    nums = sorted({n.replace(",", ".") for pair in re.findall(r"(?:€|EUR)\s?(\d[\d.,]*)|(\d[\d.,]*)\s?(?:€|EUR)", pricing)
+                   for n in pair if n}, key=lambda x: float(x.rstrip(".") or 0))
+    out = {
+        pre + "statut": "publiée",
+        pre + "logo": "oui" if re.search(r'alt="FLUGIA logo"', main, re.I) else "non",
+        pre + "captures": str(len(set(re.findall(r'alt="FLUGIA screenshot (\d+)"', main, re.I)))),
+        pre + "video": "oui" if re.search(r"youtube\.com/embed|player\.vimeo|loom\.com/embed|<video", main) else "non",
+        pre + "equipe": team.group(1) if team else "0",
+    }
+    if nums:
+        out[pre + "prix"] = ", ".join(nums)
+    return out
+
+
 def _get(url: str) -> str:
     resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0 (FLUGIA-tracking/1.0)"}, timeout=30)
     return resp.text if resp.status_code < 500 else ""
 
 
 def snapshot_site(fetch=None, aad_url: str | None = None, aai_url: str | None = None, ea_url: str | None = None,
-                  ahx_url: str | None = None) -> dict[str, str]:
+                  ahx_url: str | None = None, sp_url: str | None = None) -> dict[str, str]:
     fetch = fetch or _get
     out = parse_home(fetch(SITE + PAGES["accueil"]))
     out.update(parse_pricing(fetch(SITE + PAGES["tarifs"])))
     for listing_url, parser in ((aad_url, parse_aad_listing), (aai_url, parse_aai_listing), (ea_url, parse_ea_listing),
-                                (ahx_url, parse_ahx_listing)):
+                                (ahx_url, parse_ahx_listing), (sp_url, parse_sp_listing)):
         if listing_url:
             try:
                 out.update(parser(fetch(listing_url)))
@@ -401,7 +443,7 @@ def watch_site(db, fetch=None, now: datetime | None = None) -> list[dict]:
     now = now or datetime.now(timezone.utc)
     p = params(db)
     current = snapshot_site(fetch, p.get("aiagentsdirectory_url"), p.get("aiagentsinfo_url"), p.get("europeanalternatives_url"),
-                            p.get("agenthivex_url"))
+                            p.get("agenthivex_url"), p.get("startupage_url"))
     previous = {r["champ"]: r["valeur"] for r in db.query("SELECT champ, valeur FROM veille_site")}
     changes = []
     for champ, valeur in current.items():
@@ -501,6 +543,8 @@ def platform_alerts(db, snapshot: dict, as_of: date, platform: str) -> list:
         if not _site_value(db, "annuaire.europeanalternatives.statut") == "publiée":
             return ea if url else []
         out.extend(ea)
+    if platform == "startupage":
+        out.extend(_sp_alerts(db, url))
     if platform == "agenthivex":  # en modération : seule l'alerte d'attente
         ahx = _ahx_alerts(db, url, as_of, p, latest_changes=_recent_changes(db, as_of, cfg))
         if _site_value(db, "annuaire.agenthivex.statut") != "publiée":
@@ -744,6 +788,47 @@ def _recent_changes(db, as_of: date, cfg: dict) -> dict:
     except Exception:
         return {}
     return {r["champ"]: r for r in rows}
+
+
+def _sp_alerts(db, url: str) -> list:
+    """StartuPage : page retirée, logo, captures, vidéo, équipe et prix lus sur la page publique (chaque nuit)."""
+    from .alerts import Alert
+
+    if not url:
+        return []
+    pre = "annuaire.startupage."
+    status = _site_value(db, pre + "statut")
+    if status is None:
+        return []
+    if status != "publiée":
+        return [Alert(key="startupage_statut:absente", etape="Visibilité", severite="moyenne",
+                      titre="StartuPage : la page FLUGIA ne s'affiche plus",
+                      detail="Lors du dernier relevé, la page publique de la startup ne répondait plus.",
+                      action="Vérifier la page dans le tableau de bord StartuPage (Startups) et l'adresse saisie dans Paramétrages.")]
+    out, how = [], f"{SP_EDIT}. L'alerte disparaît d'elle-même quand l'élément apparaît sur la page publique."
+    checks = [
+        ("logo", _site_value(db, pre + "logo") == "non", "moyenne", "logo", "La page affiche le logo par défaut."),
+        ("captures", (_site_value(db, pre + "captures") or "0") == "0", "moyenne", "captures d'écran",
+         "Aucune capture : ajouter 3 à 5 écrans de l'application."),
+        ("video", _site_value(db, pre + "video") == "non", "info", "vidéo de démo", "Aucune vidéo sur la page."),
+        ("equipe", int(_site_value(db, pre + "equipe") or 0) < 2, "info", "co-fondateur dans l'équipe",
+         "Un seul membre affiché : Ahmed Hilami (co-fondateur) peut rejoindre la page via « Join an existing startup »."),
+    ]
+    for key, missing, sev, lbl, detail in checks:
+        if missing:
+            out.append(Alert(key=f"startupage_manque:{key}", etape="Visibilité", severite=sev,
+                             titre=f"StartuPage : information à ajouter sur la page ({lbl})", detail=detail, action=how))
+    listed, site = _site_value(db, pre + "prix"), _site_value(db, "tarifs.prix")
+    if listed and site:
+        norm = lambda x: x.rstrip("0").rstrip(".") if "." in x else x  # noqa: E731
+        site_nums = {norm(re.sub(r"[^\d,]", "", x).replace(",", ".")) for x in site.split(", ")}
+        unknown = [n for n in listed.split(", ") if norm(n) not in site_nums]
+        if unknown:
+            out.append(Alert(key=f"startupage_prix:{'-'.join(unknown)}", etape="Visibilité", severite="moyenne",
+                             titre=f"StartuPage : prix de la page absents des tarifs du site ({', '.join(unknown)} €)",
+                             detail=f"Prix cités sur la page : {listed} € ; tarifs relevés sur flugia.com : {site}.",
+                             action=f"{SP_EDIT}, mettre à jour la rubrique Pricing."))
+    return out
 
 
 def _ahx_alerts(db, url: str, as_of: date, p: dict, latest_changes: dict) -> list:
