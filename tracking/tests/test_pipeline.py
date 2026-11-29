@@ -270,3 +270,29 @@ def test_saashub_alerts(tmp_path):
     assert al["saashub_fiche:publiee"].titre == "SaaSHub : fiche en attente de validation"
     assert "saashub.com/manage/flugia > Competitors" in al["saashub_fiche:concurrents"].action
     assert "Sintra" in al["saashub_fiche:concurrents"].action
+
+
+def test_agenthivex_alerts(tmp_path):
+    from datetime import datetime as dt, timedelta as td, timezone as tz
+
+    from flugia_tracking import crunchbase
+
+    url = "https://agenthivex.com/agent/flugia"
+    listing = {"page": "<title>AI Tools Directory 2026</title><p>Not found</p>"}
+    pages = {"/": "<title>FLUGIA</title>", "/pricing-flugia/": "<p>59 €</p>"}
+    fetch = lambda u: listing["page"] if u == url else pages[u.replace(crunchbase.SITE, "")]  # noqa: E731
+    db = DB(f"sqlite:///{tmp_path / 'h.db'}")
+    as_of = seed(db)
+    snap = kpis.compute(db, as_of)
+    crunchbase.set_param(db, "agenthivex_url", url)
+    crunchbase.set_param(db, "agenthivex_maj", (as_of - td(days=2)).isoformat())
+    crunchbase.watch_site(db, fetch)
+    ahx = lambda: {a.key: a for a in alerts.evaluate(snap, None, db) if a.key.startswith("agenthivex_")}  # noqa: E731
+    assert list(ahx()) == ["agenthivex_statut:attente"]
+    crunchbase.set_param(db, "agenthivex_maj", (as_of - td(days=10)).isoformat())
+    assert ahx()["agenthivex_statut:retard"].severite == "moyenne"
+
+    listing["page"] = "<h1>FLUGIA</h1><h3>Quick Facts</h3><p>Category AI Platform Pricing Paid Reviews 2 Rating 4.5 Launch</p>"
+    crunchbase.watch_site(db, fetch, now=dt.combine(as_of, dt.min.time(), tz.utc))
+    keys = list(ahx())
+    assert "agenthivex_avis:2" in keys and not any(k.startswith("agenthivex_statut") for k in keys)
