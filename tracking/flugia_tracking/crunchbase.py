@@ -192,7 +192,40 @@ PLATFORMS = {
                              "revue": "description courte et longue, prix, hébergement, catégorie et liens",
                              "pourquoi": "les entreprises qui cherchent une alternative européenne aux outils américains y comparent les solutions",
                              "complet": ""},
+    "saashub": {"nom": "SaaSHub", "fields": {}, "presse": False,
+                "revue": "vérification trimestrielle exigée par SaaSHub (Manage > Verification), puis accroche, description, prix, "
+                         "captures, fonctionnalités et concurrents",
+                "pourquoi": "SaaSHub demande de revérifier chaque fiche tous les trimestres, sinon elle n'est plus marquée comme à jour",
+                "complet": "Une fiche complète est approuvée plus vite (d'une semaine à plusieurs mois selon la complétude) "
+                           "et apparaît sur les pages de comparaison avec les concurrents."},
 }
+SH = "Sur saashub.com/manage/flugia"
+SH_FIELDS = {
+    "publiee": ("Fiche approuvée", "moyenne",
+                f"Fiche en attente d'approbation. {SH}, compléter la fiche pour accélérer la validation ; option payante "
+                "« Priority+ » (validation en 24 h)."),
+    "logo": ("Logo", "moyenne", f"{SH} > Images : logo carré en PNG ou JPG."),
+    "tagline": ("Accroche (tagline)", "moyenne", f"{SH} > Details : accroche de 250 caractères maximum."),
+    "description": ("Description", "moyenne", f"{SH} > Details : description (2 000 caractères maximum)."),
+    "prix": ("Prix", "moyenne", f"{SH} > Pricing : prix de départ, facturation et essai gratuit."),
+    "categories": ("Catégories", "info", f"{SH} > Categories : AI Agents, Marketing Automation, Sales Automation…"),
+    "concurrents": ("Concurrents", "moyenne", "{SH} > Competitors : lier FLUGIA à ses concurrents ({concurrents})."),
+    "captures": ("Captures d'écran", "moyenne", f"{SH} > Images : ajouter 3 à 5 captures de l'interface."),
+    "fonctionnalites": ("Fonctionnalités", "info", f"{SH} > Features : lister les principales fonctionnalités avec une phrase chacune."),
+    "questions": ("Questions-réponses", "info", f"{SH} > Q&A : répondre aux questions (ce qui rend FLUGIA unique, public visé, histoire…)."),
+    "video": ("Vidéo", "info", f"{SH} > Videos : ajouter une vidéo de démonstration."),
+    "startup": ("Détails de la startup", "info", f"{SH} > Details : ville (Bruxelles) et nombre d'employés."),
+    "liens": ("Liens (LinkedIn, blog)", "info", f"{SH} > Details : liens LinkedIn et blog."),
+}
+SH_SITE_ACTIONS = {
+    "accueil.titre": f"{SH} > Details : mettre à jour l'accroche.",
+    "accueil.description": f"{SH} > Details : aligner la description sur celle du site.",
+    "accueil.accroche": f"Vérifier que l'accroche reflète toujours le positionnement ; sinon {SH} > Details.",
+    "offre.co_workers": f"{SH} > Details et Features : mettre à jour la description et les fonctionnalités.",
+    "tarifs.prix": f"{SH} > Pricing : mettre à jour le prix de départ.",
+    "reseaux": f"{SH} > Details : mettre à jour les liens.",
+}
+PLATFORMS["saashub"]["fields"] = SH_FIELDS
 EA_SUGGEST = "Sur european-alternatives.eu/admin : Products > FLUGIA > « Suggest change »"
 EA_SITE_ACTIONS = {
     "accueil.titre": f"{EA_SUGGEST}, mettre à jour la description courte.",
@@ -211,7 +244,7 @@ AAI_SITE_ACTIONS = {
     "reseaux": "Mettre à jour les liens sociaux via « Claim / update this listing ».",
 }
 SITE_ACTIONS = {"alternativeto": AT_SITE_ACTIONS, "aiagentsdirectory": AAD_SITE_ACTIONS, "producthunt": PH_SITE_ACTIONS,
-                "aiagentsinfo": AAI_SITE_ACTIONS, "europeanalternatives": EA_SITE_ACTIONS}
+                "aiagentsinfo": AAI_SITE_ACTIONS, "europeanalternatives": EA_SITE_ACTIONS, "saashub": SH_SITE_ACTIONS}
 
 
 def _cfg() -> dict:
@@ -508,7 +541,7 @@ def platform_alerts(db, snapshot: dict, as_of: date, platform: str) -> list:
                     titre=(f"{nom} : fiche en attente de validation" if k == "publiee"
                            else f"{nom} : information à ajouter sur la fiche ({_lower(lbl)})"),
                     detail=conf["complet"],
-                    action=action.format(concurrents=competitors) + where
+                    action=action.format(concurrents=competitors, SH=SH) + where
                     + (" Cocher « Fait » une fois la fiche publiée." if k == "publiee" else " Cocher « Fait » une fois l'information ajoutée."),
                 ))
 
