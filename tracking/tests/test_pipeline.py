@@ -253,3 +253,20 @@ def test_europeanalternatives_alerts(tmp_path):
     crunchbase.watch_site(db, fetch, now=dt.combine(as_of, dt.min.time(), tz.utc))
     keys = sorted(a.key for a in alerts.evaluate(snap, None, db) if a.key.startswith("europeanalternatives_"))
     assert keys == ["europeanalternatives_label:eu", "europeanalternatives_prix:49"]
+
+
+def test_saashub_alerts(tmp_path):
+    from flugia_tracking import crunchbase
+
+    db = DB(f"sqlite:///{tmp_path / 's.db'}")
+    as_of = seed(db)
+    snap = kpis.compute(db, as_of)
+    assert not [a for a in alerts.evaluate(snap, None, db) if a.key.startswith("saashub_")]  # fiche non déclarée
+    crunchbase.set_param(db, "saashub_url", "https://www.saashub.com/flugia")
+    crunchbase.set_param(db, "saashub_maj", as_of.isoformat())
+    crunchbase.set_param(db, "saashub_fiche", ",".join(k for k in crunchbase.SH_FIELDS if k not in ("publiee", "concurrents")))
+    al = {a.key: a for a in alerts.evaluate(snap, None, db) if a.key.startswith("saashub_")}
+    assert set(al) == {"saashub_fiche:publiee", "saashub_fiche:concurrents"}
+    assert al["saashub_fiche:publiee"].titre == "SaaSHub : fiche en attente de validation"
+    assert "saashub.com/manage/flugia > Competitors" in al["saashub_fiche:concurrents"].action
+    assert "Sintra" in al["saashub_fiche:concurrents"].action
