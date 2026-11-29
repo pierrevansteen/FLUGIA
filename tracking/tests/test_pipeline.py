@@ -296,3 +296,22 @@ def test_agenthivex_alerts(tmp_path):
     crunchbase.watch_site(db, fetch, now=dt.combine(as_of, dt.min.time(), tz.utc))
     keys = list(ahx())
     assert "agenthivex_avis:2" in keys and not any(k.startswith("agenthivex_statut") for k in keys)
+
+
+def test_startupage_alerts(tmp_path):
+    from flugia_tracking import crunchbase
+
+    url = "https://startupa.ge/startups/flugia"
+    listing = ('<title>FLUGIA: Startup Profile | StartuPage</title><img alt="FLUGIA logo" src="x">'
+               '<p>Pricing Standard from EUR 49/month, Business from EUR 99/month. Value proposition x</p>'
+               '<h2>Team</h2><p>Team 1 PIERRE</p>')
+    pages = {"/": "<title>FLUGIA</title>", "/pricing-flugia/": "<p>59 €</p><p>99 €</p>"}
+    fetch = lambda u: listing if u == url else pages[u.replace(crunchbase.SITE, "")]  # noqa: E731
+    db = DB(f"sqlite:///{tmp_path / 'sp.db'}")
+    as_of = seed(db)
+    snap = kpis.compute(db, as_of)
+    crunchbase.set_param(db, "startupage_url", url)
+    crunchbase.set_param(db, "startupage_maj", as_of.isoformat())
+    crunchbase.watch_site(db, fetch)
+    keys = sorted(a.key for a in alerts.evaluate(snap, None, db) if a.key.startswith("startupage_"))
+    assert keys == ["startupage_manque:captures", "startupage_manque:equipe", "startupage_manque:video", "startupage_prix:49"]
