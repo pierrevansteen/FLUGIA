@@ -43,6 +43,10 @@ FIELDS = {
     "annuaire.aiagentsdirectory.note": ("AI Agents Directory : note moyenne", "info", ""),
     "annuaire.aiagentsinfo.statut": ("AI Agents Info : fiche publique", "info", ""),
     "annuaire.europeanalternatives.statut": ("European Alternatives : page publique", "info", ""),
+    "annuaire.agenthivex.statut": ("AgentHiveX : page publique", "info", ""),
+    "annuaire.agenthivex.modele_prix": ("AgentHiveX : modèle de prix affiché", "info", ""),
+    "annuaire.agenthivex.avis": ("AgentHiveX : nombre d'avis", "info", ""),
+    "annuaire.agenthivex.note": ("AgentHiveX : note moyenne", "info", ""),
     "annuaire.europeanalternatives.eu_hosted": ("European Alternatives : label « EU hosted »", "info", ""),
     "annuaire.europeanalternatives.prix": ("European Alternatives : prix cités (€)", "info", ""),
     "annuaire.aiagentsinfo.logo": ("AI Agents Info : logo", "info", ""),
@@ -198,6 +202,19 @@ PLATFORMS = {
                 "pourquoi": "SaaSHub demande de revérifier chaque fiche tous les trimestres, sinon elle n'est plus marquée comme à jour",
                 "complet": "Une fiche complète est approuvée plus vite (d'une semaine à plusieurs mois selon la complétude) "
                            "et apparaît sur les pages de comparaison avec les concurrents."},
+    "agenthivex": {"nom": "AgentHiveX", "fields": {}, "presse": False,
+                   "revue": "accroche, description, prix, images et lien vers la documentation",
+                   "pourquoi": "les fiches alimentent les comparatifs, classements et guides de l'annuaire",
+                   "complet": ""},
+}
+AHX_EDIT = "Sur agenthivex.com : Profile > My Tools > « Edit submission »"
+AHX_SITE_ACTIONS = {
+    "accueil.titre": f"{AHX_EDIT}, mettre à jour l'accroche (100 caractères maximum).",
+    "accueil.description": f"{AHX_EDIT}, aligner la description sur celle du site.",
+    "accueil.accroche": f"Vérifier que l'accroche reflète toujours le positionnement ; sinon {AHX_EDIT}.",
+    "offre.co_workers": f"{AHX_EDIT}, mettre à jour la description et les images.",
+    "tarifs.prix": f"{AHX_EDIT}, mettre à jour le prix cité dans la description.",
+    "reseaux": f"{AHX_EDIT}, vérifier les liens.",
 }
 SH = "Sur saashub.com/manage/flugia"
 SH_FIELDS = {
@@ -244,7 +261,8 @@ AAI_SITE_ACTIONS = {
     "reseaux": "Mettre à jour les liens sociaux via « Claim / update this listing ».",
 }
 SITE_ACTIONS = {"alternativeto": AT_SITE_ACTIONS, "aiagentsdirectory": AAD_SITE_ACTIONS, "producthunt": PH_SITE_ACTIONS,
-                "aiagentsinfo": AAI_SITE_ACTIONS, "europeanalternatives": EA_SITE_ACTIONS, "saashub": SH_SITE_ACTIONS}
+                "aiagentsinfo": AAI_SITE_ACTIONS, "europeanalternatives": EA_SITE_ACTIONS, "saashub": SH_SITE_ACTIONS,
+                "agenthivex": AHX_SITE_ACTIONS}
 
 
 def _cfg() -> dict:
@@ -339,16 +357,37 @@ def parse_ea_listing(page: str) -> dict[str, str]:
     return out
 
 
+def parse_ahx_listing(page: str) -> dict[str, str]:
+    """Page publique AgentHiveX (/agent/…) : publiée ou non, prix, nombre d'avis et note (encadré « Quick Facts »)."""
+    pre = "annuaire.agenthivex."
+    if not page or "Quick Facts" not in page:
+        return {pre + "statut": "non publiée", pre + "avis": "0"}
+    text = _text(re.sub(r"<script.*?</script>|<style.*?</style>", " ", page, flags=re.S | re.I))
+    facts = text.split("Quick Facts", 1)[1][:300]
+    out = {pre + "statut": "publiée"}
+    m = re.search(r"Pricing\s+(Free|Freemium|Paid)", facts)
+    if m:
+        out[pre + "modele_prix"] = m.group(1)
+    r = re.search(r"Reviews\s+(\d+)", facts)
+    out[pre + "avis"] = r.group(1) if r else "0"
+    n = re.search(r"Rating\s+([\d.]+)", facts)
+    if n:
+        out[pre + "note"] = n.group(1)
+    return out
+
+
 def _get(url: str) -> str:
     resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0 (FLUGIA-tracking/1.0)"}, timeout=30)
     return resp.text if resp.status_code < 500 else ""
 
 
-def snapshot_site(fetch=None, aad_url: str | None = None, aai_url: str | None = None, ea_url: str | None = None) -> dict[str, str]:
+def snapshot_site(fetch=None, aad_url: str | None = None, aai_url: str | None = None, ea_url: str | None = None,
+                  ahx_url: str | None = None) -> dict[str, str]:
     fetch = fetch or _get
     out = parse_home(fetch(SITE + PAGES["accueil"]))
     out.update(parse_pricing(fetch(SITE + PAGES["tarifs"])))
-    for listing_url, parser in ((aad_url, parse_aad_listing), (aai_url, parse_aai_listing), (ea_url, parse_ea_listing)):
+    for listing_url, parser in ((aad_url, parse_aad_listing), (aai_url, parse_aai_listing), (ea_url, parse_ea_listing),
+                                (ahx_url, parse_ahx_listing)):
         if listing_url:
             try:
                 out.update(parser(fetch(listing_url)))
@@ -361,7 +400,8 @@ def watch_site(db, fetch=None, now: datetime | None = None) -> list[dict]:
     """Relève le site, enregistre les changements par rapport au relevé précédent. Premier passage : simple référence."""
     now = now or datetime.now(timezone.utc)
     p = params(db)
-    current = snapshot_site(fetch, p.get("aiagentsdirectory_url"), p.get("aiagentsinfo_url"), p.get("europeanalternatives_url"))
+    current = snapshot_site(fetch, p.get("aiagentsdirectory_url"), p.get("aiagentsinfo_url"), p.get("europeanalternatives_url"),
+                            p.get("agenthivex_url"))
     previous = {r["champ"]: r["valeur"] for r in db.query("SELECT champ, valeur FROM veille_site")}
     changes = []
     for champ, valeur in current.items():
@@ -461,6 +501,11 @@ def platform_alerts(db, snapshot: dict, as_of: date, platform: str) -> list:
         if not _site_value(db, "annuaire.europeanalternatives.statut") == "publiée":
             return ea if url else []
         out.extend(ea)
+    if platform == "agenthivex":  # en modération : seule l'alerte d'attente
+        ahx = _ahx_alerts(db, url, as_of, p, latest_changes=_recent_changes(db, as_of, cfg))
+        if _site_value(db, "annuaire.agenthivex.statut") != "publiée":
+            return ahx if url else []
+        out.extend(ahx)
     if platform == "producthunt":  # avant le lancement : seules les alertes de préparation et de calendrier
         launch_alerts, launched = _ph_launch_alerts(p, as_of, cfg)
         out.extend(launch_alerts)
@@ -689,6 +734,53 @@ def _site_value(db, champ: str) -> str | None:
     except Exception:
         return None
     return rows[0]["valeur"] if rows else None
+
+
+def _recent_changes(db, as_of: date, cfg: dict) -> dict:
+    since = (datetime.combine(as_of, datetime.min.time()) - timedelta(days=cfg["changements_jours"])).isoformat()
+    try:
+        rows = db.query("SELECT detecte_le, champ, avant, apres FROM veille_changements WHERE detecte_le >= ? ORDER BY detecte_le",
+                        (since,))
+    except Exception:
+        return {}
+    return {r["champ"]: r for r in rows}
+
+
+def _ahx_alerts(db, url: str, as_of: date, p: dict, latest_changes: dict) -> list:
+    """AgentHiveX : modération (3 à 5 jours ouvrés annoncés), puis nouveaux avis sur la fiche publiée."""
+    from .alerts import Alert
+    from .brand import day as fday
+
+    if not url:
+        return []
+    pre = "annuaire.agenthivex."
+    status = _site_value(db, pre + "statut")
+    if status is None:
+        return []
+    if status != "publiée":
+        sent = p.get("agenthivex_maj")
+        waited = (as_of - date.fromisoformat(sent[:10])).days if sent else None
+        late = waited is not None and waited > 7
+        return [Alert(
+            key="agenthivex_statut:" + ("retard" if late else "attente"), etape="Visibilité",
+            severite="moyenne" if late else "info",
+            titre=("AgentHiveX : fiche toujours en modération après " + f"{waited} jours") if late
+            else "AgentHiveX : fiche en attente de modération",
+            detail="L'annuaire annonce une validation en 3 à 5 jours ouvrés. L'alerte disparaît d'elle-même à la publication.",
+            action=("Vérifier le statut dans Profile > My Tools, puis relancer l'équipe via agenthivex.com/contact "
+                    "ou passer en « Fast Track » (0,99 $)." if late else "Rien à faire pour l'instant : suivre le statut dans Profile > My Tools."),
+        )]
+    out = []
+    c = latest_changes.get(pre + "avis")
+    if c and (c["apres"] or "").isdigit() and int(c["apres"]) > int(c["avant"] if (c["avant"] or "").isdigit() else 0):
+        note = _site_value(db, pre + "note")
+        out.append(Alert(
+            key=f"agenthivex_avis:{c['apres']}", etape="Visibilité", severite="moyenne",
+            titre=f"AgentHiveX : nouvel avis sur la fiche ({c['avant']} → {c['apres']})",
+            detail=f"Détecté le {fday(str(c['detecte_le'])[:10])}" + (f" ; note moyenne : {note}/5." if note else "."),
+            action=f"Lire l'avis sur la fiche ({url}) et y répondre si possible.",
+        ))
+    return out
 
 
 def _ea_alerts(db, url: str) -> list:
