@@ -400,6 +400,10 @@ st.markdown(
 
     /* Sections : numéro, filet, titre */
     .fl-section {{ display: flex; gap: 14px; align-items: flex-start; margin: 2.6rem 0 1rem; padding-top: 1.3rem; border-top: 1px solid #E5EAF1; }}
+    /* Assistant */
+    .st-key-fl_chat {{ background: #FAFBFF; border-radius: 20px !important; }}
+    .fl-chat-empty {{ font-size: .78rem; font-weight: 600; color: #6B7280; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 4px; }}
+    [data-testid="stChatMessage"] {{ background: transparent; }}
     .fl-section.first {{ border-top: 0; padding-top: 0; margin-top: 1rem; }}
     .fl-section .num {{ flex: none; font-size: .78rem; font-weight: 700; color: var(--c); background: color-mix(in srgb, var(--c) 10%, white);
         border-radius: 8px; padding: 4px 8px; margin-top: 2px; font-variant-numeric: tabular-nums; }}
@@ -775,6 +779,89 @@ def page_accueil():
                 h1.markdown(f"~~{esc(a['titre'])}~~  \n<span style='color:#6B7280;font-size:.8rem'>{esc(a['stage'])}</span>",
                             unsafe_allow_html=True)
                 h2.button("Réafficher", key=f"undo_{a['key']}", on_click=restore_done, args=(a["key"],), type="tertiary")
+
+    assistant_chat(shown)
+
+
+def _anthropic_key() -> str | None:
+    try:
+        if "ANTHROPIC_API_KEY" in st.secrets:
+            return st.secrets["ANTHROPIC_API_KEY"]
+    except Exception:  # noqa: BLE001
+        pass
+    return os.environ.get("ANTHROPIC_API_KEY")
+
+
+CHAT_SUGGESTIONS = [
+    "Pourquoi le nombre de visites du site a-t-il évolué sur la période ?",
+    "Quel canal apporte les inscriptions au meilleur coût ?",
+    "Que faire en priorité cette semaine pour atteindre les objectifs ?",
+    "FLUGIA est-elle plus citée par les IA qu'il y a un mois ?",
+]
+TOOL_LABELS = {"lister_indicateurs": "Inventaire des indicateurs", "serie": "Lecture de l'évolution",
+               "comparer": "Comparaison des périodes", "clients": "Lecture des comptes clients"}
+
+
+def assistant_chat(alerts: list[dict]):
+    """Section « Questions sur les données » : Claude répond en interrogeant les données du tableau de bord."""
+    from flugia_tracking import assistant as ast_mod
+
+    section("Questions sur les données",
+            "Posez une question en français : l'assistant consulte les données de tous les outils (publicité, site, GEO, "
+            "inscriptions, veille) et explique les chiffres.")
+    key = _anthropic_key()
+    if not key:
+        st.info("L'assistant s'activera dès que la clé ANTHROPIC_API_KEY sera ajoutée aux secrets de l'application Streamlit "
+                "(Manage app → Settings → Secrets).", icon=":material/key:")
+        return
+    ss.setdefault("chat", [])
+    ss.setdefault("chat_n", 0)
+    box = st.container(border=True, key="fl_chat")
+    with box:
+        if not ss["chat"]:
+            st.markdown('<div class="fl-chat-empty">Exemples de questions</div>', unsafe_allow_html=True)
+            pick = st.pills("Exemples", CHAT_SUGGESTIONS, label_visibility="collapsed", key=f"chat_sugg_{ss['chat_n']}")
+        else:
+            pick = None
+        for msg in ss["chat"]:
+            with st.chat_message(msg["role"], avatar=":material/person:" if msg["role"] == "user" else ":material/insights:"):
+                st.markdown(msg["content"])
+        typed = st.chat_input("Ex. : comment se fait-il que le site a chuté en nombre de visites ?", key="chat_in")
+        question = typed or pick
+        if question:
+            ss["chat_n"] += 1
+            ss["chat"].append({"role": "user", "content": question})
+            with st.chat_message("user", avatar=":material/person:"):
+                st.markdown(question)
+            with st.chat_message("assistant", avatar=":material/insights:"):
+                status = st.status("Analyse des données…", expanded=False)
+                tools = ast_mod.DataTools(m_all, accounts, METRIC_NAMES, METRIC_STAGE, AVG_METRICS)
+                cbd = load_crunchbase(DB_URL)
+                context = ast_mod.context_block(
+                    date.today(), fmt_period(start, end),
+                    f"comparée à {brand.day(pstart.date())} – {brand.day(pend.date(), True)}" if COMPARE_ON else "sans comparaison",
+                    alerts, runs, cbd.get("changes", []), cbd.get("events", []), OBJ)
+
+                def on_tool(name, args):
+                    detail = ", ".join(f"{v}" for k_, v in (args or {}).items() if k_ in ("indicateur", "group_by", "debut", "fin"))
+                    status.write(f"{TOOL_LABELS.get(name, name)}" + (f" · {detail}" if detail else ""))
+
+                try:
+                    import anthropic
+                    client = anthropic.Anthropic(api_key=key)
+                    text = st.write_stream(ast_mod.answer(client, ss["chat"], tools, context, on_tool))
+                    status.update(label="Données consultées", state="complete")
+                except Exception as e:  # noqa: BLE001
+                    status.update(label="Analyse impossible", state="error")
+                    why = ("la clé ANTHROPIC_API_KEY est refusée : vérifiez-la dans les secrets de l'application"
+                           if type(e).__name__ in ("AuthenticationError", "PermissionDeniedError") else f"{type(e).__name__}, réessayez dans un instant")
+                    text = f"_L'assistant n'a pas pu répondre ({why})._"
+                    st.markdown(text)
+            ss["chat"].append({"role": "assistant", "content": text if isinstance(text, str) else "".join(map(str, text))})
+            st.rerun()
+    if ss["chat"]:
+        st.button("Nouvelle conversation", icon=":material/restart_alt:", type="tertiary",
+                  on_click=lambda: ss.update(chat=[], chat_n=ss["chat_n"] + 1))
 
 
 # ------------------------------------------------------------------ 2. Visibilité
