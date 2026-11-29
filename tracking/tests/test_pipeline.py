@@ -228,3 +228,28 @@ def test_aiagentsinfo_listing_alerts(tmp_path):
     keys = sorted(a.key for a in alerts.evaluate(snap, None, db) if a.key.startswith("aiagentsinfo_"))
     assert keys == ["aiagentsinfo_manque:captures", "aiagentsinfo_manque:cas_usage", "aiagentsinfo_manque:logo",
                     "aiagentsinfo_manque:video", "aiagentsinfo_prix:49"]
+
+
+def test_europeanalternatives_alerts(tmp_path):
+    from datetime import datetime as dt, timezone as tz
+
+    from flugia_tracking import crunchbase
+
+    url = "https://european-alternatives.eu/product/flugia"
+    listing = {"page": "<title> | European Alternatives</title>"}
+    pages = {"/": "<title>FLUGIA</title>", "/pricing-flugia/": "<p>59 €</p><p>99 €</p><p>999 €</p>"}
+    fetch = lambda u: listing["page"] if u == url else pages[u.replace(crunchbase.SITE, "")]  # noqa: E731
+    db = DB(f"sqlite:///{tmp_path / 'e.db'}")
+    as_of = seed(db)
+    snap = kpis.compute(db, as_of)
+    crunchbase.set_param(db, "europeanalternatives_url", url)
+    crunchbase.set_param(db, "europeanalternatives_maj", as_of.isoformat())
+    crunchbase.watch_site(db, fetch)
+    keys = [a.key for a in alerts.evaluate(snap, None, db) if a.key.startswith("europeanalternatives_")]
+    assert keys == ["europeanalternatives_statut:attente"]
+
+    listing["page"] = ("<title>FLUGIA | European Alternatives</title><p>FLUGIA Belgium EU</p><h2>Pricing</h2>"
+                       "<p>Standard from EUR 49 per month and Business from EUR 99 per month.</p><h2>Hosting</h2>")
+    crunchbase.watch_site(db, fetch, now=dt.combine(as_of, dt.min.time(), tz.utc))
+    keys = sorted(a.key for a in alerts.evaluate(snap, None, db) if a.key.startswith("europeanalternatives_"))
+    assert keys == ["europeanalternatives_label:eu", "europeanalternatives_prix:49"]
