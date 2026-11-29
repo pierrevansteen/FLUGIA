@@ -337,3 +337,69 @@ def test_uneed_launch_alerts(tmp_path):
     crunchbase.set_param(db, "uneed_fiche", ",".join(crunchbase.UNEED_PREP))
     crunchbase.set_param(db, "uneed_lancement", (as_of - td(days=1)).isoformat())
     assert any(k.startswith("uneed_lancement:suite:") for k in un())
+
+
+def test_assistant_tools_and_loop():
+    """L'assistant interroge les données via ses outils puis rédige la réponse."""
+    from types import SimpleNamespace
+
+    import pandas as pd
+
+    from flugia_tracking import assistant
+
+    days = pd.date_range("2026-10-01", "2026-11-27")
+    rows = []
+    for d in days:
+        rows.append({"day": d, "channel": "site:seo", "metric": "sessions", "value": 100.0 if d < pd.Timestamp("2026-11-01") else 60.0,
+                     "canal": "SEO", "famille": "SEO"})
+        rows.append({"day": d, "channel": "site:direct", "metric": "sessions", "value": 50.0, "canal": "Direct", "famille": None})
+    m = pd.DataFrame(rows)
+    tools = assistant.DataTools(m, pd.DataFrame(), {"sessions": "Visites du site"}, {"sessions": "Intérêt"}, set())
+    lst = tools.lister_indicateurs()
+    assert lst["indicateurs"][0]["code"] == "sessions" and lst["comptes_clients_disponibles"] is False
+    cmp_ = tools.run("comparer", {"indicateur": "sessions", "debut": "2026-11-01", "fin": "2026-11-27",
+                                  "debut_ref": "2026-10-05", "fin_ref": "2026-10-31", "group_by": "famille"})
+    assert cmp_["evolution_pct"] < 0
+    assert cmp_["detail"][0]["famille"] == "SEO" and cmp_["detail"][0]["ecart"] < 0  # la plus forte baisse en premier
+    ser = tools.run("serie", {"indicateur": "sessions", "debut": "2026-10-01", "fin": "2026-11-27", "granularite": "mois",
+                              "group_by": "famille"})
+    assert len(ser["lignes"]) == 2
+    assert "erreur" in tools.run("clients", {"debut": "2026-11-01", "fin": "2026-11-27"})
+    assert "erreur" in tools.run("serie", {"indicateur": "inconnu", "debut": "2026-11-01", "fin": "2026-11-27"})
+
+    calls = []
+
+    class Stream:
+        def __init__(self, msg, texts):
+            self.msg, self.text_stream = msg, texts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get_final_message(self):
+            return self.msg
+
+    class Client:
+        def __init__(self):
+            self.n = 0
+            self.messages = self
+
+        def stream(self, **kw):
+            calls.append(kw)
+            self.n += 1
+            if self.n == 1:
+                block = SimpleNamespace(type="tool_use", id="t1", name="comparer",
+                                        input={"indicateur": "sessions", "debut": "2026-11-01", "fin": "2026-11-27",
+                                               "debut_ref": "2026-10-05", "fin_ref": "2026-10-31", "group_by": "famille"})
+                return Stream(SimpleNamespace(stop_reason="tool_use", content=[block]), [])
+            return Stream(SimpleNamespace(stop_reason="end_turn", content=[]), ["Les visites baissent ", "à cause du SEO."])
+
+    seen = []
+    out = "".join(assistant.answer(Client(), [{"role": "user", "content": "Pourquoi ?"}], tools, "Date du jour : 2026-11-27.",
+                                   lambda n, a: seen.append(n)))
+    assert "SEO" in out and seen == ["comparer"]
+    assert calls[1]["messages"][-1]["content"][0]["type"] == "tool_result"
+    assert "Date du jour" in calls[0]["system"]
