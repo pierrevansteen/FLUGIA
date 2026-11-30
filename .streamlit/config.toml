@@ -2,9 +2,9 @@
 primaryColor = "#4361EE"
 font = "sans serif"
 base = "light"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F6F8FB"
-textColor = "#0F0F0F"
+backgroundColor = "#FBFBFD"
+secondaryBackgroundColor = "#F5F5F7"
+textColor = "#1D1D1F"
 
 [browser]
 gatherUsageStats = false
