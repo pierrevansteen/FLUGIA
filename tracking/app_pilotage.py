@@ -307,6 +307,11 @@ def delta_html(cur, prev, good_up=True, points=False):
     return f'<span class="fl-delta {d["tone"]}">{arrow}{esc(d["text"])}</span>'
 
 
+def kpi_cols(n: int) -> int:
+    """Colonnes de la grille : une ligne jusqu'à 6 cartes, au-delà 2 lignes (5 cartes maximum par ligne)."""
+    return n if n <= 6 else min(5, -(-n // 2))
+
+
 def kpi_cards(items: list[dict], hero: bool = False):
     """items : {titre, valeur, cur, prev, good_up, points, aide}. hero=True : bandeau des chiffres clés en tête de page."""
     cells = []
@@ -319,9 +324,9 @@ def kpi_cards(items: list[dict], hero: bool = False):
             + (f'<div class="s">{esc(sub)}</div>' if sub else "") + "</div>")
     if hero:
         st.markdown(f'<div class="fl-hero"><div class="fl-hero-label">Chiffres clés · {esc(fmt_period(start, end))}</div>'
-                    f'<div class="fl-kpis" style="--n:{len(cells)}">{"".join(cells)}</div></div>', unsafe_allow_html=True)
+                    f'<div class="fl-kpis" style="--n:{kpi_cols(len(cells))}">{"".join(cells)}</div></div>', unsafe_allow_html=True)
     else:
-        st.markdown(f'<div class="fl-kpis" style="--n:{len(cells)}">{"".join(cells)}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="fl-kpis" style="--n:{kpi_cols(len(cells))}">{"".join(cells)}</div>', unsafe_allow_html=True)
 
 
 SEC = {"n": 0, "color": "#4361EE", "flat": False}  # numérotation des sections de la page en cours
@@ -448,6 +453,8 @@ st.markdown(
     .fl-hero .fl-kpi .t, .fl-hero .fl-kpi .s, .fl-hero .cmp {{ color: rgba(255,255,255,0.82); }}
     .fl-hero .fl-kpi .v {{ color: #fff; font-size: clamp(1.3rem, 1.75vw, 2rem); white-space: nowrap; }}
     .fl-kpi .v {{ white-space: nowrap; }}
+    .fl-kpi .t {{ overflow-wrap: normal; word-break: normal; hyphens: manual; min-height: 3.1em; }}
+    .fl-kpis + * , .fl-kpis {{ margin-bottom: 10px; }}
     .fl-hero .fl-delta.good {{ color: #B9F6CA; }} .fl-hero .fl-delta.bad {{ color: #FFD1D1; }} .fl-hero .fl-delta.flat {{ color: rgba(255,255,255,0.8); }}
     .fl-hero-panel {{ background: linear-gradient(135deg, #1334CB 0%, #4361EE 55%, #4CC9F0 120%); border-radius: 24px; padding: 16px;
         box-shadow: 0 10px 30px rgba(67,97,238,0.22); }}
