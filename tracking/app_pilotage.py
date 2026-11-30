@@ -555,6 +555,16 @@ st.markdown(
     .fl-alert-detail {{ color: var(--text-2); font-size: .875rem; line-height: 1.5; margin-bottom: var(--s2); }}
     .fl-alert-act {{ font-size: .875rem; color: var(--text); background: var(--fill); border-radius: var(--r-sm); padding: 12px var(--s2); line-height: 1.45; }}
     .fl-alert-act b {{ color: var(--accent); font-weight: 600; }}
+    /* CTA « Marquer comme fait » des alertes */
+    [class*="st-key-done_"] {{ margin-top: 4px; }}
+    [class*="st-key-done_"] button[kind] {{ min-height: 44px !important; border-radius: 999px !important; font-weight: 600 !important;
+        letter-spacing: -0.005em; color: var(--accent) !important; background: var(--accent-tint-2) !important;
+        border: 1px solid var(--accent-tint) !important; box-shadow: none !important;
+        transition: background 200ms var(--ease), color 200ms var(--ease), box-shadow 200ms var(--ease), transform 120ms var(--ease) !important; }}
+    [class*="st-key-done_"] button[kind]:hover {{ background: var(--accent) !important; color: #fff !important; border-color: var(--accent) !important;
+        box-shadow: 0 6px 16px rgba(67,97,238,0.28) !important; }}
+    [class*="st-key-done_"] button:hover * {{ color: #fff !important; }}
+    [class*="st-key-done_"] button:focus-visible {{ box-shadow: 0 0 0 3px var(--accent-tint) !important; }}
     .fl-prio {{ display: inline-block; font-size: .75rem; font-weight: 600; padding: 4px 10px; border-radius: 999px; color: var(--c); background: var(--b); }}
     div[data-testid="stVerticalBlockBorderWrapper"] {{ border-radius: var(--r-md) !important; border-color: var(--line) !important; background: var(--surface);
         box-shadow: var(--shadow-1); transition: box-shadow 200ms var(--ease), transform 200ms var(--ease); }}
@@ -818,7 +828,8 @@ def alert_card(a: dict, k: int):
             f'<div class="fl-alert-detail">{esc(a["detail"])}</div>'
             f'<div class="fl-alert-act"><b>Recommandé :</b> {esc(a["action"])}</div>',
             unsafe_allow_html=True)
-        st.checkbox("Fait", key=f"done_{k}_{a['key']}", value=False, on_change=mark_done, args=(a["key"], a["titre"]))
+        st.button("Marquer comme fait", key=f"done_{k}_{a['key']}", icon=":material/check_circle:", type="secondary",
+                  use_container_width=True, on_click=mark_done, args=(a["key"], a["titre"]))
 
 
 # ------------------------------------------------------------------ 1. Vue d'ensemble
@@ -867,7 +878,7 @@ def page_accueil():
     # Alertes
     shown, hidden = active_alerts()
     section("Alertes et actions recommandées",
-            f"Calculées au {brand.day(end.date(), True)}. Cochez « Fait » quand l'action est réalisée : l'alerte disparaît "
+            f"Calculées au {brand.day(end.date(), True)}. Cliquez sur « Marquer comme fait » quand l'action est réalisée : l'alerte disparaît "
             "(elle revient au bout de 7 jours si le problème persiste).")
     f1, f2 = st.columns([3, 2])
     stage_opts = obj_mod.STAGES + (["Système"] if any(a["stage"] == "Système" for a in shown) else [])
