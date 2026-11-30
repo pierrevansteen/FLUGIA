@@ -319,9 +319,9 @@ def kpi_cards(items: list[dict], hero: bool = False):
             + (f'<div class="s">{esc(sub)}</div>' if sub else "") + "</div>")
     if hero:
         st.markdown(f'<div class="fl-hero"><div class="fl-hero-label">Chiffres clés · {esc(fmt_period(start, end))}</div>'
-                    f'<div class="fl-kpis">{"".join(cells)}</div></div>', unsafe_allow_html=True)
+                    f'<div class="fl-kpis" style="--n:{len(cells)}">{"".join(cells)}</div></div>', unsafe_allow_html=True)
     else:
-        st.markdown(f'<div class="fl-kpis">{"".join(cells)}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="fl-kpis" style="--n:{len(cells)}">{"".join(cells)}</div>', unsafe_allow_html=True)
 
 
 SEC = {"n": 0, "color": "#4361EE", "flat": False}  # numérotation des sections de la page en cours
@@ -351,8 +351,7 @@ def section(title: str, caption: str | None = None, numbered: bool = True, icon:
         SEC["flat"] = False
     ico = f'<span class="ico material-symbols-rounded">{icon or section_icon(title)}</span>'
     if numbered:
-        SEC["n"] += 1
-        num = f'<span class="num">{SEC["n"]:02d}</span>'
+        SEC["n"] += 1  # compteur conservé (non affiché)
     st.markdown(f'<div class="{cls}" style="--c:{SEC["color"]}">{ico}<div><h3>{num}{esc(title)}</h3>' + (f"<p>{esc(caption)}</p>" if caption else "")
                 + "</div></div>", unsafe_allow_html=True)
 
@@ -375,6 +374,8 @@ st.markdown(
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
     html, body, .stApp, .stApp p, .stApp label, .stApp input, .stApp textarea, .stApp button, .stApp h1, .stApp h2, .stApp h3,
     div[data-testid="stMarkdownContainer"] {{ font-family: {FONT}; }}
+    [data-testid="stHeaderActionElements"], .stMarkdown h1 > a, .stMarkdown h2 > a, .stMarkdown h3 > a,
+    [data-testid="stMarkdownContainer"] h1 > span > a, [data-testid="stMarkdownContainer"] h3 > span > a {{ display: none !important; }}
     [data-testid="stIconMaterial"], .material-symbols-rounded {{ font-family: "Material Symbols Rounded" !important; }}
     .stApp {{ color: #3F3F3F; background: #FFFFFF; }}
     .block-container {{ padding-top: 2.6rem; padding-bottom: 4rem; max-width: 1280px; }}
@@ -385,6 +386,7 @@ st.markdown(
     [data-testid="stStatusWidget"], [data-testid="stDecoration"], #MainMenu, .stAppDeployButton {{ display: none !important; }}
     /* Menu à gauche */
     section[data-testid="stSidebar"] {{ background: #FFFFFF !important; border-right: 1px solid #EEF2F7; }}
+    section[data-testid="stSidebar"][aria-expanded="true"] {{ width: 240px !important; min-width: 240px !important; }}
     section[data-testid="stSidebar"] [data-testid="stSidebarNav"] {{ padding-top: .4rem; }}
     [data-testid="stSidebarNavLink"] {{ border-radius: 10px !important; padding: 6px 12px !important; margin: 2px 8px !important; }}
     [data-testid="stSidebarNavLink"] span {{ font-weight: 500; color: #3F3F3F !important; font-size: .95rem; }}
@@ -434,7 +436,8 @@ st.markdown(
     .fl-section .num {{ font-size: .8rem; font-weight: 700; color: var(--c); margin-right: 8px; font-variant-numeric: tabular-nums;
         vertical-align: 2px; opacity: .85; }}
     .fl-section h3 {{ font-size: 1.2rem; font-weight: 700; color: #3F3F3F; letter-spacing: -0.01em; margin: 0; padding: 0; }}
-    .fl-section p {{ font-size: .86rem; color: #6B7280; margin: .25rem 0 0; }}
+    .fl-section p {{ font-size: .88rem; color: #6B7280; margin: .2rem 0 0; line-height: 1.45; }}
+    .fl-section {{ align-items: center; }}
 
     /* Bandeau des chiffres clés (premier bloc de chaque page) */
     .fl-hero {{ background: linear-gradient(135deg, #1334CB 0%, #4361EE 55%, #4CC9F0 120%); border-radius: 22px; padding: 18px 18px 18px;
@@ -443,7 +446,8 @@ st.markdown(
         margin: 0 0 12px 4px; }}
     .fl-hero .fl-kpi {{ background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.22); box-shadow: none; }}
     .fl-hero .fl-kpi .t, .fl-hero .fl-kpi .s, .fl-hero .cmp {{ color: rgba(255,255,255,0.82); }}
-    .fl-hero .fl-kpi .v {{ color: #fff; font-size: 2rem; }}
+    .fl-hero .fl-kpi .v {{ color: #fff; font-size: clamp(1.3rem, 1.75vw, 2rem); white-space: nowrap; }}
+    .fl-kpi .v {{ white-space: nowrap; }}
     .fl-hero .fl-delta.good {{ color: #B9F6CA; }} .fl-hero .fl-delta.bad {{ color: #FFD1D1; }} .fl-hero .fl-delta.flat {{ color: rgba(255,255,255,0.8); }}
     .fl-hero-panel {{ background: linear-gradient(135deg, #1334CB 0%, #4361EE 55%, #4CC9F0 120%); border-radius: 24px; padding: 16px;
         box-shadow: 0 10px 30px rgba(67,97,238,0.22); }}
@@ -453,7 +457,8 @@ st.markdown(
     .fl-empty {{ border: 1px dashed #DCE3EC; border-radius: 14px; padding: 18px 20px; color: #6B7280; font-size: .9rem; background: #FBFCFE; }}
 
     /* Cartes indicateurs */
-    .fl-kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }}
+    .fl-kpis {{ display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: 12px; }}
+    @media (max-width: 1100px) {{ .fl-kpis {{ grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }} }}
     .fl-kpi {{ background: #fff; border: 1px solid #EEF2F7; border-radius: 16px; padding: 16px 18px; box-shadow: 0 1px 2px rgba(15,15,15,0.03); }}
     .fl-kpi .t {{ font-size: .8rem; color: #6B7280; font-weight: 500; }}
     .fl-kpi .v {{ font-size: 1.7rem; font-weight: 700; color: #3F3F3F; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; margin: 4px 0 2px; }}
@@ -986,7 +991,7 @@ def page_visibilite():
                           color_discrete_map={fam_label(k): v for k, v in FAMILY_COLORS.items()}, labels={"famille": ""})
             st.plotly_chart(style(fig, 300), width="stretch")
 
-    section("GEO : présence dans les réponses des IA")
+    section("GEO : présence dans les réponses des IA", "Part des questions de prospects pour lesquelles une IA (Claude) cite FLUGIA, mesurée chaque lundi.")
     geo_block("visibilite")
 
     section("Détail par canal", "Ce qui fonctionne le mieux : volume, taux de clic et coût de chaque canal.")
@@ -1057,7 +1062,7 @@ def page_interet():
                                          line=dict(color="#C9D3DF", dash="dot")))
             st.plotly_chart(style(fig, 300), width="stretch")
 
-    section("GEO : trafic venant des assistants IA")
+    section("GEO : trafic venant des assistants IA", "Visites arrivant depuis ChatGPT, Claude, Perplexity, Gemini ou Copilot, et citation de FLUGIA par les IA.")
     geo_block("interet")
 
     if not s.empty:
@@ -1128,7 +1133,7 @@ def page_conversion():
          "cur": sp_c / sg_c if sg_c and sp_c else None, "prev": sp_p / sg_p if sg_p and sp_p else None, "good_up": False, "aide": "dépenses pub ÷ inscriptions"},
     ])
 
-    section("Origine des inscriptions et tendance")
+    section("Origine des inscriptions et tendance", "Canal d'arrivée des nouveaux inscrits et évolution des inscriptions sur la période.")
     if not acc.empty:
         a_cur = acc[(acc["created_at"] >= start) & (acc["created_at"] <= end)]
         by = a_cur.groupby("famille").size().rename("value").reset_index()
@@ -1218,7 +1223,7 @@ def page_retention():
         {"titre": "Résiliations", "valeur": brand.num(churn_c, 0), "cur": churn_c, "prev": churn_p, "good_up": False},
     ])
 
-    section("Origine des clients et revenu")
+    section("Origine des clients et revenu", "Canal d'origine des clients payants et évolution du revenu mensuel récurrent.")
     l, r = st.columns([1, 1.6], gap="medium")
     conv_rows = a[(a["converted_at"] >= start) & (a["converted_at"] <= end)]
     with l:
@@ -1250,7 +1255,7 @@ def page_retention():
         fig.update_traces(hovertemplate="%{y} : %{x:.0f} %<extra></extra>")
         st.plotly_chart(fig, width="stretch")
 
-    section("Comptes à traiter")
+    section("Comptes à traiter", "Essais à relancer et clients à risque : la liste des comptes qui demandent une action commerciale.")
     t1, t2, t3 = st.tabs(["Essais à conclure", "Essais non activés", "Clients à risque"])
     today = pd.Timestamp(end)
     cols = {"name": "Compte", "famille": "Origine", "created_at": st.column_config.DateColumn("Inscription", format="DD/MM/YYYY"),
@@ -1672,8 +1677,8 @@ def platform_settings(platform: str, p: dict):
 def crunchbase_settings():
     data = load_crunchbase(DB_URL)
     p = data["params"]
-    section("Réglages par annuaire", "Les fiches se mettent à jour à la main ; ces réglages déclenchent les alertes "
-                                    "« Crunchbase », « AlternativeTo », « AI Agents Directory », « AI Agents Info », « European Alternatives », « SaaSHub », « AgentHiveX », « StartuPage », « Uneed » et « Product Hunt » de la vue d'ensemble.")
+    section("Réglages par annuaire", "Les fiches se mettent à jour à la main : ces réglages (adresse de la fiche, dernière mise à jour, "
+                                    "informations présentes) déclenchent les alertes de chaque annuaire dans la vue d'ensemble.")
     tabs = st.tabs([conf["nom"] for conf in cb.PLATFORMS.values()])
     for tab, platform in zip(tabs, cb.PLATFORMS):
         with tab:
