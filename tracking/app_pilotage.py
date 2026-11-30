@@ -27,7 +27,7 @@ C = brand.COLORS
 esc = lambda t: html.escape(str(t))  # noqa: E731
 
 st.set_page_config(page_title="Pilotage FLUGIA", page_icon=str(ROOT / "assets" / "logo-flugia.svg"), layout="wide",
-                   initial_sidebar_state="collapsed")
+                   initial_sidebar_state="expanded")
 
 # ------------------------------------------------------------------ référentiels
 FAMILY_ORDER = ["Google Ads", "Meta", "LinkedIn", "SEO", "GEO", "Referral", "Direct / autre"]
@@ -327,16 +327,33 @@ def kpi_cards(items: list[dict], hero: bool = False):
 SEC = {"n": 0, "color": "#4361EE", "flat": False}  # numérotation des sections de la page en cours
 
 
-def section(title: str, caption: str | None = None, numbered: bool = True):
-    """Titre de section : numéro dans la couleur de l'étape, filet de séparation, sous-titre."""
+SECTION_ICONS = {  # début du titre -> pictogramme Material
+    "Alertes": "notifications_active", "Questions": "forum", "Répartition": "donut_large", "GEO": "auto_awesome",
+    "Détail": "table_rows", "Dépenses": "euro", "D'où viennent": "travel_explore", "Comportement": "mouse",
+    "Sites référents": "link", "Origine des inscriptions": "person_add", "Performance": "leaderboard", "Démos": "event_available",
+    "Origine des clients": "savings", "Conversion par canal": "conversion_path", "Comptes à traiter": "assignment_ind",
+    "Évolution du taux": "trending_up", "Historique": "history", "Concurrents": "groups", "Choisir": "tune",
+    "Évolution": "show_chart", "Tableau": "table_chart", "État des données": "database", "Enregistrement": "lock",
+    "Objectifs": "flag", "Rythme": "speed", "Réglages par annuaire": "menu_book", "Événements": "campaign",
+    "Veille": "radar",
+}
+
+
+def section_icon(title: str) -> str:
+    return next((v for k, v in sorted(SECTION_ICONS.items(), key=lambda kv: -len(kv[0])) if title.startswith(k)), "label")
+
+
+def section(title: str, caption: str | None = None, numbered: bool = True, icon: str | None = None):
+    """Titre de section : pictogramme et numéro dans la couleur de l'étape, filet de séparation, sous-titre."""
     num, cls = "", "fl-section"
     if SEC["flat"]:  # première section d'un onglet : pas de filet juste sous les onglets
         cls += " first"
         SEC["flat"] = False
+    ico = f'<span class="ico material-symbols-rounded">{icon or section_icon(title)}</span>'
     if numbered:
         SEC["n"] += 1
-        num = f'<span class="num" style="--c:{SEC["color"]}">{SEC["n"]:02d}</span>'
-    st.markdown(f'<div class="{cls}">{num}<div><h3>{esc(title)}</h3>' + (f"<p>{esc(caption)}</p>" if caption else "")
+        num = f'<span class="num">{SEC["n"]:02d}</span>'
+    st.markdown(f'<div class="{cls}" style="--c:{SEC["color"]}">{ico}<div><h3>{num}{esc(title)}</h3>' + (f"<p>{esc(caption)}</p>" if caption else "")
                 + "</div></div>", unsafe_allow_html=True)
 
 
@@ -360,15 +377,22 @@ st.markdown(
     div[data-testid="stMarkdownContainer"] {{ font-family: {FONT}; }}
     [data-testid="stIconMaterial"], .material-symbols-rounded {{ font-family: "Material Symbols Rounded" !important; }}
     .stApp {{ color: #3F3F3F; background: #FFFFFF; }}
-    .block-container {{ padding-top: 4.4rem; padding-bottom: 4rem; max-width: 1280px; }}
+    .block-container {{ padding-top: 2.6rem; padding-bottom: 4rem; max-width: 1280px; }}
 
     /* Barre du haut : menu de site, sans effet grisé ni outils Streamlit */
-    header[data-testid="stHeader"] {{ background: #FFFFFF !important; backdrop-filter: none !important; border-bottom: 1px solid #EEF2F7;
-        box-shadow: 0 1px 12px rgba(15,15,15,0.04); }}
+    header[data-testid="stHeader"] {{ background: transparent !important; backdrop-filter: none !important; }}
     [data-testid="stToolbarActions"], [data-testid="stMainMenu"], [data-testid="stAppDeployButton"],
     [data-testid="stStatusWidget"], [data-testid="stDecoration"], #MainMenu, .stAppDeployButton {{ display: none !important; }}
-    section[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="stExpandSidebarButton"],
-    [data-testid="collapsedControl"] {{ display: none !important; }}
+    /* Menu à gauche */
+    section[data-testid="stSidebar"] {{ background: #FFFFFF !important; border-right: 1px solid #EEF2F7; }}
+    section[data-testid="stSidebar"] [data-testid="stSidebarNav"] {{ padding-top: .4rem; }}
+    [data-testid="stSidebarNavLink"] {{ border-radius: 10px !important; padding: 6px 12px !important; margin: 2px 8px !important; }}
+    [data-testid="stSidebarNavLink"] span {{ font-weight: 500; color: #3F3F3F !important; font-size: .95rem; }}
+    [data-testid="stSidebarNavLink"] [data-testid="stIconMaterial"] {{ color: #6B7280 !important; }}
+    [data-testid="stSidebarNavLink"]:hover {{ background: rgba(67,97,238,0.06) !important; }}
+    [data-testid="stSidebarNavLink"][aria-current="page"] {{ background: rgba(67,97,238,0.09) !important; }}
+    [data-testid="stSidebarNavLink"][aria-current="page"] span, [data-testid="stSidebarNavLink"][aria-current="page"] [data-testid="stIconMaterial"] {{
+        color: {C['cta']} !important; font-weight: 600; }}
     header [data-testid="stTopNavLink"], header nav a {{ font-weight: 500; color: #3F3F3F !important; border-radius: 999px !important; }}
     header [data-testid="stTopNavLink"][aria-current="page"], header nav a[aria-current="page"] {{ color: {C['cta']} !important;
         background: rgba(67,97,238,0.08) !important; }}
@@ -405,8 +429,10 @@ st.markdown(
     .fl-chat-empty {{ font-size: .78rem; font-weight: 600; color: #6B7280; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 4px; }}
     [data-testid="stChatMessage"] {{ background: transparent; }}
     .fl-section.first {{ border-top: 0; padding-top: 0; margin-top: 1rem; }}
-    .fl-section .num {{ flex: none; font-size: .78rem; font-weight: 700; color: var(--c); background: color-mix(in srgb, var(--c) 10%, white);
-        border-radius: 8px; padding: 4px 8px; margin-top: 2px; font-variant-numeric: tabular-nums; }}
+    .fl-section .ico {{ flex: none; width: 38px; height: 38px; border-radius: 11px; display: inline-flex; align-items: center; justify-content: center;
+        font-size: 21px; color: var(--c); background: color-mix(in srgb, var(--c) 11%, white); }}
+    .fl-section .num {{ font-size: .8rem; font-weight: 700; color: var(--c); margin-right: 8px; font-variant-numeric: tabular-nums;
+        vertical-align: 2px; opacity: .85; }}
     .fl-section h3 {{ font-size: 1.2rem; font-weight: 700; color: #3F3F3F; letter-spacing: -0.01em; margin: 0; padding: 0; }}
     .fl-section p {{ font-size: .86rem; color: #6B7280; margin: .25rem 0 0; }}
 
@@ -502,14 +528,14 @@ def p_parametres(): page_parametres()
 
 
 nav = st.navigation([
-    st.Page(p_accueil, title="Vue d'ensemble", url_path="accueil", default=True),
-    st.Page(p_visibilite, title="Visibilité", url_path="visibilite"),
-    st.Page(p_interet, title="Intérêt", url_path="interet"),
-    st.Page(p_conversion, title="Conversion", url_path="conversion"),
-    st.Page(p_retention, title="Rétention", url_path="retention"),
-    st.Page(p_explorer, title="Explorer", url_path="explorer"),
-    st.Page(p_parametres, title="Paramétrages", url_path="parametrages"),
-], position="top")
+    st.Page(p_accueil, title="Vue d'ensemble", url_path="accueil", default=True, icon=":material/dashboard:"),
+    st.Page(p_visibilite, title="Visibilité", url_path="visibilite", icon=":material/visibility:"),
+    st.Page(p_interet, title="Intérêt", url_path="interet", icon=":material/ads_click:"),
+    st.Page(p_conversion, title="Conversion", url_path="conversion", icon=":material/how_to_reg:"),
+    st.Page(p_retention, title="Rétention", url_path="retention", icon=":material/payments:"),
+    st.Page(p_explorer, title="Explorer", url_path="explorer", icon=":material/query_stats:"),
+    st.Page(p_parametres, title="Paramétrages", url_path="parametrages", icon=":material/settings:"),
+], position="sidebar")
 
 # ------------------------------------------------------------------ barre de filtres (codes GA4 / Meta Ads)
 PRESETS = ["7 derniers jours", "14 derniers jours", "28 derniers jours", "30 derniers jours", "90 derniers jours",
