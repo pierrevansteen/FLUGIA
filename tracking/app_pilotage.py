@@ -241,21 +241,21 @@ def fmt_period(a: pd.Timestamp, b: pd.Timestamp) -> str:
 
 
 # ------------------------------------------------------------------ composants visuels
-FONT = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
+FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", Inter, system-ui, "Segoe UI", sans-serif'
 
 
 def style(fig, height=320, money=False, percent=False, legend=True):
     fig.update_layout(
-        height=height, margin=dict(l=0, r=0, t=30 if legend else 8, b=0), font=dict(family=FONT, size=12, color="#6B7280"),
+        height=height, margin=dict(l=0, r=0, t=30 if legend else 8, b=0), font=dict(family=FONT, size=12, color="#6E6E73"),
         legend=dict(orientation="h", y=1.1, x=0, title=None, font=dict(size=12)), showlegend=legend,
         plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
-        hoverlabel=dict(font_family=FONT, bgcolor="white", bordercolor="rgba(0,0,0,0.08)", font_color="#3F3F3F"),
+        hoverlabel=dict(font_family=FONT, bgcolor="rgba(255,255,255,0.96)", bordercolor="rgba(0,0,0,0.08)", font_color="#1D1D1F"),
         bargap=0.35, hovermode="x unified", separators=", ",
     )
     fig.update_traces(selector=dict(type="bar"), marker_cornerradius=4, marker_line_width=0)
-    fig.update_traces(selector=dict(type="scatter"), line_width=2.4, marker_size=5)
+    fig.update_traces(selector=dict(type="scatter"), line_width=2.2, marker_size=4)
     fig.update_xaxes(title=None, showgrid=False, showline=False, tickformat="%d/%m", hoverformat="%d/%m/%Y", ticks="")
-    fig.update_yaxes(title=None, gridcolor="rgba(120,130,145,0.14)", zeroline=False, rangemode="tozero", nticks=5,
+    fig.update_yaxes(title=None, gridcolor="rgba(0,0,0,0.06)", zeroline=False, rangemode="tozero", nticks=5,
                      ticksuffix=" %" if percent else (" €" if money else ""), separatethousands=True)
     return fig
 
@@ -268,9 +268,9 @@ def donut(df: pd.DataFrame, names: str, values: str, colors: dict | None = None,
         textinfo="percent", textposition="inside", insidetextorientation="horizontal", textfont=dict(color="white", size=12),
         hovertemplate="<b>%{label}</b><br>%{value:,.0f} · %{percent:.1%}<extra></extra>",
     ))
-    fig.update_layout(height=height, margin=dict(l=10, r=10, t=10, b=10), showlegend=True, font=dict(family=FONT, size=12, color="#6B7280"),
+    fig.update_layout(height=height, margin=dict(l=10, r=10, t=10, b=10), showlegend=True, font=dict(family=FONT, size=12, color="#6E6E73"),
                       legend=dict(orientation="v", x=1.02, y=0.5, font=dict(size=12)), paper_bgcolor="rgba(0,0,0,0)", separators=", ",
-                      annotations=[dict(text=center, x=0.5, y=0.5, showarrow=False, font=dict(size=18, color="#3F3F3F", family=FONT))] if center else [])
+                      annotations=[dict(text=center, x=0.5, y=0.5, showarrow=False, font=dict(size=20, color="#1D1D1F", family=FONT))] if center else [])
     fig.update_traces(texttemplate=[("%{percent:.0%}" if v / max(df[values].sum(), 1) >= 0.05 else "") for v in df[values]])
     return fig
 
@@ -376,145 +376,218 @@ def page_header(stage: str, title: str, question: str):
 st.logo(str(ROOT / "assets" / "logo-flugia.svg"), size="large")
 st.markdown(
     f"""<style>
+    /* =========================================================================
+       Système visuel FLUGIA (inspiré des principes d'interface d'Apple)
+       - grille d'espacement en multiples de 8 px
+       - palette neutre + une seule couleur d'accentuation (bleu FLUGIA) pour les actions et la sélection
+       - police système (SF Pro sur Mac / iPhone), hiérarchie par taille + graisse + interlignage
+       - matériaux translucides discrets (menu, barre de filtres), bordures fines, une seule ombre par niveau
+       - mouvements courts, amortis, sans rebond ; désactivés si « réduire les animations » est activé
+       ========================================================================= */
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    :root {{
+        --bg: #FBFBFD; --surface: #FFFFFF; --fill: #F5F5F7; --fill-2: #EDEDF0;
+        --line: rgba(0,0,0,0.08); --line-strong: rgba(0,0,0,0.12);
+        --text: #1D1D1F; --text-2: #6E6E73; --text-3: #8E8E93;
+        --accent: {C['cta']}; --accent-tint: rgba(67,97,238,0.10); --accent-tint-2: rgba(67,97,238,0.06);
+        --good: #248A3D; --bad: #D70015;
+        --s1: 8px; --s2: 16px; --s3: 24px; --s4: 32px; --s5: 40px; --s6: 48px; --s8: 64px;
+        --r-sm: 10px; --r-md: 14px; --r-lg: 20px;
+        --shadow-1: 0 1px 2px rgba(0,0,0,0.04);
+        --shadow-2: 0 1px 2px rgba(0,0,0,0.04), 0 8px 24px rgba(0,0,0,0.06);
+        --shadow-pop: 0 2px 6px rgba(0,0,0,0.06), 0 16px 40px rgba(0,0,0,0.12);
+        --ease: cubic-bezier(0.32, 0.72, 0, 1);   /* courbe « ressort amorti » */
+        --font: {FONT};
+    }}
     html, body, .stApp, .stApp p, .stApp label, .stApp input, .stApp textarea, .stApp button, .stApp h1, .stApp h2, .stApp h3,
-    div[data-testid="stMarkdownContainer"] {{ font-family: {FONT}; }}
+    div[data-testid="stMarkdownContainer"] {{ font-family: var(--font); -webkit-font-smoothing: antialiased; }}
     [data-testid="stHeaderActionElements"], .stMarkdown h1 > a, .stMarkdown h2 > a, .stMarkdown h3 > a,
     [data-testid="stMarkdownContainer"] h1 > span > a, [data-testid="stMarkdownContainer"] h3 > span > a {{ display: none !important; }}
     [data-testid="stIconMaterial"], .material-symbols-rounded {{ font-family: "Material Symbols Rounded" !important; }}
-    .stApp {{ color: #3F3F3F; background: #FFFFFF; }}
-    .block-container {{ padding-top: 2.6rem; padding-bottom: 4rem; max-width: 1280px; }}
+    .stApp {{ color: var(--text); background: var(--bg); font-size: .9375rem; }}
+    .stApp p, .stApp li {{ line-height: 1.5; }}
+    .block-container {{ padding: 3.5rem var(--s5) var(--s8); max-width: 1280px; }}
+    .stApp [data-testid="stVerticalBlock"] {{ gap: var(--s2); }}
+    [data-testid="stCaptionContainer"], .stCaption {{ color: var(--text-2) !important; font-size: .8125rem; }}
 
-    /* Barre du haut : menu de site, sans effet grisé ni outils Streamlit */
-    header[data-testid="stHeader"] {{ background: transparent !important; backdrop-filter: none !important; }}
+    /* Barre supérieure : matériau translucide, sans outils Streamlit */
+    header[data-testid="stHeader"] {{ background: rgba(251,251,253,0.72) !important; backdrop-filter: blur(20px) saturate(180%);
+        -webkit-backdrop-filter: blur(20px) saturate(180%); height: 3rem; }}
     [data-testid="stToolbarActions"], [data-testid="stMainMenu"], [data-testid="stAppDeployButton"],
     [data-testid="stStatusWidget"], [data-testid="stDecoration"], #MainMenu, .stAppDeployButton {{ display: none !important; }}
-    /* Menu à gauche */
-    section[data-testid="stSidebar"] {{ background: #FFFFFF !important; border-right: 1px solid #EEF2F7; }}
-    section[data-testid="stSidebar"][aria-expanded="true"] {{ width: 240px !important; min-width: 240px !important; }}
-    section[data-testid="stSidebar"] [data-testid="stSidebarNav"] {{ padding-top: .4rem; }}
-    [data-testid="stSidebarNavLink"] {{ border-radius: 10px !important; padding: 6px 12px !important; margin: 2px 8px !important; }}
-    [data-testid="stSidebarNavLink"] span {{ font-weight: 500; color: #3F3F3F !important; font-size: .95rem; }}
-    [data-testid="stSidebarNavLink"] [data-testid="stIconMaterial"] {{ color: #6B7280 !important; }}
-    [data-testid="stSidebarNavLink"]:hover {{ background: rgba(67,97,238,0.06) !important; }}
-    [data-testid="stSidebarNavLink"][aria-current="page"] {{ background: rgba(67,97,238,0.09) !important; }}
-    [data-testid="stSidebarNavLink"][aria-current="page"] span, [data-testid="stSidebarNavLink"][aria-current="page"] [data-testid="stIconMaterial"] {{
-        color: {C['cta']} !important; font-weight: 600; }}
-    header [data-testid="stTopNavLink"], header nav a {{ font-weight: 500; color: #3F3F3F !important; border-radius: 999px !important; }}
-    header [data-testid="stTopNavLink"][aria-current="page"], header nav a[aria-current="page"] {{ color: {C['cta']} !important;
-        background: rgba(67,97,238,0.08) !important; }}
-    header [data-testid="stTopNavLink"]:hover {{ background: rgba(67,97,238,0.06) !important; }}
 
-    /* Barre de filtres (période, comparaison, canaux) */
-    .fl-filterlabel {{ font-size: .72rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: #6B7280; margin: 0 0 2px 2px; }}
-    div[data-testid="stPopover"] button, div[data-testid="stPopoverButton"] {{ border-radius: 10px !important; border: 1px solid #DCE3EC !important;
-        background: #fff !important; font-weight: 500; min-height: 40px; justify-content: space-between; }}
-    div[data-testid="stPopover"] button:hover {{ border-color: {C['cta']} !important; }}
-    div[data-testid="stPopoverBody"] {{ border-radius: 14px; border: 1px solid #EEF2F7; box-shadow: 0 12px 40px rgba(15,15,15,0.12); }}
-    .stButton button[kind="primary"], .stFormSubmitButton button {{ border-radius: 999px !important; background: {C['cta']} !important;
-        border: 0 !important; font-weight: 600; padding: 0 22px; }}
-    .stButton button[kind="secondary"] {{ border-radius: 999px !important; border: 1.5px solid {C['cta']} !important; color: {C['cta']} !important;
-        background: #fff !important; font-weight: 600; }}
-    .stButton button[kind="tertiary"] {{ color: {C['cta']} !important; }}
-    div[data-baseweb="select"] > div {{ border-radius: 10px !important; border-color: #DCE3EC !important; background: #fff !important; }}
-    div[data-testid="stDateInput"] input {{ border-radius: 10px; }}
+    /* Menu latéral : matériau plus dense (région structurelle) */
+    section[data-testid="stSidebar"] {{ background: rgba(242,242,247,0.86) !important; backdrop-filter: blur(24px) saturate(180%);
+        -webkit-backdrop-filter: blur(24px) saturate(180%); border-right: 1px solid var(--line); }}
+    section[data-testid="stSidebar"] [data-testid="stSidebarNav"] {{ padding-top: var(--s1); }}
+    [data-testid="stSidebarNavLink"] {{ border-radius: var(--r-sm) !important; padding: 6px 12px !important; margin: 2px var(--s1) !important;
+        transition: background-color 160ms var(--ease), transform 120ms var(--ease); }}
+    [data-testid="stSidebarNavLink"]:active {{ transform: scale(0.98); }}
+    [data-testid="stSidebarNavLink"] span {{ font-weight: 500; color: var(--text) !important; font-size: .9375rem; letter-spacing: -0.005em; }}
+    [data-testid="stSidebarNavLink"] [data-testid="stIconMaterial"] {{ color: var(--text-2) !important; }}
+    [data-testid="stSidebarNavLink"]:hover {{ background: rgba(0,0,0,0.04) !important; }}
+    [data-testid="stSidebarNavLink"][aria-current="page"] {{ background: var(--accent-tint) !important; }}
+    [data-testid="stSidebarNavLink"][aria-current="page"] span, [data-testid="stSidebarNavLink"][aria-current="page"] [data-testid="stIconMaterial"] {{
+        color: var(--accent) !important; font-weight: 600; }}
+
+    /* Barre de filtres : barre d'outils translucide qui reste visible au défilement */
+    div:has(> .st-key-fl_toolbar), .st-key-fl_toolbar {{ position: sticky; top: 3rem; z-index: 50; }}
+    .st-key-fl_toolbar {{ margin: 0 calc(-1 * var(--s2)) var(--s1);
+        padding: var(--s1) var(--s2) var(--s2); background: rgba(251,251,253,0.78); backdrop-filter: blur(20px) saturate(180%);
+        -webkit-backdrop-filter: blur(20px) saturate(180%); border-bottom: 1px solid var(--line); border-radius: 0 0 var(--r-md) var(--r-md); }}
+    .fl-filterlabel {{ font-size: .75rem; font-weight: 500; color: var(--text-2); margin: 0 0 6px 2px; letter-spacing: 0.005em; }}
+    div[data-testid="stPopover"] button, div[data-testid="stPopoverButton"] {{ border-radius: var(--r-sm) !important; border: 1px solid var(--line-strong) !important;
+        background: var(--surface) !important; color: var(--text) !important; font-weight: 500; min-height: 40px; justify-content: space-between;
+        box-shadow: var(--shadow-1); transition: border-color 160ms var(--ease), transform 100ms var(--ease); }}
+    div[data-testid="stPopover"] button:hover {{ border-color: var(--accent) !important; }}
+    div[data-testid="stPopoverBody"] {{ border-radius: var(--r-md); border: 1px solid var(--line); box-shadow: var(--shadow-pop);
+        transform-origin: top left; animation: fl-pop 220ms var(--ease); }}
+    @keyframes fl-pop {{ from {{ opacity: 0; transform: scale(0.98) translateY(-4px); }} to {{ opacity: 1; transform: none; }} }}
+
+    /* Boutons : retour immédiat à la pression */
+    .stButton button, .stFormSubmitButton button, .stDownloadButton button, div[data-testid="stPopover"] button {{
+        transition: transform 100ms var(--ease), background-color 160ms var(--ease), border-color 160ms var(--ease), box-shadow 160ms var(--ease); }}
+    .stButton button:active, .stFormSubmitButton button:active, .stDownloadButton button:active, div[data-testid="stPopover"] button:active {{ transform: scale(0.97); }}
+    .stButton button[kind="primary"], .stFormSubmitButton button {{ border-radius: 999px !important; background: var(--accent) !important; color: #fff !important;
+        border: 0 !important; font-weight: 600; padding: 0 var(--s3); min-height: 40px; }}
+    .stButton button[kind="primary"]:hover, .stFormSubmitButton button:hover {{ background: #3651D4 !important; }}
+    .stButton button[kind="secondary"], .stDownloadButton button {{ border-radius: 999px !important; border: 1px solid var(--line-strong) !important;
+        color: var(--accent) !important; background: var(--surface) !important; font-weight: 600; min-height: 40px; }}
+    .stButton button[kind="secondary"]:hover, .stDownloadButton button:hover {{ border-color: var(--accent) !important; }}
+    .stButton button[kind="tertiary"] {{ color: var(--accent) !important; }}
+    div[data-baseweb="select"] > div, div[data-baseweb="input"] > div, div[data-testid="stDateInput"] > div > div,
+    div[data-testid="stNumberInputContainer"] {{ border-radius: var(--r-sm) !important; border-color: var(--line-strong) !important; background: var(--surface) !important; }}
+    div[data-baseweb="select"] > div:focus-within, div[data-baseweb="input"] > div:focus-within {{ border-color: var(--accent) !important;
+        box-shadow: 0 0 0 3px var(--accent-tint) !important; }}
+    div[data-baseweb="popover"] ul {{ border-radius: var(--r-sm); }}
+
+    /* Onglets : segment sobre, souligné à l'accent */
+    .stTabs [data-baseweb="tab-list"] {{ gap: var(--s3); border-bottom: 1px solid var(--line); }}
+    .stTabs [data-baseweb="tab"] {{ padding: 10px 0; font-weight: 500; color: var(--text-2); }}
+    .stTabs [aria-selected="true"] {{ color: var(--text) !important; font-weight: 600; }}
+    .stTabs [data-baseweb="tab-highlight"] {{ background: var(--accent) !important; height: 2px; transition: all 280ms var(--ease); }}
+    .stTabs [data-baseweb="tab-border"] {{ display: none; }}
 
     /* En-tête de page */
-    .fl-head {{ margin: .4rem 0 1.2rem; }}
-    .fl-head h1 {{ font-size: clamp(1.7rem, 2.8vw, 2.3rem); font-weight: 700; color: #3F3F3F; letter-spacing: -0.02em; margin: .5rem 0 .2rem; padding: 0; }}
-    .fl-head p {{ color: #6B7280; margin: 0; font-size: 1rem; }}
-    .fl-chip {{ display: inline-block; font-size: .74rem; font-weight: 600; padding: 3px 10px; border-radius: 999px;
-        color: var(--c); background: color-mix(in srgb, var(--c) 10%, white); letter-spacing: .02em; }}
-    .fl-status {{ font-size: .8rem; color: #6B7280; display: flex; gap: .45rem; align-items: center; justify-content: flex-end; height: 100%; padding-top: 1.6rem; }}
-    .fl-dot {{ width: .5rem; height: .5rem; border-radius: 50%; background: #34C759; display: inline-block; }}
+    .fl-head {{ margin: var(--s2) 0 var(--s4); }}
+    .fl-head h1 {{ font-size: clamp(1.75rem, 2.6vw, 2.25rem); font-weight: 700; color: var(--text); letter-spacing: -0.025em; line-height: 1.1;
+        margin: var(--s1) 0 var(--s1); padding: 0; }}
+    .fl-head p {{ color: var(--text-2); margin: 0; font-size: 1.0625rem; line-height: 1.45; letter-spacing: -0.005em; }}
+    .fl-chip {{ display: inline-block; font-size: .75rem; font-weight: 600; padding: 4px 10px; border-radius: 999px;
+        color: var(--text-2); background: var(--fill-2); letter-spacing: 0.01em; }}
+    .fl-head .fl-chip {{ color: var(--accent); background: var(--accent-tint); }}
+    .fl-status {{ font-size: .8125rem; color: var(--text-2); display: flex; gap: var(--s1); align-items: center; justify-content: flex-end; height: 100%; }}
+    .fl-dot {{ width: 8px; height: 8px; border-radius: 50%; background: #34C759; display: inline-block; }}
     .fl-dot.warn {{ background: #FF9F0A; }}
 
-    /* Sections : numéro, filet, titre */
-    .fl-section {{ display: flex; gap: 14px; align-items: flex-start; margin: 2.6rem 0 1rem; padding-top: 1.3rem; border-top: 1px solid #E5EAF1; }}
-    /* Assistant */
-    .st-key-fl_chat {{ background: #FAFBFF; border-radius: 20px !important; }}
-    .fl-chat-empty {{ font-size: .78rem; font-weight: 600; color: #6B7280; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 4px; }}
-    [data-testid="stChatMessage"] {{ background: transparent; }}
-    .fl-section.first {{ border-top: 0; padding-top: 0; margin-top: 1rem; }}
-    .fl-section .ico {{ flex: none; width: 38px; height: 38px; border-radius: 11px; display: inline-flex; align-items: center; justify-content: center;
-        font-size: 21px; color: var(--c); background: color-mix(in srgb, var(--c) 11%, white); }}
-    .fl-section .num {{ font-size: .8rem; font-weight: 700; color: var(--c); margin-right: 8px; font-variant-numeric: tabular-nums;
-        vertical-align: 2px; opacity: .85; }}
-    .fl-section h3 {{ font-size: 1.2rem; font-weight: 700; color: #3F3F3F; letter-spacing: -0.01em; margin: 0; padding: 0; }}
-    .fl-section p {{ font-size: .88rem; color: #6B7280; margin: .2rem 0 0; line-height: 1.45; }}
-    .fl-section {{ align-items: center; }}
+    /* Sections : pictogramme, titre, texte explicatif */
+    .fl-section {{ display: flex; gap: var(--s2); align-items: center; margin: var(--s6) 0 var(--s2); padding-top: var(--s4); border-top: 1px solid var(--line); }}
+    .fl-section.first {{ border-top: 0; padding-top: 0; margin-top: var(--s2); }}
+    .fl-section .ico {{ flex: none; width: 40px; height: 40px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center;
+        font-size: 22px; color: var(--accent); background: var(--accent-tint-2); }}
+    .fl-section h3 {{ font-size: 1.25rem; font-weight: 600; color: var(--text); letter-spacing: -0.015em; line-height: 1.25; margin: 0; padding: 0; }}
+    .fl-section p {{ font-size: .875rem; color: var(--text-2); margin: 4px 0 0; line-height: 1.45; }}
 
-    /* Bandeau des chiffres clés (premier bloc de chaque page) */
-    .fl-hero {{ background: linear-gradient(135deg, #1334CB 0%, #4361EE 55%, #4CC9F0 120%); border-radius: 22px; padding: 18px 18px 18px;
-        box-shadow: 0 10px 30px rgba(67,97,238,0.22); margin: .2rem 0 .4rem; }}
-    .fl-hero-label {{ color: rgba(255,255,255,0.85); font-size: .74rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
-        margin: 0 0 12px 4px; }}
-    .fl-hero .fl-kpi {{ background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.22); box-shadow: none; }}
-    .fl-hero .fl-kpi .t, .fl-hero .fl-kpi .s, .fl-hero .cmp {{ color: rgba(255,255,255,0.82); }}
-    .fl-hero .fl-kpi .v {{ color: #fff; font-size: clamp(1.3rem, 1.75vw, 2rem); white-space: nowrap; }}
-    .fl-kpi .v {{ white-space: nowrap; }}
-    .fl-kpi .t {{ overflow-wrap: normal; word-break: normal; hyphens: manual; min-height: 3.1em; }}
-    .fl-kpis + * , .fl-kpis {{ margin-bottom: 10px; }}
-    .fl-hero .fl-delta.good {{ color: #B9F6CA; }} .fl-hero .fl-delta.bad {{ color: #FFD1D1; }} .fl-hero .fl-delta.flat {{ color: rgba(255,255,255,0.8); }}
-    .fl-hero-panel {{ background: linear-gradient(135deg, #1334CB 0%, #4361EE 55%, #4CC9F0 120%); border-radius: 24px; padding: 16px;
-        box-shadow: 0 10px 30px rgba(67,97,238,0.22); }}
-    .fl-hero-panel .fl-step {{ border: 0; }}
-    .fl-hero-panel .fl-conv b, .fl-hero-panel .fl-conv small, .fl-hero-panel .fl-conv .arrow {{ color: #fff; }}
-    .fl-hero-panel .fl-conv .fl-delta.good {{ color: #B9F6CA; }} .fl-hero-panel .fl-conv .fl-delta.bad {{ color: #FFD1D1; }}
-    .fl-empty {{ border: 1px dashed #DCE3EC; border-radius: 14px; padding: 18px 20px; color: #6B7280; font-size: .9rem; background: #FBFCFE; }}
+    /* Assistant */
+    .st-key-fl_chat {{ background: var(--surface) !important; border-radius: var(--r-lg) !important; border: 1px solid var(--line) !important;
+        box-shadow: var(--shadow-1); padding: var(--s1) var(--s1) 0; }}
+    .fl-chat-empty {{ font-size: .8125rem; font-weight: 500; color: var(--text-2); margin-bottom: var(--s1); }}
+    [data-testid="stChatMessage"] {{ background: transparent; padding: var(--s1) 0; }}
+    [data-testid="stChatInput"] {{ border-radius: var(--r-md) !important; }}
+    [data-testid="stChatInput"] > div {{ border-radius: var(--r-md) !important; border-color: var(--line-strong) !important; background: var(--fill) !important; }}
+    .stPills button, [data-testid="stPills"] button {{ border-radius: 999px !important; border-color: var(--line-strong) !important;
+        transition: background-color 160ms var(--ease), transform 100ms var(--ease); }}
+    .stPills button:active, [data-testid="stPills"] button:active {{ transform: scale(0.97); }}
 
     /* Cartes indicateurs */
-    .fl-kpis {{ display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: 12px; }}
-    @media (max-width: 1100px) {{ .fl-kpis {{ grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }} }}
-    .fl-kpi {{ background: #fff; border: 1px solid #EEF2F7; border-radius: 16px; padding: 16px 18px; box-shadow: 0 1px 2px rgba(15,15,15,0.03); }}
-    .fl-kpi .t {{ font-size: .8rem; color: #6B7280; font-weight: 500; }}
-    .fl-kpi .v {{ font-size: 1.7rem; font-weight: 700; color: #3F3F3F; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; margin: 4px 0 2px; }}
-    .fl-kpi .d {{ font-size: .78rem; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }}
-    .fl-kpi .s {{ font-size: .74rem; color: #9AA5B1; margin-top: 4px; }}
-    .cmp {{ color: #9AA5B1; }}
-    .fl-delta {{ font-weight: 600; }}
-    .fl-delta.good {{ color: {C['good']}; }} .fl-delta.bad {{ color: {C['bad']}; }} .fl-delta.flat {{ color: #6B7280; }}
+    .fl-kpis {{ display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: var(--s2); margin-bottom: var(--s1); }}
+    @media (max-width: 1100px) {{ .fl-kpis {{ grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); }} }}
+    .fl-kpi {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s2) 20px; box-shadow: var(--shadow-1); }}
+    .fl-kpi .t {{ font-size: .8125rem; color: var(--text-2); font-weight: 500; line-height: 1.3; overflow-wrap: normal; word-break: normal; min-height: 2.6em; }}
+    .fl-kpi .v {{ font-size: 1.75rem; font-weight: 600; color: var(--text); letter-spacing: -0.022em; line-height: 1.1; font-variant-numeric: tabular-nums;
+        margin: var(--s1) 0 6px; white-space: nowrap; }}
+    .fl-kpi .d {{ font-size: .8125rem; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }}
+    .fl-kpi .s {{ font-size: .75rem; color: var(--text-3); margin-top: 4px; }}
+    .cmp {{ color: var(--text-3); }}
+    .fl-delta {{ font-weight: 600; font-variant-numeric: tabular-nums; }}
+    .fl-delta.good {{ color: var(--good); }} .fl-delta.bad {{ color: var(--bad); }} .fl-delta.flat {{ color: var(--text-2); }}
+    .fl-empty {{ border: 1px dashed var(--line-strong); border-radius: var(--r-md); padding: var(--s2) 20px; color: var(--text-2); font-size: .875rem; background: var(--fill); }}
+
+    /* Chiffres clés (premier bloc de chaque page) : surface surélevée, grands chiffres, séparateurs fins */
+    .fl-hero, .fl-hero-panel {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--s3);
+        box-shadow: var(--shadow-2); margin: 0 0 var(--s1); }}
+    .fl-hero-label {{ color: var(--text-2); font-size: .8125rem; font-weight: 500; margin: 0 0 var(--s2); letter-spacing: 0.005em; }}
+    .fl-hero-label::before {{ content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
+        margin-right: var(--s1); vertical-align: 1px; }}
+    .fl-hero .fl-kpis {{ gap: 0; margin: 0; }}
+    .fl-hero .fl-kpi {{ background: transparent; border: 0; border-left: 1px solid var(--line); border-radius: 0; box-shadow: none; padding: 4px 20px; }}
+    .fl-hero .fl-kpi:first-child {{ border-left: 0; padding-left: 0; }}
+    .fl-hero .fl-kpi .v {{ font-size: clamp(1.5rem, 2.1vw, 2.25rem); font-weight: 700; letter-spacing: -0.03em; }}
+    @media (max-width: 1100px) {{ .fl-hero .fl-kpis {{ gap: var(--s2) 0; }} .fl-hero .fl-kpi {{ border-left: 0; padding-left: 0; }} }}
 
     /* Tunnel */
-    .fl-funnel {{ display: grid; grid-template-columns: minmax(0,1fr) 118px minmax(0,1fr) 118px minmax(0,1fr) 118px minmax(0,1fr); align-items: stretch; gap: 0; margin-top: .4rem; }}
-    .fl-step {{ background: #fff; border: 1px solid #EEF2F7; border-radius: 18px; padding: 18px 18px 16px; position: relative; overflow: hidden;
-        box-shadow: 0 2px 10px rgba(15,15,15,0.04); }}
-    .fl-step::before {{ content: ""; position: absolute; left: 0; top: 0; right: 0; height: 4px; background: var(--c); }}
-    .fl-step .n {{ font-size: .74rem; font-weight: 600; color: var(--c); letter-spacing: .04em; text-transform: uppercase; }}
-    .fl-step .w {{ font-size: .9rem; color: #6B7280; margin-top: 2px; }}
-    .fl-step .v {{ font-size: 2rem; font-weight: 700; color: #3F3F3F; letter-spacing: -0.02em; margin: 6px 0 2px; font-variant-numeric: tabular-nums; }}
-    .fl-step .d {{ font-size: .8rem; min-height: 1.2em; }}
-    .fl-bar {{ height: 6px; background: #EEF2F7; border-radius: 99px; margin: 12px 0 4px; overflow: hidden; }}
-    .fl-bar i {{ display: block; height: 100%; border-radius: 99px; background: var(--c); }}
-    .fl-step .o {{ font-size: .74rem; color: #6B7280; }}
-    .fl-conv {{ display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 8px; text-align: center; }}
-    .fl-conv .arrow {{ color: #C9D3DF; font-size: 1.3rem; line-height: 1; }}
-    .fl-conv b {{ font-size: 1.05rem; color: #3F3F3F; font-weight: 700; margin: 2px 0; }}
-    .fl-conv small {{ font-size: .7rem; color: #6B7280; line-height: 1.2; }}
-    .fl-conv .fl-delta {{ font-size: .72rem; }}
-    @media (max-width: 900px) {{ .fl-funnel {{ grid-template-columns: 1fr; }} .fl-conv {{ flex-direction: row; gap: 8px; padding: 8px 0; }}
+    .fl-funnel {{ display: grid; grid-template-columns: minmax(0,1fr) 112px minmax(0,1fr) 112px minmax(0,1fr) 112px minmax(0,1fr); align-items: stretch; gap: 0; }}
+    .fl-step {{ background: var(--fill); border: 0; border-radius: var(--r-md); padding: var(--s2) 20px; position: relative; }}
+    .fl-step .n {{ font-size: .75rem; font-weight: 600; color: var(--text-2); letter-spacing: 0.01em; }}
+    .fl-step .w {{ font-size: .9375rem; color: var(--text); font-weight: 500; margin-top: 2px; }}
+    .fl-step .v {{ white-space: nowrap; font-size: clamp(1.375rem, 2.1vw, 2.25rem); font-weight: 700; color: var(--text); letter-spacing: -0.03em; line-height: 1.1;
+        margin: var(--s1) 0 4px; font-variant-numeric: tabular-nums; }}
+    .fl-step .d {{ font-size: .8125rem; min-height: 1.2em; }}
+    .fl-bar {{ height: 4px; background: var(--fill-2); border-radius: 99px; margin: var(--s2) 0 6px; overflow: hidden; }}
+    .fl-bar i {{ display: block; height: 100%; border-radius: 99px; background: var(--accent); transform-origin: left;
+        animation: fl-grow 700ms var(--ease) both; }}
+    @keyframes fl-grow {{ from {{ transform: scaleX(0); }} to {{ transform: scaleX(1); }} }}
+    .fl-step .o {{ font-size: .75rem; color: var(--text-2); }}
+    .fl-conv {{ display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 var(--s1); text-align: center; gap: 2px; }}
+    .fl-conv .arrow {{ color: var(--text-3); font-size: 1.125rem; line-height: 1; }}
+    .fl-conv b {{ font-size: 1.0625rem; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }}
+    .fl-conv small {{ font-size: .6875rem; color: var(--text-2); line-height: 1.25; }}
+    .fl-conv .fl-delta {{ font-size: .6875rem; }}
+    @media (max-width: 900px) {{ .fl-funnel {{ grid-template-columns: 1fr; }} .fl-conv {{ flex-direction: row; gap: var(--s1); padding: var(--s1) 0; }}
         .fl-conv .arrow {{ transform: rotate(90deg); }} }}
-    .fl-focus {{ margin-top: 14px; border-radius: 16px; padding: 14px 18px; background: linear-gradient(90deg, rgba(67,97,238,0.08), rgba(76,201,240,0.08));
-        border: 1px solid rgba(67,97,238,0.18); color: #3F3F3F; font-size: .92rem; }}
-    .fl-focus b {{ color: {C['cta']}; }}
+    .fl-focus {{ margin-top: var(--s2); border-radius: var(--r-md); padding: var(--s2) 20px; background: var(--surface); border: 1px solid var(--line);
+        border-left: 3px solid var(--accent); color: var(--text); font-size: .9375rem; box-shadow: var(--shadow-1); }}
+    .fl-focus b {{ color: var(--accent); }}
 
     /* Alertes */
-    .fl-alert-head {{ display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }}
-    .fl-alert-title {{ font-weight: 700; color: #3F3F3F; font-size: 1rem; letter-spacing: -0.005em; margin: 2px 0 6px; }}
-    .fl-alert-detail {{ color: #6B7280; font-size: .86rem; margin-bottom: 8px; }}
-    .fl-alert-act {{ font-size: .86rem; color: #3F3F3F; background: #F6F8FB; border-radius: 10px; padding: 8px 10px; }}
-    .fl-alert-act b {{ color: {C['cta']}; }}
-    .fl-prio {{ display: inline-block; font-size: .72rem; font-weight: 600; padding: 3px 9px; border-radius: 999px; color: var(--c); background: var(--b); }}
-    div[data-testid="stVerticalBlockBorderWrapper"] {{ border-radius: 16px !important; border-color: #EEF2F7 !important; background: #fff; }}
+    .fl-alert-head {{ display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: var(--s1); }}
+    .fl-alert-title {{ font-weight: 600; color: var(--text); font-size: 1.0625rem; letter-spacing: -0.01em; line-height: 1.3; margin: 4px 0 6px; }}
+    .fl-alert-detail {{ color: var(--text-2); font-size: .875rem; line-height: 1.5; margin-bottom: var(--s2); }}
+    .fl-alert-act {{ font-size: .875rem; color: var(--text); background: var(--fill); border-radius: var(--r-sm); padding: 12px var(--s2); line-height: 1.45; }}
+    .fl-alert-act b {{ color: var(--accent); font-weight: 600; }}
+    .fl-prio {{ display: inline-block; font-size: .75rem; font-weight: 600; padding: 4px 10px; border-radius: 999px; color: var(--c); background: var(--b); }}
+    div[data-testid="stVerticalBlockBorderWrapper"] {{ border-radius: var(--r-md) !important; border-color: var(--line) !important; background: var(--surface);
+        box-shadow: var(--shadow-1); transition: box-shadow 200ms var(--ease), transform 200ms var(--ease); }}
+    div[data-testid="stVerticalBlockBorderWrapper"]:has(.fl-alert-title):hover {{ box-shadow: var(--shadow-2); }}
 
-    /* GEO mis en avant */
-    .fl-geo {{ border-radius: 18px; padding: 18px 20px; background: linear-gradient(135deg, rgba(123,97,255,0.07), rgba(76,201,240,0.08));
-        border: 1px solid rgba(123,97,255,0.18); }}
-    .fl-geo h4 {{ margin: 0 0 2px; font-size: 1rem; font-weight: 700; color: #3F3F3F; }}
-    .fl-geo p {{ margin: 0; color: #6B7280; font-size: .84rem; }}
+    /* GEO */
+    .fl-geo {{ border-radius: var(--r-md); padding: var(--s2) 20px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-1); }}
+    .fl-geo h4 {{ margin: 0 0 4px; font-size: 1.0625rem; font-weight: 600; color: var(--text); letter-spacing: -0.01em; }}
+    .fl-geo p {{ margin: 0; color: var(--text-2); font-size: .875rem; }}
 
-    div[data-testid="stDataFrame"] {{ border-radius: 12px; overflow: hidden; border: 1px solid #EEF2F7; }}
-    div[role="radiogroup"] label p {{ font-size: .9rem; }}
+    /* Tableaux, graphiques, expanders */
+    div[data-testid="stDataFrame"] {{ border-radius: var(--r-md); overflow: hidden; border: 1px solid var(--line); }}
+    div[data-testid="stExpander"] details {{ border-radius: var(--r-md) !important; border-color: var(--line) !important; background: var(--surface); }}
+    div[role="radiogroup"] label p {{ font-size: .9375rem; }}
+    hr {{ border-color: var(--line) !important; }}
+
+    /* Apparition douce du contenu (une seule fois, courte, sans rebond) */
+    .fl-head, .fl-hero, .fl-hero-panel, .fl-section {{ animation: fl-rise 360ms var(--ease) both; }}
+    @keyframes fl-rise {{ from {{ opacity: 0; transform: translateY(8px); }} to {{ opacity: 1; transform: none; }} }}
+
+    /* Accessibilité : moins d'animations, moins de transparence, plus de contraste */
+    @media (prefers-reduced-motion: reduce) {{
+        *, *::before, *::after {{ animation: none !important; transition-duration: 1ms !important; }}
+        .stButton button:active, div[data-testid="stPopover"] button:active {{ transform: none; }}
+    }}
+    @media (prefers-reduced-transparency: reduce) {{
+        header[data-testid="stHeader"], section[data-testid="stSidebar"], .st-key-fl_toolbar {{ backdrop-filter: none !important;
+            -webkit-backdrop-filter: none !important; background: var(--bg) !important; }}
+        section[data-testid="stSidebar"] {{ background: #F2F2F7 !important; }}
+    }}
+    @media (prefers-contrast: more) {{
+        :root {{ --line: rgba(0,0,0,0.24); --line-strong: rgba(0,0,0,0.4); --text-2: #3A3A3C; --text-3: #48484A; }}
+    }}
     </style>""",
     unsafe_allow_html=True,
 )
@@ -586,11 +659,11 @@ days_n = (end - start).days + 1
 GRAN = ss["f_gran"] if ss["f_gran"] != "Auto" else ("Jour" if days_n <= 31 else "Semaine" if days_n <= 180 else "Mois")
 chosen = [f for f in FAMILIES if ss.get(f"ch_{f}", True)]
 
-bar = st.columns([3.8, 2.2, 1.7, 2.3], gap="small", vertical_alignment="bottom")
+bar = st.container(key="fl_toolbar").columns([3.8, 2.2, 1.7, 2.3], gap="small", vertical_alignment="bottom")
 with bar[0]:
     st.markdown('<div class="fl-filterlabel">Période</div>', unsafe_allow_html=True)
     cmp_lbl = f"{brand.day(pstart.date())} – {brand.day(pend.date(), pstart.year != end.year)}"
-    with st.popover(f"📅  {fmt_period(start, end)}" + (f"  ·  vs {cmp_lbl}" if COMPARE_ON else ""),
+    with st.popover(f"{fmt_period(start, end)}" + (f"  ·  vs {cmp_lbl}" if COMPARE_ON else ""), icon=":material/calendar_today:",
                     width="stretch"):
         c1_, c2_ = st.columns([1, 1.3])
         c1_.radio("Plage de dates", PRESETS, key="f_preset", on_change=_preset_changed)
@@ -602,7 +675,7 @@ with bar[1]:
     st.markdown('<div class="fl-filterlabel">Canaux</div>', unsafe_allow_html=True)
     ch_label = "Tous les canaux" if len(chosen) == len(FAMILIES) else (
         "Aucun canal" if not chosen else f"{len(chosen)} canaux sur {len(FAMILIES)}")
-    with st.popover(f"◎  {ch_label}", width="stretch"):
+    with st.popover(ch_label, icon=":material/filter_list:", width="stretch"):
         b1, b2 = st.columns(2)
         b1.button("Tout sélectionner", on_click=_all_channels, args=(True,), type="tertiary", width="stretch")
         b2.button("Tout désélectionner", on_click=_all_channels, args=(False,), type="tertiary", width="stretch")
@@ -1397,7 +1470,7 @@ def explorer_indicators():
     total_c = ex["value"].agg(how)
     total_p = prev[prev["metric"] == met]["value"].agg(how) if not prev[prev["metric"] == met].empty else None
     kpi_cards([{"titre": METRIC_NAMES.get(met, met) + (" (moyenne)" if how == "mean" else ""), "valeur": brand.num(total_c),
-                "cur": total_c, "prev": total_p}], hero=True)
+                "cur": total_c, "prev": total_p}])
     section("Évolution" if kind != "Camembert" else "Répartition", f"{METRIC_NAMES.get(met, met)} · {fmt_period(start, end)}")
     if kind == "Camembert" and by:
         sh = ex.groupby(by)["value"].agg(how).reset_index()
