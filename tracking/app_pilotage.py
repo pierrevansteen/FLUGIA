@@ -246,7 +246,7 @@ FONT = 'Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans
 
 def style(fig, height=320, money=False, percent=False, legend=True):
     fig.update_layout(
-        height=height, margin=dict(l=16, r=16, t=30 if legend else 8, b=0), font=dict(family=FONT, size=12, color="#6B7280"),
+        height=height, margin=dict(l=20, r=20, t=30 if legend else 8, b=4), font=dict(family=FONT, size=12, color="#6B7280"),
         legend=dict(orientation="h", y=1.1, x=0, title=None, font=dict(size=12)), showlegend=legend,
         plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
         hoverlabel=dict(font_family=FONT, bgcolor="rgba(255,255,255,0.96)", bordercolor="#DFE6EF", font_color="#0F0F0F"),
@@ -369,8 +369,16 @@ def page_header(stage: str, title: str, question: str):
     """En-tête comme l'app Appels : sur-titre gris (étape · période), titre gras, question en gris."""
     color = STAGE_COLORS.get(stage, C["cta"])
     SEC.update(n=0, color=color)
-    HEAD.markdown(f'<div class="fl-head"><div><div class="sup"><span class="fl-chip" style="--c:{color}">{esc(stage)}</span>'
-                f'{esc(fmt_period(start, end))}</div><h1>{esc(title)}</h1><p>{esc(question)}</p></div></div>', unsafe_allow_html=True)
+    left, right = HEAD.columns([5, 1.6], vertical_alignment="center", gap="medium")
+    left.markdown(f'<div class="fl-head"><div><div class="sup"><span class="fl-chip" style="--c:{color}">{esc(stage)}</span>'
+                  f'{esc(fmt_period(start, end))}</div><h1>{esc(title)}</h1><p>{esc(question)}</p></div></div>', unsafe_allow_html=True)
+    with right.container(key="fl_cta"):  # bouton phare en haut à droite : alertes à traiter -> Vue d'ensemble
+        try:
+            n = len(active_alerts()[0])
+            lbl = f"{n} alerte{'s' if n > 1 else ''} à traiter" if n else "Aucune alerte à traiter"
+        except Exception:  # noqa: BLE001
+            lbl = "Alertes"
+        st.page_link(PG_HOME, label=lbl, icon=":material/notifications_active:", width="stretch")
 
 
 # ------------------------------------------------------------------ apparence (même système visuel que l'app Appels FLUGIA)
@@ -428,7 +436,7 @@ st.markdown(
     [data-testid="stSidebarUserContent"] > div, [data-testid="stSidebarUserContent"] > div > [data-testid="stVerticalBlock"] {{ flex: 1; display: flex; flex-direction: column; }}
     [data-testid="stSidebarContent"] {{ display: flex; flex-direction: column; }}
     section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] {{ gap: 4px; }}
-    .fl-space {{ border-radius: var(--r-sm); background: var(--softer); padding: 10px 12px; font-size: .875rem; font-weight: 600; color: var(--ink); margin: 4px 0 10px; }}
+    .fl-space {{ border-radius: var(--r-sm); background: var(--softer); padding: 12px 14px; font-size: .875rem; font-weight: 600; color: var(--ink); margin: 4px 0 18px; }}
     .fl-space small {{ display: block; font-size: .75rem; font-weight: 500; color: var(--muted); margin-top: 1px; }}
     /* Liens du menu */
     section[data-testid="stSidebar"] [data-testid="stPageLink"] a {{ border-radius: var(--r-sm); padding: 9px 12px; margin: 0; gap: 12px;
@@ -441,19 +449,33 @@ st.markdown(
     section[data-testid="stSidebar"] .st-key-fl_nav_on [data-testid="stPageLink"] a {{ background: var(--soft) !important; }}
     section[data-testid="stSidebar"] .st-key-fl_nav_on [data-testid="stPageLink"] a *,
     section[data-testid="stSidebar"] .st-key-fl_nav_on [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {{ color: var(--cta) !important; }}
-    /* Bouton phare du menu (dégradé du logo) */
-    div[data-testid="stLayoutWrapper"]:has(> .st-key-fl_cta) {{ margin: 12px 0 14px; }}
-    section[data-testid="stSidebar"] .st-key-fl_cta [data-testid="stPageLink"] a {{ background: var(--grad) !important; justify-content: center; border-radius: 999px !important;
-        padding: 10px 16px !important; box-shadow: 0 1px 2px rgba(15,15,15,0.06); }}
-    section[data-testid="stSidebar"] .st-key-fl_cta [data-testid="stPageLink"] a:hover {{ opacity: .94; }}
-    section[data-testid="stSidebar"] .st-key-fl_cta [data-testid="stPageLink"] a *,
-    section[data-testid="stSidebar"] .st-key-fl_cta [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {{ color: #fff !important; font-weight: 600 !important; }}
+    /* Sections du menu avec sous-menu (dépliables) */
+    section[data-testid="stSidebar"] [data-testid="stExpander"] {{ margin: 6px 0 2px; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] details {{ border: 0 !important; background: transparent !important; border-radius: var(--r-sm) !important; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ padding: 9px 12px !important; border-radius: var(--r-sm); min-height: 0;
+        transition: background-color 150ms ease; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ background: transparent !important; border: 0 !important; display: flex; align-items: center; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary > span {{ flex: 1; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary::after {{ content: "expand_more"; font-family: "Material Symbols Rounded";
+        font-size: 18px; color: var(--muted); transition: transform 150ms ease; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] details[open] > summary::after {{ transform: rotate(180deg); }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary::-webkit-details-marker {{ display: none; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary:hover {{ background: var(--softer) !important; }}
+    section[data-testid="stSidebar"] [data-testid="stExpanderDetails"] {{ border: 0 !important; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] details > div {{ border: 0 !important; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary p, section[data-testid="stSidebar"] [data-testid="stExpander"] summary span {{
+        font-size: .875rem !important; font-weight: 600 !important; color: var(--ink) !important; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary [data-testid="stIconMaterial"] {{ font-size: 18px; color: var(--ink-2) !important; }}
+    section[data-testid="stSidebar"] [data-testid="stExpanderDetails"] {{ padding: 2px 0 4px 21px !important; }}
+    section[data-testid="stSidebar"] [data-testid="stExpanderDetails"] > div {{ border-left: 1px solid var(--line); padding-left: 8px; }}
+    section[data-testid="stSidebar"] [data-testid="stExpanderDetails"] [data-testid="stPageLink"] a {{ padding: 7px 12px; }}
+
     /* Bas du menu */
     div[data-testid="stLayoutWrapper"]:has(> .st-key-fl_side_bottom) {{ margin-top: auto; padding-top: 16px; }}
     .st-key-fl_side_bottom {{ gap: 8px !important; }}
     .st-key-fl_side_bottom [data-testid="stMarkdownContainer"] {{ margin-bottom: 0 !important; }}
     .st-key-fl_side_bottom .stElementContainer {{ height: auto !important; }}
-    .fl-side-card {{ display: block; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 12px; margin-bottom: 4px; color: var(--ink); text-decoration: none; }}
+    .fl-side-card {{ display: block; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 14px 16px; margin-bottom: 4px; color: var(--ink); text-decoration: none; }}
     .fl-side-card .row {{ display: flex; justify-content: space-between; font-size: .75rem; font-weight: 600; }}
     .fl-side-card .row span:last-child {{ color: var(--muted); }}
     .fl-side-card .track {{ margin-top: 8px; height: 6px; border-radius: 999px; background: var(--soft); overflow: hidden; }}
@@ -468,7 +490,7 @@ st.markdown(
 
     /* ---------- Barre de filtres : carte blanche, comme le bloc « Agendas » ---------- */
     div:has(> .st-key-fl_toolbar), .st-key-fl_toolbar {{ position: sticky; top: 8px; z-index: 50; }}
-    .st-key-fl_toolbar {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 14px 20px 16px;
+    .st-key-fl_toolbar {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 18px 24px 20px;
         margin: 0 0 8px; box-shadow: 0 6px 18px -14px rgba(15,15,15,0.18); }}
     .fl-filterlabel {{ font-size: .75rem; font-weight: 600; color: var(--ink-2); margin: 0 0 6px 2px; }}
     div[data-testid="stPopover"] button, div[data-testid="stPopoverButton"] {{ border-radius: var(--r-sm) !important; border: 1px solid var(--line) !important;
@@ -507,6 +529,15 @@ st.markdown(
     .stTabs [role="tab"][aria-selected="true"] p {{ color: #fff !important; }}
     .stTabs .react-aria-SelectionIndicator, .stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"] {{ display: none !important; }}
 
+    /* ---------- Bouton phare en haut à droite (dégradé du logo) : alertes à traiter ---------- */
+    .st-key-fl_cta {{ align-items: flex-end; }}
+    .st-key-fl_cta [data-testid="stPageLink"] {{ width: 100%; }}
+    .st-key-fl_cta [data-testid="stPageLink"] a {{ background: var(--grad) !important; justify-content: center; border-radius: 999px !important;
+        padding: 11px 20px !important; box-shadow: 0 6px 16px -8px rgba(67,97,238,0.55); transition: opacity 150ms ease, box-shadow 150ms ease; }}
+    .st-key-fl_cta [data-testid="stPageLink"] a:hover {{ opacity: .94; box-shadow: 0 8px 20px -8px rgba(67,97,238,0.7); }}
+    .stApp .st-key-fl_cta [data-testid="stPageLink"] a *, .stApp .st-key-fl_cta [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {{
+        color: #fff !important; font-weight: 600 !important; font-size: .875rem !important; }}
+
     /* ---------- En-tête de page : sur-titre gris, titre gras serré ---------- */
     .fl-head {{ display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 4px 0 20px; }}
     .fl-head .sup {{ display: flex; align-items: center; gap: 8px; font-size: .875rem; color: var(--muted); margin-bottom: 4px; }}
@@ -531,7 +562,7 @@ st.markdown(
     /* ---------- Cartes indicateurs (comme « Appels analysés ») ---------- */
     .fl-kpis {{ display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: 16px; margin-bottom: 4px; }}
     @media (max-width: 1100px) {{ .fl-kpis {{ grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }} }}
-    .fl-kpi {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 20px 22px; }}
+    .fl-kpi {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 22px 24px; }}
     .fl-kpi .t {{ font-size: .6875rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; line-height: 1.35; min-height: 2.7em; }}
     .fl-kpi .v {{ font-size: 1.875rem; font-weight: 700; color: var(--ink); letter-spacing: -0.025em; line-height: 1.1; font-variant-numeric: tabular-nums;
         margin: 10px 0 8px; white-space: nowrap; }}
@@ -541,24 +572,24 @@ st.markdown(
     .fl-delta {{ display: inline-flex; align-items: center; border-radius: 999px; padding: 1px 8px; font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; }}
     .fl-delta.good {{ color: var(--good); background: var(--good-bg); }} .fl-delta.bad {{ color: var(--bad); background: var(--bad-bg); }}
     .fl-delta.flat {{ color: var(--muted); background: var(--soft); }}
-    .fl-empty {{ border: 1px dashed var(--line); border-radius: var(--r-card); padding: 18px 22px; color: var(--muted); font-size: .875rem; background: var(--surface); }}
+    .fl-empty {{ border: 1px dashed var(--line); border-radius: var(--r-card); padding: 22px 24px; color: var(--muted); font-size: .875rem; background: var(--surface); }}
 
     /* ---------- Bloc phare (premier bloc de chaque page) : carte avec liseré dégradé, comme « Prochaine étape » ---------- */
     .fl-hero, .fl-hero-panel {{ position: relative; overflow: hidden; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card);
-        padding: 28px 28px 24px; margin: 0 0 4px; }}
+        padding: 32px 32px 28px; margin: 0 0 4px; }}
     .fl-hero::before, .fl-hero-panel::before {{ content: ""; position: absolute; inset: 0 0 auto 0; height: 4px; background: var(--grad); }}
     .fl-hero-label {{ display: inline-flex; align-items: center; gap: 6px; color: var(--cta); background: var(--soft); border-radius: 999px;
         padding: 4px 12px; font-size: .8125rem; font-weight: 600; margin: 0 0 20px; }}
     .fl-hero-label::before {{ content: "✦"; font-size: .8rem; }}
     .fl-hero .fl-kpis {{ gap: 0; margin: 0; }}
-    .fl-hero .fl-kpi {{ background: transparent; border: 0; border-left: 1px solid var(--line); border-radius: 0; padding: 2px 22px; }}
+    .fl-hero .fl-kpi {{ background: transparent; border: 0; border-left: 1px solid var(--line); border-radius: 0; padding: 4px 24px; }}
     .fl-hero .fl-kpi:first-child {{ border-left: 0; padding-left: 0; }}
     .fl-hero .fl-kpi .v {{ font-size: clamp(1.5rem, 2.1vw, 2.125rem); }}
     @media (max-width: 1100px) {{ .fl-hero .fl-kpis {{ gap: 16px 0; }} .fl-hero .fl-kpi {{ border-left: 0; padding-left: 0; }} }}
 
     /* ---------- Tunnel ---------- */
     .fl-funnel {{ display: grid; grid-template-columns: minmax(0,1fr) 108px minmax(0,1fr) 108px minmax(0,1fr) 108px minmax(0,1fr); align-items: stretch; gap: 0; }}
-    .fl-step {{ background: var(--softer); border: 1px solid var(--line); border-radius: var(--r-md); padding: 18px 20px; position: relative; }}
+    .fl-step {{ background: var(--softer); border: 1px solid var(--line); border-radius: var(--r-md); padding: 22px 22px 20px; position: relative; }}
     .fl-step .n {{ display: inline-flex; align-items: center; gap: 6px; font-size: .6875rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }}
     .fl-step .n::before {{ content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--c, var(--cta)); }}
     .fl-step .w {{ font-size: .9375rem; color: var(--ink); font-weight: 600; margin-top: 4px; }}
@@ -576,7 +607,7 @@ st.markdown(
     .fl-conv .fl-delta {{ font-size: .6875rem; }}
     @media (max-width: 900px) {{ .fl-funnel {{ grid-template-columns: 1fr; }} .fl-conv {{ flex-direction: row; gap: 8px; padding: 8px 0; }}
         .fl-conv .arrow {{ transform: rotate(90deg); }} }}
-    .fl-focus {{ display: flex; gap: 10px; align-items: flex-start; margin-top: 4px; border-radius: var(--r-md); padding: 14px 18px; background: var(--soft);
+    .fl-focus {{ display: flex; gap: 10px; align-items: flex-start; margin-top: 4px; border-radius: var(--r-md); padding: 16px 22px; background: var(--soft);
         color: var(--ink-2); font-size: .9rem; }}
     .fl-focus::before {{ content: "✦"; color: var(--cta); font-weight: 700; }}
     .fl-focus b {{ color: var(--cta); }}
@@ -585,9 +616,9 @@ st.markdown(
     .fl-alert-head {{ display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }}
     .fl-alert-title {{ font-weight: 700; color: var(--ink); font-size: 1rem; letter-spacing: -0.01em; line-height: 1.35; margin: 4px 0 6px; }}
     .fl-alert-detail {{ color: var(--muted); font-size: .875rem; line-height: 1.5; margin-bottom: 14px; }}
-    .fl-alert-act {{ font-size: .875rem; color: var(--ink-2); background: var(--softer); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 12px 14px; line-height: 1.45; }}
+    .fl-alert-act {{ font-size: .875rem; color: var(--ink-2); background: var(--softer); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 14px 16px; line-height: 1.5; }}
     .fl-alert-act b {{ color: var(--cta); font-weight: 600; }}
-    [class*="st-key-done_"] {{ margin-top: 2px; }}
+    [class*="st-key-done_"] {{ margin-top: 8px; }}
     [class*="st-key-done_"] button[kind] {{ min-height: 40px !important; border-radius: 999px !important; font-weight: 600 !important;
         color: var(--ink) !important; background: var(--surface) !important; border: 1px solid var(--line) !important; box-shadow: none !important; }}
     [class*="st-key-done_"] button[kind]:hover {{ border-color: var(--cta) !important; color: var(--cta) !important; }}
@@ -596,11 +627,11 @@ st.markdown(
     .fl-prio {{ display: inline-flex; align-items: center; font-size: .75rem; font-weight: 600; padding: 3px 10px; border-radius: 999px; color: var(--c); background: var(--b); }}
     div[data-testid="stVerticalBlockBorderWrapper"], div[data-testid="stLayoutWrapper"] > div[data-testid="stVerticalBlock"][class*="border"] {{
         border-radius: var(--r-card) !important; border-color: var(--line) !important; background: var(--surface); box-shadow: none; }}
-    div[data-testid="stVerticalBlockBorderWrapper"]:has(.fl-alert-title) {{ padding: 6px 6px 2px; transition: border-color 150ms ease; }}
+    div[data-testid="stVerticalBlockBorderWrapper"]:has(.fl-alert-title) {{ padding: 8px 8px 4px; transition: border-color 150ms ease; }}
     div[data-testid="stVerticalBlockBorderWrapper"]:has(.fl-alert-title):hover {{ border-color: #C9D3DF !important; }}
 
     /* Assistant */
-    .st-key-fl_chat {{ background: var(--surface) !important; border-radius: var(--r-card) !important; border: 1px solid var(--line) !important; padding: 8px 8px 0; }}
+    .st-key-fl_chat {{ background: var(--surface) !important; border-radius: var(--r-card) !important; border: 1px solid var(--line) !important; padding: 20px 22px 12px !important; }}
     .fl-chat-empty {{ font-size: .6875rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 8px; }}
     [data-testid="stChatMessage"] {{ background: transparent; padding: 8px 0; }}
     [data-testid="stChatInput"] {{ border-radius: var(--r-sm) !important; }}
@@ -610,15 +641,21 @@ st.markdown(
     [data-testid="stButtonGroup"] button[kind*="Active"], .stPills button[aria-checked="true"] {{ background: var(--soft) !important; border-color: var(--cta) !important; color: var(--cta) !important; }}
 
     /* GEO */
-    .fl-geo {{ border-radius: var(--r-card); padding: 18px 22px; background: var(--surface); border: 1px solid var(--line); }}
+    .fl-geo {{ border-radius: var(--r-card); padding: 22px 24px; background: var(--surface); border: 1px solid var(--line); }}
     .fl-geo h4 {{ margin: 0 0 4px; font-size: 1rem; font-weight: 700; color: var(--ink); letter-spacing: -0.01em; }}
     .fl-geo p {{ margin: 0; color: var(--muted); font-size: .875rem; }}
 
     /* Tableaux, graphiques, expanders, messages */
     div[data-testid="stDataFrame"] {{ border-radius: var(--r-card); overflow: hidden; border: 1px solid var(--line); background: var(--surface); }}
-    div[data-testid="stPlotlyChart"] {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 14px 0 8px; overflow: hidden; }}
+    div[data-testid="stPlotlyChart"] {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 20px 4px 12px; overflow: hidden; }}
     div[data-testid="stExpander"] details {{ border-radius: var(--r-card) !important; border-color: var(--line) !important; background: var(--surface); }}
-    div[data-testid="stExpander"] summary {{ font-weight: 600; }}
+    div[data-testid="stExpander"] summary {{ font-weight: 600; padding: 14px 20px; }}
+    .stMain div[data-testid="stExpanderDetails"] {{ padding: 4px 20px 20px; }}
+    div[data-testid="stPopoverBody"] {{ padding: 18px 20px !important; }}
+    /* Cadres (st.container(border=True)) : marge intérieure confortable */
+    .stMain div[data-testid="stVerticalBlock"]:has(> .stElementContainer .fl-alert-title) {{ padding: 22px 24px 20px !important;
+        border-radius: var(--r-card) !important; border-color: var(--line) !important; background: var(--surface); gap: 14px; transition: border-color 150ms ease; }}
+    .stMain div[data-testid="stVerticalBlock"]:has(> .stElementContainer .fl-alert-title):hover {{ border-color: #C9D3DF !important; }}
     div[data-testid="stAlert"] > div {{ border-radius: var(--r-md) !important; }}
     div[role="radiogroup"] label p {{ font-size: .9375rem; }}
     hr {{ border-color: var(--line) !important; }}
@@ -651,17 +688,22 @@ def p_parametres(): page_parametres()
 
 
 PG_HOME = st.Page(p_accueil, title="Vue d'ensemble", url_path="accueil", default=True, icon=":material/home:")
-PAGES = [
-    PG_HOME,
-    st.Page(p_visibilite, title="Visibilité", url_path="visibilite", icon=":material/visibility:"),
-    st.Page(p_interet, title="Intérêt", url_path="interet", icon=":material/ads_click:"),
-    st.Page(p_conversion, title="Conversion", url_path="conversion", icon=":material/how_to_reg:"),
-    st.Page(p_retention, title="Rétention", url_path="retention", icon=":material/payments:"),
-    st.Page(p_explorer, title="Explorer", url_path="explorer", icon=":material/query_stats:"),
-]
 PG_SETTINGS = st.Page(p_parametres, title="Paramétrages", url_path="parametrages", icon=":material/settings:")
-# Menu dessiné à la main (comme l'app Appels) : bouton phare, liens, puis réglages et compte en bas
-nav = st.navigation(PAGES + [PG_SETTINGS], position="hidden")
+# Structure du menu : un lien seul, ou une section (titre, pictogramme, sous-pages) qui se déplie.
+# Pour ajouter une section : ajouter un tuple ("Nom", ":material/xxx:", [st.Page(...), ...]) à la liste.
+MENU = [
+    PG_HOME,
+    ("Analytics Marketing", ":material/monitoring:", [
+        st.Page(p_visibilite, title="Visibilité", url_path="visibilite", icon=":material/visibility:"),
+        st.Page(p_interet, title="Intérêt", url_path="interet", icon=":material/ads_click:"),
+        st.Page(p_conversion, title="Conversion", url_path="conversion", icon=":material/how_to_reg:"),
+        st.Page(p_retention, title="Rétention", url_path="retention", icon=":material/payments:"),
+        st.Page(p_explorer, title="Explorer", url_path="explorer", icon=":material/query_stats:"),
+    ]),
+]
+ALL_PAGES = [x for item in MENU for x in (item[2] if isinstance(item, tuple) else [item])] + [PG_SETTINGS]
+# Menu dessiné à la main (comme l'app Appels) : sections dépliables, puis réglages et compte en bas
+nav = st.navigation(ALL_PAGES, position="hidden")
 
 # ------------------------------------------------------------------ barre de filtres (codes GA4 / Meta Ads)
 PRESETS = ["7 derniers jours", "14 derniers jours", "28 derniers jours", "30 derniers jours", "90 derniers jours",
@@ -1061,7 +1103,7 @@ def geo_block(context: str):
             fig = go.Figure(go.Bar(x=sov.values, y=sov.index, orientation="h",
                                    marker_color=[C["cta"] if n == "FLUGIA" else "#C9D3DF" for n in sov.index],
                                    hovertemplate="%{y} : %{x:.0f} réponse(s)<extra></extra>"))
-            fig.update_layout(title=dict(text="Marques citées dans les réponses IA (dernière mesure)", font=dict(size=13, color="#0F0F0F", family=FONT), x=0, xref="container", xanchor="left", pad=dict(l=16)))
+            fig.update_layout(title=dict(text="Marques citées dans les réponses IA (dernière mesure)", font=dict(size=13, color="#0F0F0F", family=FONT), x=0, xref="container", xanchor="left", pad=dict(l=20)))
             st.plotly_chart(style(fig, 70 + 30 * len(sov), legend=False).update_xaxes(tickformat=",d", rangemode="tozero")
                             .update_yaxes(type="category", tickmode="linear", ticksuffix="  ").update_layout(hovermode="closest", margin=dict(t=36)),
                             width="stretch")
@@ -1071,7 +1113,7 @@ def geo_block(context: str):
                 empty("Pas encore de visite venant d'un assistant IA sur la période.")
             else:
                 fig = px.line(resample(ai), x="day", y="value", markers=True, color_discrete_sequence=["#7B61FF"])
-                fig.update_layout(title=dict(text="Évolution des visites venant des IA", font=dict(size=13, color="#0F0F0F", family=FONT), x=0, xref="container", xanchor="left", pad=dict(l=16)))
+                fig.update_layout(title=dict(text="Évolution des visites venant des IA", font=dict(size=13, color="#0F0F0F", family=FONT), x=0, xref="container", xanchor="left", pad=dict(l=20)))
                 st.plotly_chart(style(fig, 260, legend=False).update_layout(margin=dict(t=36)), width="stretch")
 
 
@@ -1363,7 +1405,7 @@ def page_retention():
             t = t.groupby(pd.Grouper(key="day", freq={"Jour": "D", "Semaine": "W-MON", "Mois": "MS"}.get(GRAN, "D")))["value"].last().reset_index()
             fig = px.area(t, x="day", y="value", color_discrete_sequence=[C["deep"]])
             fig.update_traces(fillcolor="rgba(19,52,203,0.08)")
-            fig.update_layout(title=dict(text="Revenu mensuel récurrent", font=dict(size=13, color="#0F0F0F", family=FONT), x=0, xref="container", xanchor="left", pad=dict(l=16)))
+            fig.update_layout(title=dict(text="Revenu mensuel récurrent", font=dict(size=13, color="#0F0F0F", family=FONT), x=0, xref="container", xanchor="left", pad=dict(l=20)))
             st.plotly_chart(style(fig, 300, money=True, legend=False).update_layout(margin=dict(t=36)), width="stretch")
 
     section("Conversion par canal", "Taux d'essais convertis en clients, par canal d'origine (essais terminés sur la période).")
@@ -1859,10 +1901,6 @@ def crunchbase_settings():
 
 # ------------------------------------------------------------------ menu latéral
 def sidebar():
-    try:
-        n_alerts = len(active_alerts()[0])
-    except Exception:  # noqa: BLE001
-        n_alerts = None
     if not runs.empty:
         last_runs = runs.sort_values("run_at").groupby("collector").tail(1)
         ok_n, all_n = int((last_runs["status"] == "ok").sum()), len(last_runs)
@@ -1875,13 +1913,18 @@ def sidebar():
     with st.sidebar:
         st.markdown(f'<div class="fl-space">Marketing FLUGIA<small>Données au {esc(brand.day(last_day, True))}</small></div>',
                     unsafe_allow_html=True)
-        with st.container(key="fl_cta"):
-            lbl = (f"{n_alerts} alerte{'s' if n_alerts > 1 else ''} à traiter" if n_alerts else "Aucune alerte à traiter") \
-                if n_alerts is not None else "Alertes"
-            st.page_link(PG_HOME, label=lbl, icon=":material/notifications_active:")
-        for i_, pg in enumerate(PAGES):
-            with st.container(key="fl_nav_on" if pg.url_path == nav.url_path else f"fl_nav_{i_}"):
-                st.page_link(pg)
+        for i_, item in enumerate(MENU):
+            if isinstance(item, tuple):  # section avec sous-menu, ouverte si la page affichée en fait partie
+                title_, icon_, pages_ = item
+                inside = any(pg.url_path == nav.url_path for pg in pages_)
+                with st.container(key=f"fl_group_{i_}"):
+                    with st.expander(title_, icon=icon_, expanded=inside or ss.get(f"menu_open_{i_}", True)):
+                        for j_, pg in enumerate(pages_):
+                            with st.container(key="fl_nav_on" if pg.url_path == nav.url_path else f"fl_nav_{i_}_{j_}"):
+                                st.page_link(pg)
+            else:
+                with st.container(key="fl_nav_on" if item.url_path == nav.url_path else f"fl_nav_{i_}"):
+                    st.page_link(item)
         with st.container(key="fl_side_bottom"):
             if all_n:
                 state = "à jour" if ok_n == all_n else f"{all_n - ok_n} en erreur"
