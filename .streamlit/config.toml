@@ -2,13 +2,15 @@
 primaryColor = "#4361EE"
 font = "sans serif"
 base = "light"
-backgroundColor = "#FBFBFD"
-secondaryBackgroundColor = "#F5F5F7"
-textColor = "#1D1D1F"
+backgroundColor = "#F6F8FB"
+secondaryBackgroundColor = "#FFFFFF"
+showWidgetBorder = true
+textColor = "#0F0F0F"
+borderColor = "#DFE6EF"
 
 [browser]
 gatherUsageStats = false
 
 [client]
 toolbarMode = "minimal"
-showSidebarNavigation = true
+showSidebarNavigation = false
