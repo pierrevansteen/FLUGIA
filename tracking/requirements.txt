@@ -7,6 +7,8 @@ psycopg[binary]>=3.1
 google-auth>=2.29
 # Rapport PDF (mise en page HTML -> PDF via Chromium)
 Jinja2>=3.1
+# Communiqués de presse au format Word
+python-docx>=1.1
 playwright>=1.48
 # Synthèse IA
 anthropic>=2.14

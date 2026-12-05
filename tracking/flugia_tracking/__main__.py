@@ -128,6 +128,14 @@ def cmd_run(args):
     except Exception as e:  # noqa: BLE001  (le site injoignable ne doit pas bloquer la collecte)
         db.conn.rollback()
         print(f"Veille du site indisponible : {e}")
+    presse_alert = None
+    try:  # relations presse : veille de l'actualité IA et sujets notés pour la presse belge
+        from . import presse
+        bilan = presse.run(db)
+        presse_alert = presse.alert_text(bilan["sujets"], bilan["seuil"])
+    except Exception as e:  # noqa: BLE001  (la veille presse ne doit pas bloquer la collecte)
+        db.conn.rollback()
+        print(f"Veille presse indisponible : {type(e).__name__}: {e}")
     snap = kpis.compute(db)
     all_alerts = alerts_mod.evaluate(snap, objectives_mod.load(db), db)
     weekly = args.weekly or date.today().weekday() == 0
@@ -150,6 +158,9 @@ def cmd_run(args):
     else:
         sent = notify.send_alerts(new_alerts, snap)
     print("Diffusion : " + (", ".join(sent) if sent else "rien à envoyer"))
+    if presse_alert:
+        sent = notify.send("Relations presse : nouveaux sujets à saisir", presse_alert)
+        print("Sujets presse : " + (", ".join(sent) if sent else "affichés dans la console"))
 
 
 def cmd_dashboard(args):

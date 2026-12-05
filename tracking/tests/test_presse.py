@@ -1,0 +1,107 @@
+"""Relations presse : collecte, dédoublonnage, notation (IA simulée), communiqué A4."""
+from types import SimpleNamespace
+
+import pytest
+
+from flugia_tracking import presse
+from flugia_tracking.db import DB
+
+RSS = """<?xml version="1.0"?><rss version="2.0"><channel>
+<item><title>L'AI Act reporté pour les PME - Le Soir</title><link>https://www.lesoir.be/a?utm_source=x</link>
+<pubDate>Fri, 04 Dec 2026 10:00:00 GMT</pubDate><source url="https://lesoir.be">Le Soir</source><description>&lt;b&gt;Bruxelles&lt;/b&gt; recule</description></item>
+<item><title>OpenAI lance un agent</title><link>https://techcrunch.com/b</link><pubDate>Fri, 04 Dec 2026 09:00:00 GMT</pubDate></item>
+</channel></rss>"""
+ATOM = """<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><title>EU AI rules</title>
+<link rel="alternate" href="https://sifted.eu/c"/><published>2026-12-04T08:00:00Z</published><summary>Summary</summary></entry></feed>"""
+
+
+class FakeClient:
+    """Imite anthropic.Anthropic : renvoie un bloc tool_use avec les données fournies."""
+
+    def __init__(self, data):
+        self.data, self.calls = data, []
+        self.messages = SimpleNamespace(create=self._create)
+
+    def _create(self, **kw):
+        self.calls.append(kw)
+        return SimpleNamespace(content=[SimpleNamespace(type="tool_use", input=self.data(kw) if callable(self.data) else self.data)])
+
+
+@pytest.fixture
+def db(tmp_path):
+    d = DB(f"sqlite:///{tmp_path / 't.db'}")
+    presse.init(d)
+    return d
+
+
+def test_parse_rss_and_atom():
+    items = presse.parse_feed(RSS, origine="google_news", langue="fr", pays="BE")
+    assert items[0]["titre"] == "L'AI Act reporté pour les PME"  # nom du média retiré
+    assert items[0]["source"] == "Le Soir" and items[0]["extrait"] == "Bruxelles recule"
+    assert items[0]["publie_le"].startswith("2026-12-04T10:00")
+    atom = presse.parse_feed(ATOM, source="Sifted")
+    assert atom[0]["url"] == "https://sifted.eu/c" and atom[0]["source"] == "Sifted"
+    assert presse.parse_feed("pas du xml") == []
+
+
+def test_clean_url_ignores_tracking():
+    assert presse.clean_url("https://www.Lesoir.be/a/?utm_source=x&id=2#top") == "https://lesoir.be/a?id=2"
+
+
+def test_collect_dedup_and_keywords(db, monkeypatch):
+    cfg = {"gdelt": {"requetes": []}, "google_news": [{"q": "ia"}], "rss": [{"nom": "TC", "url": "u"}], "mots_cles": ["PME"]}
+    monkeypatch.setattr(presse, "fetch_feed", lambda url, **kw: presse.parse_feed(RSS, **kw))
+    # les dates de démonstration sont « anciennes » : on neutralise le filtre de fraîcheur
+    monkeypatch.setattr(presse, "_date", lambda v: None)
+    out = presse.collect(db, cfg, log=lambda *_: None)
+    assert out["nouveaux"] == 2  # le même flux lu deux fois n'est enregistré qu'une fois
+    assert presse.collect(db, cfg, log=lambda *_: None)["nouveaux"] == 0
+    kw = {r["titre"]: r["mots_cles"] for r in db.query("SELECT titre, mots_cles FROM ui_presse_articles")}
+    assert kw["L'AI Act reporté pour les PME"] == "PME"
+
+
+def _seed_articles(db):
+    now = presse.now_iso()
+    for i, t in enumerate(["AI Act delayed", "Brussels pauses AI rules", "Celebrity gossip"]):
+        db.execute("INSERT INTO ui_presse_articles (id, url, titre, source, publie_le, collecte_le, mots_cles) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                   (f"a{i}", f"https://x/{i}", t, "Src", now, now, "AI Act" if i == 0 else ""))
+    db.commit()
+
+
+def test_score_creates_subject_and_marks_articles(db):
+    _seed_articles(db)
+    client = FakeClient({"sujets": [{"titre": "Report de l'AI Act", "resume": "r", "pourquoi_maintenant": "p", "angle_belge": "a",
+                                     "question_debat": "q ?", "notes": {"actualite": 20, "interet_belge": 20, "potentiel_debat": 22, "legitimite": 18},
+                                     "format": "commentaire court", "urgence": "72 h", "medias_cibles": ["L'Echo"], "article_ids": ["a0", "a1", "inconnu"]}]})
+    saved = presse.score(db, client=client, cfg={"mots_cles": ["AI Act"]}, log=lambda *_: None)
+    assert saved[0]["score"] == 85  # 80 + 5 de bonus (mot-clé suivi)
+    subs = presse.load_subjects(db)
+    assert subs[0]["titre"] == "Report de l'AI Act" and subs[0]["details"]["mots_cles"] == ["AI Act"]
+    states = {r["id"]: r["sujet_id"] for r in db.query("SELECT id, sujet_id FROM ui_presse_articles")}
+    assert states["a0"] == states["a1"] == subs[0]["id"] and states["a2"] == "-"
+    assert client.calls[0]["tool_choice"]["name"] == "enregistrer_sujets"
+    # second passage : plus rien à analyser
+    assert presse.score(db, client=client, cfg={}, log=lambda *_: None) == []
+
+
+def test_positions_and_press_release(db):
+    p = dict(presse.DEFAULT_PARAMS, **{"presse.porte_parole": "Alex Martin", "presse.contact_email": "presse@exemple.be"})
+    sujet = {"titre": "T", "resume": "R", "details": {"angle_belge": "A", "question_debat": "Q ?"}}
+    pos = FakeClient({"positions": presse.DEMO_POSITIONS})
+    assert len(presse.positions(sujet, [], p, client=pos)) == 2
+    cp = presse.communique(sujet, presse.DEMO_POSITIONS[0], [], p, "fr", client=FakeClient(dict(presse.DEMO_CP)))
+    assert cp["langue"] == "fr" and presse.word_count(cp) <= presse.MAX_MOTS
+    page = presse.to_html(cp, p)
+    for must in ("Communiqué de presse", "Pour diffusion immédiate", "Bruxelles, le", "###", "À propos de FLUGIA", "Alex Martin", "presse@exemple.be"):
+        assert must in page
+    txt = presse.to_text(dict(cp, langue="nl"), p)
+    assert txt.startswith("PERSBERICHT") and "Brussel," in txt and "zegt Alex Martin" in txt
+    assert presse.to_docx(cp, p)[:2] == b"PK"  # fichier Word (zip)
+
+
+def test_alert_text_threshold():
+    sujets = [{"titre": "Fort", "score": 82, "nouveau": True, "urgence": "24 h", "angle_belge": "x"},
+              {"titre": "Faible", "score": 40, "nouveau": True}, {"titre": "Ancien", "score": 90, "nouveau": False}]
+    txt = presse.alert_text(sujets, 70)
+    assert "Fort" in txt and "Faible" not in txt and "Ancien" not in txt
+    assert presse.alert_text(sujets[1:2], 70) is None

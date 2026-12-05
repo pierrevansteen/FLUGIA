@@ -171,4 +171,6 @@ def seed(db: DB, days: int = 120) -> date:
         db.upsert_accounts(accounts, now)
         for name in ("google_ads", "meta", "linkedin", "search_console", "ga4", "geo", "google_calendar"):
             db.log_run(now, name, "ok", 0, "données de démonstration")
+    from .presse import seed_demo
+    seed_demo(db)  # sujets presse fictifs (section Relations presse)
     return as_of

@@ -7,7 +7,9 @@ En ligne :          Streamlit Community Cloud, fichier principal « tracking/app
 from __future__ import annotations
 
 import html
+import json
 import os
+import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -15,6 +17,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+import streamlit.components.v1 as components
 import yaml
 
 from flugia_tracking import brand
@@ -35,7 +38,8 @@ FAMILY_LABEL = {"Referral": "Sites référents", "GEO": "GEO (IA)"}
 FAMILY_COLORS = {"Google Ads": "#1334CB", "Meta": "#4CC9F0", "LinkedIn": "#008CFC", "SEO": "#4361EE", "GEO": "#7B61FF",
                  "Referral": "#0E7C9A", "Direct / autre": "#C9D3DF"}
 AD_COLORS = {"Google Ads": "#1334CB", "Meta Ads": "#4CC9F0", "LinkedIn Ads": "#008CFC"}
-STAGE_COLORS = {"Visibilité": "#4361EE", "Intérêt": "#008CFC", "Conversion": "#4CC9F0", "Rétention": "#1334CB", "Système": "#6B7280"}
+STAGE_COLORS = {"Visibilité": "#4361EE", "Intérêt": "#008CFC", "Conversion": "#4CC9F0", "Rétention": "#1334CB", "Système": "#6B7280",
+                "Relations presse": "#7B61FF"}
 SEQ = px.defaults.color_discrete_sequence = ["#4361EE", "#4CC9F0", "#1334CB", "#008CFC", "#7B61FF", "#0E7C9A", "#86D9F5", "#9AA5B1",
                                        "#2A2F8F", "#C9D3DF"]
 
@@ -312,18 +316,19 @@ def kpi_cols(n: int) -> int:
     return n if n <= 6 else min(5, -(-n // 2))
 
 
-def kpi_cards(items: list[dict], hero: bool = False):
+def kpi_cards(items: list[dict], hero: bool = False, hero_label: str | None = None):
     """items : {titre, valeur, cur, prev, good_up, points, aide}. hero=True : bandeau des chiffres clés en tête de page."""
     cells = []
     for it in items:
         sub = it.get("aide") or ""
         cells.append(
             f'<div class="fl-kpi"><div class="t">{esc(it["titre"])}</div><div class="v">{esc(it["valeur"])}</div>'
-            f'<div class="d">{delta_html(it.get("cur"), it.get("prev"), it.get("good_up", True), it.get("points", False))}'
-            f'{"<span class=cmp>" + esc(COMPARE_TXT) + "</span>" if COMPARE_ON and it.get("cur") is not None else ""}</div>'
+            + (f'<div class="d">{delta_html(it.get("cur"), it.get("prev"), it.get("good_up", True), it.get("points", False))}'
+               f'{"<span class=cmp>" + esc(COMPARE_TXT) + "</span>" if COMPARE_ON and it.get("cur") is not None else ""}</div>'
+               if "cur" in it else "")
             + (f'<div class="s">{esc(sub)}</div>' if sub else "") + "</div>")
     if hero:
-        st.markdown(f'<div class="fl-hero"><div class="fl-hero-label">Chiffres clés · {esc(fmt_period(start, end))}</div>'
+        st.markdown(f'<div class="fl-hero"><div class="fl-hero-label">{esc(hero_label or "Chiffres clés · " + fmt_period(start, end))}</div>'
                     f'<div class="fl-kpis" style="--n:{kpi_cols(len(cells))}">{"".join(cells)}</div></div>', unsafe_allow_html=True)
     else:
         st.markdown(f'<div class="fl-kpis" style="--n:{kpi_cols(len(cells))}">{"".join(cells)}</div>', unsafe_allow_html=True)
@@ -340,7 +345,7 @@ SECTION_ICONS = {  # début du titre -> pictogramme Material
     "Évolution du taux": "trending_up", "Historique": "history", "Concurrents": "groups", "Choisir": "tune",
     "Évolution": "show_chart", "Tableau": "table_chart", "État des données": "database", "Enregistrement": "lock",
     "Objectifs": "flag", "Rythme": "speed", "Réglages par annuaire": "menu_book", "Événements": "campaign",
-    "Veille": "radar",
+    "Veille": "radar", "Sujets classés": "leaderboard",
 }
 
 
@@ -365,14 +370,19 @@ def empty(msg: str):
     st.markdown(f'<div class="fl-empty">{esc(msg)}</div>', unsafe_allow_html=True)
 
 
-def page_header(stage: str, title: str, question: str):
-    """En-tête comme l'app Appels : sur-titre gris (étape · période), titre gras, question en gris."""
+def page_header(stage: str, title: str, question: str, sup: str | None = None, cta: tuple | None = None):
+    """En-tête comme l'app Appels : sur-titre gris (étape · période), titre gras, question en gris.
+    cta = (page, libellé, icône) remplace le bouton « alertes à traiter » en haut à droite."""
     color = STAGE_COLORS.get(stage, C["cta"])
     SEC.update(n=0, color=color)
     left, right = HEAD.columns([5, 1.6], vertical_alignment="center", gap="medium")
     left.markdown(f'<div class="fl-head"><div><div class="sup"><span class="fl-chip" style="--c:{color}">{esc(stage)}</span>'
-                  f'{esc(fmt_period(start, end))}</div><h1>{esc(title)}</h1><p>{esc(question)}</p></div></div>', unsafe_allow_html=True)
+                  f'{esc(sup if sup is not None else fmt_period(start, end))}</div><h1>{esc(title)}</h1><p>{esc(question)}</p></div></div>',
+                  unsafe_allow_html=True)
     with right.container(key="fl_cta"):  # bouton phare en haut à droite : alertes à traiter -> Vue d'ensemble
+        if cta:
+            st.page_link(cta[0], label=cta[1], icon=cta[2], width="stretch")
+            return
         try:
             n = len(active_alerts()[0])
             lbl = f"{n} alerte{'s' if n > 1 else ''} à traiter" if n else "Aucune alerte à traiter"
@@ -607,9 +617,9 @@ st.markdown(
     .fl-conv .fl-delta {{ font-size: .6875rem; }}
     @media (max-width: 900px) {{ .fl-funnel {{ grid-template-columns: 1fr; }} .fl-conv {{ flex-direction: row; gap: 8px; padding: 8px 0; }}
         .fl-conv .arrow {{ transform: rotate(90deg); }} }}
-    .fl-focus {{ display: flex; gap: 10px; align-items: flex-start; margin-top: 4px; border-radius: var(--r-md); padding: 16px 22px; background: var(--soft);
+    .fl-focus {{ display: block; margin-top: 4px; border-radius: var(--r-md); padding: 16px 22px; background: var(--soft);
         color: var(--ink-2); font-size: .9rem; }}
-    .fl-focus::before {{ content: "✦"; color: var(--cta); font-weight: 700; }}
+    .fl-focus::before {{ content: "✦"; color: var(--cta); font-weight: 700; margin-right: 10px; }}
     .fl-focus b {{ color: var(--cta); }}
 
     /* ---------- Alertes ---------- */
@@ -629,6 +639,65 @@ st.markdown(
         border-radius: var(--r-card) !important; border-color: var(--line) !important; background: var(--surface); box-shadow: none; }}
     div[data-testid="stVerticalBlockBorderWrapper"]:has(.fl-alert-title) {{ padding: 8px 8px 4px; transition: border-color 150ms ease; }}
     div[data-testid="stVerticalBlockBorderWrapper"]:has(.fl-alert-title):hover {{ border-color: #C9D3DF !important; }}
+
+    /* ---------- Relations presse ---------- */
+    .st-key-fl_pr_toolbar {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 18px 24px 20px; margin: 8px 0 0; }}
+    .fl-tag {{ display: inline-flex; align-items: center; border-radius: 999px; padding: 3px 10px; font-size: .75rem; font-weight: 600;
+        color: var(--ink-2); background: var(--soft); margin: 0 6px 6px 0; }}
+    .fl-tag.strong {{ color: var(--cta); background: var(--soft); }}
+    .fl-tag.kw {{ color: #7B61FF; background: #F1EEFF; }}
+    .fl-tag.status {{ color: #fff; background: #7B61FF; }}
+    [class*="st-key-pp_pick_"] {{ margin-top: 10px; }}
+    .fl-tag.media {{ color: var(--ink-2); background: var(--surface); border: 1px solid var(--line); }}
+    .fl-muted {{ color: var(--muted); font-size: .8125rem; }}
+    .fl-subject .head {{ display: flex; gap: 20px; align-items: flex-start; }}
+    .fl-subject .score {{ flex: none; width: 72px; height: 72px; border-radius: 18px; background: var(--bg); color: var(--fg);
+        display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; }}
+    .fl-subject .score b {{ font-size: 1.625rem; font-weight: 800; letter-spacing: -0.03em; }}
+    .fl-subject .score small {{ font-size: .6875rem; font-weight: 600; opacity: .75; margin-top: 3px; }}
+    .fl-subject .t {{ min-width: 0; flex: 1; }}
+    .fl-subject .meta {{ display: flex; flex-wrap: wrap; align-items: center; }}
+    .fl-subject .lvl {{ display: inline-flex; border-radius: 999px; padding: 3px 10px; font-size: .75rem; font-weight: 700; color: var(--fg); background: var(--bg); margin: 0 6px 6px 0; }}
+    .fl-subject h4 {{ font-size: 1.0625rem; font-weight: 700; letter-spacing: -0.01em; line-height: 1.35; margin: 2px 0 6px; color: var(--ink); }}
+    .fl-subject p {{ font-size: .875rem; color: var(--ink-2); line-height: 1.55; margin: 0 0 8px; }}
+    .fl-subject .src {{ font-size: .75rem; color: var(--muted); }}
+    .fl-subject .grid {{ display: grid; grid-template-columns: 1.3fr 1fr; gap: 28px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }}
+    @media (max-width: 1000px) {{ .fl-subject .grid {{ grid-template-columns: 1fr; }} }}
+    .fl-subject .lbl, .fl-pos .lbl, .fl-checks .lbl {{ font-size: .6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 6px; }}
+    .fl-subject .q {{ font-weight: 600; color: var(--ink); }}
+    .fl-subject .grid p + .lbl, .fl-subject .grid p + div + .lbl {{ margin-top: 16px; }}
+    .fl-subject .crits {{ background: var(--softer); border: 1px solid var(--line); border-radius: var(--r-md); padding: 16px 18px; }}
+    .fl-subject .crit {{ display: grid; grid-template-columns: 1fr 90px 44px; gap: 10px; align-items: center; font-size: .8125rem; color: var(--ink-2); margin: 8px 0; }}
+    .fl-subject .crit .bar {{ height: 6px; border-radius: 99px; background: var(--soft); overflow: hidden; }}
+    .fl-subject .crit .bar i {{ display: block; height: 100%; border-radius: 99px; background: var(--grad); }}
+    .fl-subject .crit b {{ text-align: right; font-variant-numeric: tabular-nums; color: var(--ink); }}
+    .fl-subject .crit.bonus b {{ color: #7B61FF; }}
+    .stMain div[data-testid="stVerticalBlock"][class*="st-key-pr_card_"], .stMain div[data-testid="stVerticalBlock"][class*="st-key-pp_card_"] {{
+        padding: 24px 26px 18px !important; border-radius: var(--r-card) !important; border-color: var(--line) !important; background: var(--surface); gap: 16px; }}
+    .fl-pos {{ height: 100%; border: 1px solid var(--line); border-radius: var(--r-card); padding: 22px 24px; background: var(--surface); margin-bottom: 4px; }}
+    .fl-pos.on {{ border: 2px solid var(--cta); background: #FAFBFF; }}
+    .fl-pos .top {{ display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }}
+    .fl-pos .top .fl-tag {{ margin: 0; }}
+    .fl-pos .n {{ font-size: .6875rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: #7B61FF; margin-right: 4px; }}
+    .fl-pos .chosen {{ margin-left: auto; font-size: .75rem; font-weight: 700; color: var(--cta); }}
+    .fl-pos h4 {{ font-size: 1.125rem; font-weight: 800; letter-spacing: -0.015em; margin: 4px 0 6px; }}
+    .fl-pos .these {{ font-size: .9375rem; font-weight: 600; color: var(--ink); line-height: 1.5; margin: 0 0 14px; }}
+    .fl-pos .quote {{ font-style: italic; font-size: .9rem; color: var(--ink-2); background: var(--softer); border-left: 3px solid var(--cta);
+        border-radius: 0 10px 10px 0; padding: 12px 16px; margin: 0 0 16px; line-height: 1.5; }}
+    .fl-pos ul {{ margin: 0 0 14px; padding-left: 18px; }}
+    .fl-pos li {{ font-size: .875rem; color: var(--ink-2); line-height: 1.5; margin-bottom: 4px; }}
+    .fl-pos ul.obj li {{ color: var(--muted); }}
+    .fl-pos .tp {{ font-weight: 700; font-size: .9rem; margin: 0 0 14px; }}
+    .fl-pos .risk {{ font-size: .8125rem; color: var(--muted); margin: 0 0 12px; }}
+    .fl-checks {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 20px 22px; }}
+    .fl-checks ul {{ list-style: none; margin: 0; padding: 0; }}
+    .fl-checks li {{ display: flex; gap: 10px; align-items: flex-start; font-size: .875rem; color: var(--ink-2); line-height: 1.45; margin: 0 0 10px; }}
+    .fl-checks li span {{ flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: .7rem; font-weight: 800; }}
+    .fl-checks li.ok span {{ color: var(--good); background: var(--good-bg); }}
+    .fl-checks li.ko span {{ color: var(--warn); background: var(--warn-bg); }}
+    .fl-checks .lbl {{ margin-top: 16px; }}
+    .fl-checks ul.todo li {{ display: list-item; list-style: disc; margin-left: 18px; }}
+    iframe {{ border-radius: var(--r-card); }}
 
     /* Assistant */
     .st-key-fl_chat {{ background: var(--surface) !important; border-radius: var(--r-card) !important; border: 1px solid var(--line) !important; padding: 20px 22px 12px !important; }}
@@ -685,6 +754,9 @@ def p_conversion(): page_conversion()
 def p_retention(): page_retention()
 def p_explorer(): page_explorer()
 def p_parametres(): page_parametres()
+def p_presse_sujets(): page_presse_sujets()
+def p_presse_positions(): page_presse_positions()
+def p_presse_communiques(): page_presse_communiques()
 
 
 PG_HOME = st.Page(p_accueil, title="Vue d'ensemble", url_path="accueil", default=True, icon=":material/home:")
@@ -699,6 +771,11 @@ MENU = [
         st.Page(p_conversion, title="Conversion", url_path="conversion", icon=":material/how_to_reg:"),
         st.Page(p_retention, title="Rétention", url_path="retention", icon=":material/payments:"),
         st.Page(p_explorer, title="Explorer", url_path="explorer", icon=":material/query_stats:"),
+    ]),
+    ("Relations presse", ":material/campaign:", [
+        PG_PR_SUJETS := st.Page(p_presse_sujets, title="Sujets à traiter", url_path="presse-sujets", icon=":material/radar:"),
+        PG_PR_POSITIONS := st.Page(p_presse_positions, title="Prises de position", url_path="presse-positions", icon=":material/balance:"),
+        PG_PR_CP := st.Page(p_presse_communiques, title="Communiqués", url_path="presse-communiques", icon=":material/article:"),
     ]),
 ]
 ALL_PAGES = [x for item in MENU for x in (item[2] if isinstance(item, tuple) else [item])] + [PG_SETTINGS]
@@ -743,34 +820,37 @@ GRAN = ss["f_gran"] if ss["f_gran"] != "Auto" else ("Jour" if days_n <= 31 else 
 chosen = [f for f in FAMILIES if ss.get(f"ch_{f}", True)]
 
 HEAD = st.container()  # l'en-tête de page s'affiche au-dessus de la barre de filtres
-bar = st.container(key="fl_toolbar").columns([3.8, 2.2, 1.7, 2.3], gap="small", vertical_alignment="bottom")
-with bar[0]:
-    st.markdown('<div class="fl-filterlabel">Période</div>', unsafe_allow_html=True)
-    cmp_lbl = f"{brand.day(pstart.date())} – {brand.day(pend.date(), pstart.year != end.year)}"
-    with st.popover(f"{fmt_period(start, end)}" + (f"  ·  vs {cmp_lbl}" if COMPARE_ON else ""), icon=":material/calendar_today:",
-                    width="stretch"):
-        c1_, c2_ = st.columns([1, 1.3])
-        c1_.radio("Plage de dates", PRESETS, key="f_preset", on_change=_preset_changed)
-        with c2_:
-            st.date_input("Dates personnalisées", key="f_custom", max_value=last_day, format="DD/MM/YYYY", on_change=_custom_changed)
-            st.selectbox("Comparer à", COMPARES, key="f_compare")
-            st.caption(f"Données disponibles jusqu'au {brand.day(last_day, True)} (collecte chaque nuit).")
-with bar[1]:
-    st.markdown('<div class="fl-filterlabel">Canaux</div>', unsafe_allow_html=True)
-    ch_label = "Tous les canaux" if len(chosen) == len(FAMILIES) else (
-        "Aucun canal" if not chosen else f"{len(chosen)} canaux sur {len(FAMILIES)}")
-    with st.popover(ch_label, icon=":material/filter_list:", width="stretch"):
-        b1, b2 = st.columns(2)
-        b1.button("Tout sélectionner", on_click=_all_channels, args=(True,), type="tertiary", width="stretch")
-        b2.button("Tout désélectionner", on_click=_all_channels, args=(False,), type="tertiary", width="stretch")
-        for f in FAMILIES:
-            st.checkbox(fam_label(f), key=f"ch_{f}")
-        st.caption("Les données sans canal (démos, comportement Clarity, facturation) restent toujours affichées.")
-with bar[2]:
-    st.markdown('<div class="fl-filterlabel">Afficher par</div>', unsafe_allow_html=True)
-    st.selectbox("Afficher par", GRANS, key="f_gran", label_visibility="collapsed",
-                 format_func=lambda g: "Automatique" if g == "Auto" else g,
-                 help="Automatique : par jour jusqu'à 31 jours, par semaine jusqu'à 6 mois, par mois au-delà.")
+PRESS_PAGES = {"presse-sujets", "presse-positions", "presse-communiques"}
+SHOW_FILTERS = nav.url_path not in PRESS_PAGES  # la barre période / canaux ne concerne que les pages marketing
+if SHOW_FILTERS:
+    bar = st.container(key="fl_toolbar").columns([3.8, 2.2, 1.7, 2.3], gap="small", vertical_alignment="bottom")
+    with bar[0]:
+        st.markdown('<div class="fl-filterlabel">Période</div>', unsafe_allow_html=True)
+        cmp_lbl = f"{brand.day(pstart.date())} – {brand.day(pend.date(), pstart.year != end.year)}"
+        with st.popover(f"{fmt_period(start, end)}" + (f"  ·  vs {cmp_lbl}" if COMPARE_ON else ""), icon=":material/calendar_today:",
+                        width="stretch"):
+            c1_, c2_ = st.columns([1, 1.3])
+            c1_.radio("Plage de dates", PRESETS, key="f_preset", on_change=_preset_changed)
+            with c2_:
+                st.date_input("Dates personnalisées", key="f_custom", max_value=last_day, format="DD/MM/YYYY", on_change=_custom_changed)
+                st.selectbox("Comparer à", COMPARES, key="f_compare")
+                st.caption(f"Données disponibles jusqu'au {brand.day(last_day, True)} (collecte chaque nuit).")
+    with bar[1]:
+        st.markdown('<div class="fl-filterlabel">Canaux</div>', unsafe_allow_html=True)
+        ch_label = "Tous les canaux" if len(chosen) == len(FAMILIES) else (
+            "Aucun canal" if not chosen else f"{len(chosen)} canaux sur {len(FAMILIES)}")
+        with st.popover(ch_label, icon=":material/filter_list:", width="stretch"):
+            b1, b2 = st.columns(2)
+            b1.button("Tout sélectionner", on_click=_all_channels, args=(True,), type="tertiary", width="stretch")
+            b2.button("Tout désélectionner", on_click=_all_channels, args=(False,), type="tertiary", width="stretch")
+            for f in FAMILIES:
+                st.checkbox(fam_label(f), key=f"ch_{f}")
+            st.caption("Les données sans canal (démos, comportement Clarity, facturation) restent toujours affichées.")
+    with bar[2]:
+        st.markdown('<div class="fl-filterlabel">Afficher par</div>', unsafe_allow_html=True)
+        st.selectbox("Afficher par", GRANS, key="f_gran", label_visibility="collapsed",
+                     format_func=lambda g: "Automatique" if g == "Auto" else g,
+                     help="Automatique : par jour jusqu'à 31 jours, par semaine jusqu'à 6 mois, par mois au-delà.")
 if not chosen:
     st.warning("Aucun canal sélectionné : tous les canaux sont affichés.", icon=":material/info:")
     chosen = FAMILIES
@@ -1639,8 +1719,11 @@ def data_settings():
 
 
 def page_parametres():
-    page_header("Paramétrages", "Réglages du tableau de bord", "Objectifs mensuels, veille des annuaires et état de la collecte des données.")
-    t_obj, t_ann, t_data = st.tabs(["Objectifs", "Veille des annuaires", "Données et collecte"])
+    page_header("Paramétrages", "Réglages du tableau de bord", "Objectifs mensuels, veille des annuaires, relations presse et état de la collecte des données.")
+    t_obj, t_ann, t_pr, t_data = st.tabs(["Objectifs", "Veille des annuaires", "Relations presse", "Données et collecte"])
+    with t_pr:
+        SEC.update(n=0, flat=True)
+        presse_settings()
     with t_obj:
         SEC["flat"] = True
         objectives_settings()
@@ -1897,6 +1980,436 @@ def crunchbase_settings():
             cur_df["champ"] = cur_df["champ"].map(lambda c: labels.get(c, c))
             st.dataframe(cur_df[["champ", "valeur"]].rename(columns={"champ": "Élément", "valeur": "Valeur relevée"}),
                          hide_index=True, width="stretch")
+
+
+# ------------------------------------------------------------------ Relations presse
+PR_STAGE = "Relations presse"
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def load_presse(db_url: str) -> dict:
+    from flugia_tracking import presse as pr
+    from flugia_tracking.db import DB
+
+    db = DB(db_url, read_only=True)
+    try:
+        subs = pr.load_subjects(db)
+        arts: dict[str, list] = {}
+        last = None
+        try:
+            for a in db.query("SELECT * FROM ui_presse_articles WHERE sujet_id IS NOT NULL AND sujet_id <> '-' ORDER BY publie_le DESC"):
+                arts.setdefault(a["sujet_id"], []).append(a)
+            last = db.query("SELECT MAX(collecte_le) AS d, COUNT(*) AS n FROM ui_presse_articles")[0]
+        except Exception:  # noqa: BLE001
+            db.conn.rollback()
+        return {"sujets": subs, "articles": arts, "params": pr.press_params(db), "last": last}
+    finally:
+        db.close()
+
+
+def presse_write(action) -> bool:
+    """Exécute action(db) avec l'utilisateur d'écriture, puis rafraîchit les données affichées."""
+    try:
+        db = _write_db()
+        try:
+            action(db)
+        finally:
+            db.close()
+        load_presse.clear()
+        return True
+    except Exception as e:  # noqa: BLE001
+        st.error(f"Enregistrement impossible ({type(e).__name__}). Vérifiez les droits d'écriture sur les tables ui_presse_* "
+                 "(voir Paramétrages › Relations presse).", icon=":material/error:")
+        return False
+
+
+def score_tone(score: float) -> tuple[str, str, str]:
+    """Couleur du score : (texte, fond, libellé)."""
+    if score >= 75:
+        return "#1334CB", "#E8ECFD", "Prioritaire"
+    if score >= 60:
+        return "#008CFC", "#E5F3FF", "Intéressant"
+    return "#6B7280", "#EEF2F7", "Secondaire"
+
+
+def last_watch_txt(data: dict) -> str:
+    last = (data.get("last") or {}).get("d")
+    if not last:
+        return "Aucune veille pour l'instant"
+    d = pd.to_datetime(last, utc=True).tz_convert("Europe/Brussels")
+    return f"Veille du {brand.day(d.date(), True)} à {d:%H:%M}"
+
+
+def presse_header(title: str, question: str, data: dict, cta: str = "sujets"):
+    subs = data["sujets"]
+    if cta == "sujets":
+        n = sum(1 for s in subs if s["statut"] == "nouveau" and s["score"] >= 60)
+        target = (PG_PR_SUJETS, f"{n} sujet{'s' if n > 1 else ''} à trier" if n else "Aucun sujet à trier", ":material/radar:")
+    elif cta == "positions":
+        n = sum(1 for s in subs if s["statut"] == "selectionne")
+        target = (PG_PR_POSITIONS, f"{n} position{'s' if n > 1 else ''} à choisir" if n else "Prises de position", ":material/balance:")
+    else:
+        n = sum(1 for s in subs if s["statut"] == "position")
+        target = (PG_PR_CP, f"{n} communiqué{'s' if n > 1 else ''} à rédiger" if n else "Communiqués", ":material/article:")
+    page_header(PR_STAGE, title, question, sup=last_watch_txt(data), cta=target)
+
+
+def chips(items, cls="fl-tag") -> str:
+    return "".join(f'<span class="{cls}">{esc(x)}</span>' for x in items if x)
+
+
+def subject_html(s: dict, arts: list, compact: bool = False, status: str | None = None) -> str:
+    d = s.get("details") or {}
+    fg, bg, lvl = score_tone(s["score"] or 0)
+    notes = d.get("notes") or {}
+    from flugia_tracking.presse import CRITERES
+
+    crit = "".join(
+        f'<div class="crit"><span>{esc(lbl)}</span><div class="bar"><i style="width:{100 * notes.get(k, 0) / 25:.0f}%"></i></div>'
+        f'<b>{notes.get(k, 0)}/25</b></div>' for k, (lbl, _h) in CRITERES.items())
+    if d.get("bonus_mots_cles"):
+        crit += f'<div class="crit bonus"><span>Mots-clés suivis</span><div class="bar"></div><b>+{d["bonus_mots_cles"]}</b></div>'
+    meta = chips([status], "fl-tag status") + chips([f"Sous {d.get('urgence')}" if d.get("urgence") else None, d.get("format")], "fl-tag strong") + \
+        chips([f"# {k}" for k in d.get("mots_cles") or []], "fl-tag kw")
+    srcs = sorted({a["source"] for a in arts})
+    src_txt = f"{len(arts)} article{'s' if len(arts) > 1 else ''} · " + ", ".join(srcs[:4]) + ("…" if len(srcs) > 4 else "")
+    body = "" if compact else (
+        f'<div class="grid"><div><div class="lbl">Angle pour la presse belge</div><p>{esc(d.get("angle_belge") or "—")}</p>'
+        f'<div class="lbl">La question qui divise</div><p class="q">{esc(d.get("question_debat") or "—")}</p>'
+        f'<div class="lbl">Médias à viser</div><div>{chips(d.get("medias_cibles") or [], "fl-tag media")}</div></div>'
+        f'<div class="crits"><div class="lbl">Détail de la note</div>{crit}</div></div>')
+    return (f'<div class="fl-subject"><div class="head"><div class="score" style="--fg:{fg};--bg:{bg}"><b>{s["score"]:.0f}</b><small>/100</small></div>'
+            f'<div class="t"><div class="meta"><span class="lvl" style="--fg:{fg};--bg:{bg}">{lvl}</span>{meta}</div>'
+            f'<h4>{esc(s["titre"])}</h4><p>{esc(s.get("resume") or "")}</p>'
+            + (f'<p class="q">{esc(d.get("question_debat"))}</p>' if compact and d.get("question_debat") else "")
+            + f'<div class="src">{esc(src_txt)}</div></div></div>{body}</div>')
+
+
+def sources_expander(arts: list, key: str):
+    if not arts:
+        return
+    with st.expander(f"Sources ({len(arts)})", icon=":material/link:"):
+        for a in arts[:15]:
+            when = brand.day(pd.to_datetime(a["publie_le"]).date(), True) if a.get("publie_le") else ""
+            st.markdown(f"[{esc(a['titre'])}]({a['url']})  \n<span class='fl-muted'>{esc(a['source'])}"
+                        f"{' · ' + esc(a['pays']) if a.get('pays') else ''}{' · ' + when if when else ''}</span>", unsafe_allow_html=True)
+
+
+def run_watch():
+    key = _anthropic_key()
+    if not key:
+        st.error("La clé ANTHROPIC_API_KEY manque dans les secrets de l'application : la notation des sujets en a besoin.", icon=":material/key:")
+        return
+    from flugia_tracking import presse as pr
+
+    with st.status("Veille en cours : lecture de la presse internationale…", expanded=True) as status:
+        out = {}
+
+        def action(db):
+            out.update(pr.run(db, api_key=key, log=status.write))
+
+        if presse_write(action):
+            status.update(label=f"Veille terminée : {out.get('nouveaux', 0)} nouveaux articles, {len(out.get('sujets', []))} sujets notés",
+                          state="complete", expanded=False)
+            if out.get("erreurs"):
+                st.caption("Sources indisponibles cette fois : " + ", ".join(out["erreurs"]))
+        else:
+            status.update(label="Veille interrompue", state="error")
+
+
+# ---------- page 1 : sujets à traiter
+def page_presse_sujets():
+    data = load_presse(DB_URL)
+    presse_header("Sujets à traiter", "Ce qui se dit sur l'IA dans le monde et mérite une prise de parole du CEO dans la presse belge.", data, "positions")
+    subs = data["sujets"]
+    week = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=7)
+    recent = [s for s in subs if pd.to_datetime(s["cree_le"], utc=True) >= week]
+    seuil = 75
+    kpi_cards(hero=True, hero_label="Veille presse · 7 derniers jours", items=[
+        {"titre": "Sujets détectés (7 jours)", "valeur": brand.num(len(recent), 0), "aide": f"{(data.get('last') or {}).get('n') or 0} articles analysés au total"},
+        {"titre": "Sujets prioritaires", "valeur": brand.num(sum(1 for s in recent if s["score"] >= seuil), 0), "aide": f"note de {seuil}/100 ou plus"},
+        {"titre": "Sujets sélectionnés", "valeur": brand.num(sum(1 for s in subs if s["statut"] in ("selectionne", "position", "communique")), 0),
+         "aide": "en cours de traitement"},
+        {"titre": "Communiqués rédigés", "valeur": brand.num(sum(1 for s in subs if s["statut"] == "communique"), 0), "aide": "prêts à envoyer"},
+    ])
+    with st.container(key="fl_pr_toolbar"):
+        c1, c2, c3 = st.columns([2.4, 1.6, 1.4], vertical_alignment="bottom", gap="medium")
+        view = c1.segmented_control("Afficher", ["À trier", "Sélectionnés", "Écartés", "Tous"], default="À trier", key="pr_view")
+        mini = c2.slider("Note minimale", 0, 100, 50, step=5, key="pr_min")
+        if c3.button("Lancer la veille maintenant", icon=":material/travel_explore:", type="primary", width="stretch",
+                     help="Lit les sources de presse, puis l'IA regroupe et note les nouveaux sujets (1 à 2 minutes)."):
+            run_watch()
+            st.rerun()
+    want = {"À trier": ("nouveau",), "Sélectionnés": ("selectionne", "position", "communique"), "Écartés": ("ecarte",),
+            "Tous": tuple(STATUS_ALL)}.get(view or "À trier", ("nouveau",))
+    shown = [s for s in subs if s["statut"] in want and (s["score"] or 0) >= mini]
+    section("Sujets classés par note", "Note sur 100 : actualité, intérêt pour la Belgique, potentiel de débat et légitimité de FLUGIA "
+                                         "(bonus si un mot-clé suivi apparaît). Sélectionnez ceux sur lesquels prendre la parole.")
+    if not subs:
+        empty("Aucun sujet pour l'instant. Lancez la veille (bouton ci-dessus) ou attendez la collecte de nuit.")
+        return
+    if not shown:
+        empty("Aucun sujet ne correspond à ces filtres.")
+    for s in shown:
+        arts = data["articles"].get(s["id"], [])
+        with st.container(border=True, key=f"pr_card_{s['id']}"):
+            st.markdown(subject_html(s, arts), unsafe_allow_html=True)
+            b1, b2, b3 = st.columns([1.3, 1, 3], vertical_alignment="center")
+            if s["statut"] == "nouveau":
+                if b1.button("Sélectionner", key=f"pr_sel_{s['id']}", icon=":material/check:", type="primary", width="stretch"):
+                    if presse_write(lambda db, sid=s["id"]: _pr().update_subject(db, sid, viewer(), statut="selectionne")):
+                        st.toast("Sujet sélectionné : proposez les positions dans « Prises de position ».", icon=":material/balance:")
+                        st.rerun()
+                if b2.button("Écarter", key=f"pr_rej_{s['id']}", type="tertiary", width="stretch"):
+                    if presse_write(lambda db, sid=s["id"]: _pr().update_subject(db, sid, viewer(), statut="ecarte")):
+                        st.rerun()
+            elif s["statut"] == "ecarte":
+                if b1.button("Remettre à trier", key=f"pr_back_{s['id']}", type="secondary", width="stretch"):
+                    if presse_write(lambda db, sid=s["id"]: _pr().update_subject(db, sid, viewer(), statut="nouveau")):
+                        st.rerun()
+            else:
+                b1.page_link(PG_PR_POSITIONS if s["statut"] == "selectionne" else PG_PR_CP,
+                             label="Choisir la position" if s["statut"] == "selectionne" else "Voir le communiqué",
+                             icon=":material/arrow_forward:")
+            with b3:
+                sources_expander(arts, s["id"])
+
+
+STATUS_ALL = ("nouveau", "selectionne", "ecarte", "position", "communique")
+
+
+def _pr():
+    from flugia_tracking import presse as pr
+
+    return pr
+
+
+# ---------- page 2 : prises de position
+def position_html(p_: dict, i: int, chosen: bool) -> str:
+    risk = {"faible": ("#0A7D1E", "#E7F6EA"), "modéré": ("#B87700", "#FFF4DC"), "élevé": ("#C62F30", "#FDEDED")}.get(p_.get("risque"), ("#6B7280", "#EEF2F7"))
+    args = "".join(f"<li>{esc(a)}</li>" for a in p_.get("arguments", []))
+    objs = "".join(f"<li>{esc(a)}</li>" for a in p_.get("contre_arguments", []))
+    return (f'<div class="fl-pos{" on" if chosen else ""}"><div class="top"><span class="n">Position {"AB"[i]}</span>'
+            f'<span class="fl-tag" style="color:{risk[0]};background:{risk[1]}">Risque {esc(p_.get("risque", "—"))}</span>'
+            f'{"<span class=chosen>✓ Position choisie</span>" if chosen else ""}</div>'
+            f'<h4>{esc(p_.get("etiquette", ""))}</h4><p class="these">{esc(p_.get("these", ""))}</p>'
+            f'<div class="quote">« {esc(p_.get("citation", "").strip("«» "))} »</div>'
+            f'<div class="lbl">Arguments</div><ul>{args}</ul>'
+            f'<div class="lbl">Ce que les journalistes objecteront</div><ul class="obj">{objs}</ul>'
+            f'<div class="lbl">Titre possible</div><p class="tp">{esc(p_.get("titre_presse", ""))}</p>'
+            f'<div class="lbl">Risque d\'image</div><p class="risk">{esc(p_.get("risque_note", ""))}</p>'
+            f'<div>{chips(p_.get("medias_cibles") or [], "fl-tag media")}</div></div>')
+
+
+def page_presse_positions():
+    data = load_presse(DB_URL)
+    presse_header("Prises de position", "Pour chaque sujet sélectionné, deux positions tranchées et opposées : choisissez celle que le CEO défendra.",
+                  data, "communiques")
+    todo = [s for s in data["sujets"] if s["statut"] in ("selectionne", "position", "communique")]
+    todo.sort(key=lambda s: ({"selectionne": 0, "position": 1, "communique": 2}[s["statut"]], -(s["score"] or 0)))
+    if not todo:
+        empty("Aucun sujet sélectionné. Commencez par « Sujets à traiter ».")
+        st.page_link(PG_PR_SUJETS, label="Aller aux sujets à traiter", icon=":material/arrow_forward:")
+        return
+    key = _anthropic_key()
+    for s in todo:
+        arts = data["articles"].get(s["id"], [])
+        with st.container(border=True, key=f"pp_card_{s['id']}"):
+            st.markdown(subject_html(s, arts, compact=True, status=STATUS_LABEL(s)), unsafe_allow_html=True)
+            pos = s.get("positions") or []
+            if not pos:
+                c1, c2 = st.columns([1.4, 3], vertical_alignment="center")
+                if c1.button("Proposer 2 positions", key=f"pp_gen_{s['id']}", icon=":material/auto_awesome:", type="primary", width="stretch",
+                             disabled=not key):
+                    with st.spinner("Analyse du sujet et rédaction de deux positions opposées…"):
+                        try:
+                            res = _pr().positions(s, arts, data["params"], api_key=key)
+                        except Exception as e:  # noqa: BLE001
+                            st.error(f"Proposition impossible ({type(e).__name__}). Réessayez dans un instant.")
+                            res = None
+                    if res and presse_write(lambda db, sid=s["id"]: _pr().update_subject(db, sid, viewer(), positions=res)):
+                        st.rerun()
+                c2.caption("L'IA analyse les sources et propose deux avis nettement opposés, défendables par le CEO, avec arguments, "
+                           "citation, objections attendues et risque d'image." if key else "Ajoutez ANTHROPIC_API_KEY aux secrets pour activer cette étape.")
+            else:
+                cols = st.columns(2, gap="medium")
+                for i, p_ in enumerate(pos[:2]):
+                    chosen = s.get("position_choisie") == i
+                    with cols[i]:
+                        st.markdown(position_html(p_, i, chosen), unsafe_allow_html=True)
+                        if not chosen and st.button(f"Défendre la position {'AB'[i]}", key=f"pp_pick_{s['id']}_{i}", icon=":material/check:",
+                                                    type="primary" if s.get("position_choisie") is None else "secondary", width="stretch"):
+                            if presse_write(lambda db, sid=s["id"], ii=i: _pr().update_subject(
+                                    db, sid, viewer(), position_choisie=ii, statut="position" if s["statut"] != "communique" else "communique")):
+                                st.toast("Position choisie : rédigez le communiqué.", icon=":material/article:")
+                                st.rerun()
+                r1, r2, r3 = st.columns([1.3, 1.3, 2.4], vertical_alignment="center")
+                if s.get("position_choisie") is not None:
+                    r1.page_link(PG_PR_CP, label="Rédiger le communiqué", icon=":material/arrow_forward:")
+                if r2.button("Proposer d'autres positions", key=f"pp_regen_{s['id']}", icon=":material/refresh:", type="tertiary", disabled=not key):
+                    with st.spinner("Nouvelles positions…"):
+                        try:
+                            res = _pr().positions(s, arts, data["params"], api_key=key)
+                        except Exception as e:  # noqa: BLE001
+                            st.error(f"Proposition impossible ({type(e).__name__}).")
+                            res = None
+                    if res and presse_write(lambda db, sid=s["id"]: _pr().update_subject(db, sid, viewer(), positions=res, position_choisie=None,
+                                                                                         statut="selectionne")):
+                        st.rerun()
+                if r3.button("Retirer ce sujet", key=f"pp_drop_{s['id']}", type="tertiary"):
+                    if presse_write(lambda db, sid=s["id"]: _pr().update_subject(db, sid, viewer(), statut="ecarte")):
+                        st.rerun()
+
+
+def STATUS_LABEL(s: dict) -> str:  # noqa: N802
+    return _pr().STATUTS.get(s["statut"], s["statut"])
+
+
+# ---------- page 3 : communiqués
+def cp_checks(cp: dict, p: dict) -> list[tuple[bool, str]]:
+    pr = _pr()
+    wc = pr.word_count(cp)
+    words = lambda t: len(re.findall(r"\w+(?:[-'’]\w+)*", t or ""))  # noqa: E731
+    chapo_w, title_w = words(cp.get("chapo")), words(cp.get("titre"))
+    return [
+        (wc <= pr.MAX_MOTS, f"Une page A4 : {wc} mots sur {pr.MAX_MOTS} maximum"),
+        (title_w <= 14 and not (cp.get("titre") or "").rstrip().endswith(("!", "?")), f"Titre informatif de {title_w} mots (14 maximum), sans « ! » ni « ? »"),
+        (35 <= chapo_w <= 80, f"Chapô de {chapo_w} mots (50 à 70 conseillés) avec qui, quoi, quand, où, pourquoi"),
+        (len(cp.get("paragraphes") or []) in (2, 3), f"Corps en pyramide inversée : {len(cp.get('paragraphes') or [])} paragraphes"),
+        (bool(cp.get("citation")), "Une citation du porte-parole qui porte la position"),
+        (not p["presse.porte_parole"].startswith("["), "Nom du porte-parole renseigné (Paramétrages › Relations presse)"),
+        (bool(p.get("presse.contact_email") or p.get("presse.contact_tel")), "Contact presse renseigné (e-mail ou téléphone)"),
+        (True, "Lieu et date, mention « Pour diffusion immédiate », « À propos » et fin (###) ajoutés automatiquement"),
+    ]
+
+
+def page_presse_communiques():
+    data = load_presse(DB_URL)
+    presse_header("Communiqués de presse", "Rédaction automatique d'un communiqué d'une page A4, à relire, ajuster et envoyer aux rédactions.",
+                  data, "sujets")
+    ready = [s for s in data["sujets"] if s.get("position_choisie") is not None and s.get("positions")]
+    if not ready:
+        empty("Aucun sujet avec une position choisie. Choisissez d'abord une position dans « Prises de position ».")
+        st.page_link(PG_PR_POSITIONS, label="Aller aux prises de position", icon=":material/arrow_forward:")
+        return
+    ready.sort(key=lambda s: s.get("decide_le") or "", reverse=True)
+    p = data["params"]
+    key = _anthropic_key()
+    with st.container(key="fl_pr_toolbar"):
+        c1, c2, c3 = st.columns([2.8, 2.2, 1.4], vertical_alignment="bottom", gap="medium")
+        sid = c1.selectbox("Sujet", [s["id"] for s in ready], format_func=lambda i: next(s["titre"] for s in ready if s["id"] == i), key="cp_sujet")
+        lang = c2.segmented_control("Langue", list(_pr().LANGUES), format_func=lambda k: _pr().LANGUES[k], default="fr", key="cp_lang") or "fr"
+        s = next(x for x in ready if x["id"] == sid)
+        cps = s.get("communiques") or {}
+        exists = lang in cps
+        go = c3.button("Régénérer" if exists else "Rédiger le communiqué", icon=":material/refresh:" if exists else ":material/edit_note:",
+                       type="secondary" if exists else "primary", width="stretch", disabled=not key)
+    pos = s["positions"][s["position_choisie"]]
+    arts = data["articles"].get(s["id"], [])
+    if go:
+        with st.spinner(f"Rédaction du communiqué ({_pr().LANGUES[lang].lower()})…"):
+            try:
+                cp = _pr().communique(s, pos, arts, p, lang, api_key=key)
+            except Exception as e:  # noqa: BLE001
+                st.error(f"Rédaction impossible ({type(e).__name__}). Réessayez dans un instant.")
+                cp = None
+        if cp and presse_write(lambda db: _pr().update_subject(db, s["id"], viewer(), communiques={**cps, lang: cp}, statut="communique")):
+            st.rerun()
+    st.markdown(f'<div class="fl-focus">Position défendue : <b>{esc(pos.get("etiquette", ""))}</b> — {esc(pos.get("these", ""))}</div>',
+                unsafe_allow_html=True)
+    if not exists:
+        empty("Choisissez la langue puis cliquez sur « Rédiger le communiqué ». Comptez une trentaine de secondes."
+              if key else "Ajoutez ANTHROPIC_API_KEY aux secrets de l'application pour rédiger les communiqués.")
+        return
+    cp = cps[lang]
+    left, right = st.columns([1.35, 1], gap="large")
+    with left:
+        section("Aperçu A4", "Mise en page prête à imprimer ou à enregistrer en PDF.", icon="description")
+        preview = _pr().to_html(cp, p).replace("</style>", " body{padding:14px 0;} .page{zoom:.74; box-shadow:0 10px 30px -18px rgba(15,15,15,.35); border-radius:6px;}</style>", 1)
+        components.html(preview, height=900, scrolling=True)
+    with right:
+        section("Contrôle des règles", "Vérifications automatiques avant envoi.", icon="fact_check")
+        rows = "".join(f'<li class="{"ok" if ok else "ko"}"><span>{"✓" if ok else "!"}</span>{esc(t)}</li>' for ok, t in cp_checks(cp, p))
+        todo = "".join(f"<li>{esc(x)}</li>" for x in cp.get("a_verifier") or [])
+        st.markdown(f'<div class="fl-checks"><ul>{rows}</ul>' + (f'<div class="lbl">À vérifier avant envoi</div><ul class="todo">{todo}</ul>' if todo else "")
+                    + "</div>", unsafe_allow_html=True)
+        section("Télécharger", "Word pour retoucher, PDF ou page web pour joindre, texte pour le corps de l'e-mail.", icon="download")
+        slug = re.sub(r"[^a-z0-9]+", "-", cp.get("titre", "communique").lower())[:50].strip("-") or "communique"
+        d1, d2 = st.columns(2)
+        d1.download_button("Word (.docx)", _pr().to_docx(cp, p), f"communique-{slug}-{lang}.docx", icon=":material/description:", width="stretch",
+                           mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        d2.download_button("Page A4 (.html)", _pr().to_html(cp, p), f"communique-{slug}-{lang}.html", icon=":material/web:", width="stretch",
+                           mime="text/html", help="Ouvrir dans le navigateur puis Imprimer › Enregistrer en PDF.")
+        d3, d4 = st.columns(2)
+        d3.download_button("Texte (.txt)", _pr().to_text(cp, p), f"communique-{slug}-{lang}.txt", icon=":material/notes:", width="stretch")
+        pdf = pdf_bytes(json.dumps(cp, ensure_ascii=False, sort_keys=True), json.dumps(p, sort_keys=True))
+        if pdf:
+            d4.download_button("PDF", pdf, f"communique-{slug}-{lang}.pdf", icon=":material/picture_as_pdf:", width="stretch", mime="application/pdf")
+    section("Ajuster le texte", "Modifiez directement le communiqué : l'aperçu, le contrôle et les fichiers sont mis à jour à l'enregistrement.", icon="edit")
+    with st.form(key=f"cp_edit_{s['id']}_{lang}", border=True):
+        t = st.text_input("Titre", cp.get("titre", ""))
+        st_ = st.text_input("Sous-titre", cp.get("sous_titre", ""))
+        ch = st.text_area("Chapô", cp.get("chapo", ""), height=110)
+        paras = [st.text_area(f"Paragraphe {i + 1}", x, height=130, key=f"cp_p{i}_{s['id']}_{lang}") for i, x in enumerate(cp.get("paragraphes", []))]
+        q = st.text_area("Citation du porte-parole", _pr()._quote(cp), height=90)
+        if st.form_submit_button("Enregistrer les modifications", icon=":material/save:"):
+            new = {**cp, "titre": t, "sous_titre": st_, "chapo": ch, "paragraphes": [x for x in paras if x.strip()], "citation": q}
+            if presse_write(lambda db: _pr().update_subject(db, s["id"], viewer(), communiques={**cps, lang: new}, statut="communique")):
+                st.toast("Communiqué mis à jour.", icon=":material/check_circle:")
+                st.rerun()
+    sources_expander(arts, f"cp_{s['id']}")
+
+
+@st.cache_data(show_spinner=False, max_entries=20)
+def pdf_bytes(cp_json: str, p_json: str) -> bytes | None:
+    return _pr().to_pdf(json.loads(cp_json), json.loads(p_json))
+
+
+# ---------- réglages
+def presse_settings():
+    data = load_presse(DB_URL)
+    p = data["params"]
+    from flugia_tracking import presse as pr
+
+    section("Porte-parole et contact presse", "Utilisés dans chaque communiqué : citation, « À propos » et contact.", icon="badge")
+    with st.form("presse_params", border=True):
+        c1, c2, c3 = st.columns(3)
+        name = c1.text_input("Nom du porte-parole", "" if p["presse.porte_parole"].startswith("[") else p["presse.porte_parole"],
+                             placeholder="Prénom Nom")
+        role = c2.text_input("Fonction", p["presse.fonction"])
+        city = c3.text_input("Ville (lieu du communiqué)", p["presse.ville"])
+        c4, c5, c6 = st.columns(3)
+        cn = c4.text_input("Contact presse : nom", p.get("presse.contact_nom", ""))
+        ce = c5.text_input("Contact presse : e-mail", p.get("presse.contact_email", ""))
+        ct = c6.text_input("Contact presse : téléphone", p.get("presse.contact_tel", ""))
+        about = st.text_area("À propos de FLUGIA (bas de communiqué, 3 à 4 lignes)", p["presse.a_propos"], height=110)
+        cfg = pr.config()
+        kw = st.text_input("Mots-clés suivis (séparés par des virgules)", ", ".join(pr.watched_terms_from(p, cfg)),
+                           help="Un article qui contient l'un de ces mots donne un bonus de 5 points au sujet et le signale.")
+        if st.form_submit_button("Enregistrer", icon=":material/save:"):
+            vals = {"presse.porte_parole": name, "presse.fonction": role, "presse.ville": city, "presse.contact_nom": cn,
+                    "presse.contact_email": ce, "presse.contact_tel": ct, "presse.a_propos": about, "presse.mots_cles": kw}
+
+            def action(db):
+                for k_, v_ in vals.items():
+                    cb.set_param(db, k_, v_.strip() if v_ else None)
+
+            if presse_write(action):
+                st.toast("Réglages relations presse enregistrés.", icon=":material/check_circle:")
+                st.rerun()
+    section("Sources lues", "Modifiables dans tracking/config/presse.yaml (sans toucher au code).", icon="rss_feed")
+    cfg = pr.config()
+    st.markdown(
+        f'<div class="fl-checks"><ul>'
+        f'<li class="ok"><span>✓</span>GDELT (presse mondiale, plus de 100 langues) : {len(cfg.get("gdelt", {}).get("requetes", []))} recherches</li>'
+        f'<li class="ok"><span>✓</span>Google Actualités : {len(cfg.get("google_news", []))} recherches (Belgique, France, Europe, États-Unis, presse belge FR et NL)</li>'
+        f'<li class="ok"><span>✓</span>Flux de médias : {esc(", ".join(s["nom"] for s in cfg.get("rss", [])))}</li>'
+        f'<li class="ok"><span>✓</span>Alerte Slack / e-mail après la veille de nuit pour les nouveaux sujets notés {cfg.get("seuil_alerte", 70)}/100 ou plus</li>'
+        f'</ul></div>', unsafe_allow_html=True)
+    with st.expander("Droits de base de données (Supabase) pour cette section", icon=":material/database:"):
+        st.markdown("Si l'interface affiche « Enregistrement impossible », donnez à l'utilisateur de l'interface les droits d'écriture "
+                    "sur les deux tables créées par la collecte de nuit (éditeur SQL de Supabase) :")
+        st.code("GRANT SELECT, INSERT, UPDATE, DELETE ON ui_presse_articles, ui_presse_sujets TO <utilisateur_interface>;", language="sql")
 
 
 # ------------------------------------------------------------------ menu latéral
