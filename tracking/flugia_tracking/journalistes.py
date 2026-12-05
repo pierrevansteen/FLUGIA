@@ -39,7 +39,9 @@ SCHEMA = [
         derniere_parution TEXT,
         actif INTEGER DEFAULT 1,
         cree_le TEXT NOT NULL,
-        maj_le TEXT NOT NULL
+        maj_le TEXT NOT NULL,
+        email_source TEXT,
+        supprime INTEGER DEFAULT 0
     )""",
     """CREATE TABLE IF NOT EXISTS ui_presse_contacts (
         id TEXT PRIMARY KEY,
@@ -54,6 +56,9 @@ SCHEMA = [
         envoye_le TEXT
     )""",
 ]
+NEW_COLUMNS = {"email_source": "TEXT", "supprime": "INTEGER DEFAULT 0"}  # ajoutées après la première version
+EMAIL_SOURCES = {"publie": "E-mail publié", "format": "Format du média (à vérifier)", "redaction": "Adresse de la rédaction",
+                 "manuel": "Saisi à la main"}
 STATUTS = {"brouillon": "À envoyer", "envoye": "Envoyé", "repondu": "A répondu", "article": "Article publié", "sans_suite": "Sans suite"}
 UA_PAGE = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) "
                          "Chrome/124 Safari/537.36"}
@@ -65,6 +70,16 @@ def init(db) -> None:
             db.execute(sql)
         db.commit()
     except Exception:  # noqa: BLE001  (utilisateur sans droit de création : les tables existent déjà)
+        db.conn.rollback()
+    try:
+        cols = {r.get("column_name") or r.get("name") for r in (
+            db.query("SELECT column_name FROM information_schema.columns WHERE table_name = 'ui_presse_journalistes'")
+            if db.kind == "postgres" else db.query("PRAGMA table_info(ui_presse_journalistes)"))}
+        for col, typ in NEW_COLUMNS.items():
+            if cols and col not in cols:
+                db.execute(f"ALTER TABLE ui_presse_journalistes ADD COLUMN {col} {typ}")
+        db.commit()
+    except Exception:  # noqa: BLE001
         db.conn.rollback()
 
 
@@ -195,6 +210,7 @@ def run(db, log=print) -> dict:
 def load(db) -> list[dict]:
     try:
         rows = db.query("SELECT * FROM ui_presse_journalistes ORDER BY actif DESC, nb_ia DESC, nom")
+        rows = [r for r in rows if not r.get("supprime")]
     except Exception:  # noqa: BLE001  (table pas encore créée)
         db.conn.rollback()
         return []
@@ -215,22 +231,38 @@ def load_contacts(db) -> list[dict]:
 
 
 def save_journalist(db, j: dict) -> str:
-    """Ajout manuel ou modification (coordonnées, notes, actif)."""
+    """Ajout manuel ou modification de la fiche (identité, coordonnées, notes, actif)."""
     init(db)
     key = j.get("id") or jid(j["nom"], j.get("media") or "")
     stamp = presse.now_iso()
-    exists = db.query("SELECT id FROM ui_presse_journalistes WHERE id = ?", (key,))
-    fields = {k: (j.get(k) or None) for k in ("nom", "media", "pays", "langue", "email", "telephone", "page_auteur", "linkedin", "notes")}
+    exists = db.query("SELECT id, email, email_source FROM ui_presse_journalistes WHERE id = ?", (key,))
+    fields = {k: (str(j.get(k)).strip() if j.get(k) not in (None, "") else None)
+              for k in ("nom", "media", "pays", "langue", "email", "telephone", "page_auteur", "linkedin", "notes", "email_source")}
+    if fields["email"] and not fields["email_source"]:
+        old = exists[0] if exists else {}
+        fields["email_source"] = old.get("email_source") if old.get("email") == fields["email"] else "manuel"
+    if not fields["email"]:
+        fields["email_source"] = None
     fields["actif"] = 1 if j.get("actif", True) else 0
     if exists:
         cols = ", ".join(f"{k} = ?" for k in fields)
-        db.execute(f"UPDATE ui_presse_journalistes SET {cols}, maj_le = ? WHERE id = ?", (*fields.values(), stamp, key))
+        db.execute(f"UPDATE ui_presse_journalistes SET {cols}, supprime = 0, maj_le = ? WHERE id = ?", (*fields.values(), stamp, key))
     else:
         db.execute("INSERT INTO ui_presse_journalistes (id, nom, media, pays, langue, email, telephone, page_auteur, linkedin, notes, "
-                   "actif, source, articles, nb_ia, cree_le, maj_le) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manuel', '[]', 0, ?, ?)",
+                   "email_source, actif, source, articles, nb_ia, supprime, cree_le, maj_le) "
+                   "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manuel', '[]', 0, 0, ?, ?)",
                    (key, *fields.values(), stamp, stamp))
     db.commit()
     return key
+
+
+def delete_journalist(db, key: str) -> None:
+    """Retire la fiche du fichier presse. Elle reste marquée supprimée pour que la collecte de nuit ne la recrée pas ;
+    les e-mails pas encore envoyés sont effacés, l'historique des envois est gardé."""
+    init(db)
+    db.execute("UPDATE ui_presse_journalistes SET supprime = 1, actif = 0, maj_le = ? WHERE id = ?", (presse.now_iso(), key))
+    db.execute("DELETE FROM ui_presse_contacts WHERE journaliste_id = ? AND statut = 'brouillon'", (key,))
+    db.commit()
 
 
 # ------------------------------------------------------------------ 3. ciblage
