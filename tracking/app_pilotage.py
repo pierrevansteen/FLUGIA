@@ -7,7 +7,9 @@ En ligne :          Streamlit Community Cloud, fichier principal « tracking/app
 from __future__ import annotations
 
 import html
+import json
 import os
+import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -15,6 +17,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+import streamlit.components.v1 as components
 import yaml
 
 from flugia_tracking import brand
@@ -35,7 +38,8 @@ FAMILY_LABEL = {"Referral": "Sites référents", "GEO": "GEO (IA)"}
 FAMILY_COLORS = {"Google Ads": "#1334CB", "Meta": "#4CC9F0", "LinkedIn": "#008CFC", "SEO": "#4361EE", "GEO": "#7B61FF",
                  "Referral": "#0E7C9A", "Direct / autre": "#C9D3DF"}
 AD_COLORS = {"Google Ads": "#1334CB", "Meta Ads": "#4CC9F0", "LinkedIn Ads": "#008CFC"}
-STAGE_COLORS = {"Visibilité": "#4361EE", "Intérêt": "#008CFC", "Conversion": "#4CC9F0", "Rétention": "#1334CB", "Système": "#6B7280"}
+STAGE_COLORS = {"Visibilité": "#4361EE", "Intérêt": "#008CFC", "Conversion": "#4CC9F0", "Rétention": "#1334CB", "Système": "#6B7280",
+                "Relations presse": "#7B61FF"}
 SEQ = px.defaults.color_discrete_sequence = ["#4361EE", "#4CC9F0", "#1334CB", "#008CFC", "#7B61FF", "#0E7C9A", "#86D9F5", "#9AA5B1",
                                        "#2A2F8F", "#C9D3DF"]
 
@@ -241,26 +245,26 @@ def fmt_period(a: pd.Timestamp, b: pd.Timestamp) -> str:
 
 
 # ------------------------------------------------------------------ composants visuels
-FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", Inter, system-ui, "Segoe UI", sans-serif'
+FONT = 'Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
 
 
 def style(fig, height=320, money=False, percent=False, legend=True):
     fig.update_layout(
-        height=height, margin=dict(l=0, r=0, t=30 if legend else 8, b=0), font=dict(family=FONT, size=12, color="#6E6E73"),
+        height=height, margin=dict(l=20, r=20, t=30 if legend else 8, b=4), font=dict(family=FONT, size=12, color="#6B7280"),
         legend=dict(orientation="h", y=1.1, x=0, title=None, font=dict(size=12)), showlegend=legend,
         plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
-        hoverlabel=dict(font_family=FONT, bgcolor="rgba(255,255,255,0.96)", bordercolor="rgba(0,0,0,0.08)", font_color="#1D1D1F"),
+        hoverlabel=dict(font_family=FONT, bgcolor="rgba(255,255,255,0.96)", bordercolor="#DFE6EF", font_color="#0F0F0F"),
         bargap=0.35, hovermode="x unified", separators=", ",
     )
     fig.update_traces(selector=dict(type="bar"), marker_cornerradius=4, marker_line_width=0)
     fig.update_traces(selector=dict(type="scatter"), line_width=2.2, marker_size=4)
-    fig.update_xaxes(title=None, showgrid=False, showline=False, tickformat="%d/%m", hoverformat="%d/%m/%Y", ticks="")
-    fig.update_yaxes(title=None, gridcolor="rgba(0,0,0,0.06)", zeroline=False, rangemode="tozero", nticks=5,
+    fig.update_xaxes(title=None, automargin=True, showgrid=False, showline=False, tickformat="%d/%m", hoverformat="%d/%m/%Y", ticks="")
+    fig.update_yaxes(title=None, automargin=True, tickprefix="\u2002", gridcolor="#EEF2F7", zeroline=False, rangemode="tozero", nticks=5,
                      ticksuffix=" %" if percent else (" €" if money else ""), separatethousands=True)
     return fig
 
 
-def donut(df: pd.DataFrame, names: str, values: str, colors: dict | None = None, height=300, center: str = ""):
+def donut(df: pd.DataFrame, names: str, values: str, colors: dict | None = None, height=320, center: str = ""):
     df = df[df[values] > 0]
     fig = go.Figure(go.Pie(
         labels=df[names], values=df[values], hole=0.62, sort=True, direction="clockwise",
@@ -268,9 +272,9 @@ def donut(df: pd.DataFrame, names: str, values: str, colors: dict | None = None,
         textinfo="percent", textposition="inside", insidetextorientation="horizontal", textfont=dict(color="white", size=12),
         hovertemplate="<b>%{label}</b><br>%{value:,.0f} · %{percent:.1%}<extra></extra>",
     ))
-    fig.update_layout(height=height, margin=dict(l=10, r=10, t=10, b=10), showlegend=True, font=dict(family=FONT, size=12, color="#6E6E73"),
-                      legend=dict(orientation="v", x=1.02, y=0.5, font=dict(size=12)), paper_bgcolor="rgba(0,0,0,0)", separators=", ",
-                      annotations=[dict(text=center, x=0.5, y=0.5, showarrow=False, font=dict(size=20, color="#1D1D1F", family=FONT))] if center else [])
+    fig.update_layout(height=height, margin=dict(l=10, r=10, t=10, b=40), showlegend=True, font=dict(family=FONT, size=12, color="#6B7280"),
+                      legend=dict(orientation="h", x=0.5, xanchor="center", y=-0.04, yanchor="top", font=dict(size=12)), paper_bgcolor="rgba(0,0,0,0)", separators=", ",
+                      annotations=[dict(text=center, x=0.5, y=0.5, showarrow=False, font=dict(size=20, color="#0F0F0F", family=FONT))] if center else [])
     fig.update_traces(texttemplate=[("%{percent:.0%}" if v / max(df[values].sum(), 1) >= 0.05 else "") for v in df[values]])
     return fig
 
@@ -312,18 +316,19 @@ def kpi_cols(n: int) -> int:
     return n if n <= 6 else min(5, -(-n // 2))
 
 
-def kpi_cards(items: list[dict], hero: bool = False):
+def kpi_cards(items: list[dict], hero: bool = False, hero_label: str | None = None):
     """items : {titre, valeur, cur, prev, good_up, points, aide}. hero=True : bandeau des chiffres clés en tête de page."""
     cells = []
     for it in items:
         sub = it.get("aide") or ""
         cells.append(
             f'<div class="fl-kpi"><div class="t">{esc(it["titre"])}</div><div class="v">{esc(it["valeur"])}</div>'
-            f'<div class="d">{delta_html(it.get("cur"), it.get("prev"), it.get("good_up", True), it.get("points", False))}'
-            f'{"<span class=cmp>" + esc(COMPARE_TXT) + "</span>" if COMPARE_ON and it.get("cur") is not None else ""}</div>'
+            + (f'<div class="d">{delta_html(it.get("cur"), it.get("prev"), it.get("good_up", True), it.get("points", False))}'
+               f'{"<span class=cmp>" + esc(COMPARE_TXT) + "</span>" if COMPARE_ON and it.get("cur") is not None else ""}</div>'
+               if "cur" in it else "")
             + (f'<div class="s">{esc(sub)}</div>' if sub else "") + "</div>")
     if hero:
-        st.markdown(f'<div class="fl-hero"><div class="fl-hero-label">Chiffres clés · {esc(fmt_period(start, end))}</div>'
+        st.markdown(f'<div class="fl-hero"><div class="fl-hero-label">{esc(hero_label or "Chiffres clés · " + fmt_period(start, end))}</div>'
                     f'<div class="fl-kpis" style="--n:{kpi_cols(len(cells))}">{"".join(cells)}</div></div>', unsafe_allow_html=True)
     else:
         st.markdown(f'<div class="fl-kpis" style="--n:{kpi_cols(len(cells))}">{"".join(cells)}</div>', unsafe_allow_html=True)
@@ -340,7 +345,7 @@ SECTION_ICONS = {  # début du titre -> pictogramme Material
     "Évolution du taux": "trending_up", "Historique": "history", "Concurrents": "groups", "Choisir": "tune",
     "Évolution": "show_chart", "Tableau": "table_chart", "État des données": "database", "Enregistrement": "lock",
     "Objectifs": "flag", "Rythme": "speed", "Réglages par annuaire": "menu_book", "Événements": "campaign",
-    "Veille": "radar",
+    "Veille": "radar", "Sujets classés": "leaderboard",
 }
 
 
@@ -365,239 +370,389 @@ def empty(msg: str):
     st.markdown(f'<div class="fl-empty">{esc(msg)}</div>', unsafe_allow_html=True)
 
 
-def page_header(stage: str, title: str, question: str):
+def page_header(stage: str, title: str, question: str, sup: str | None = None, cta: tuple | None = None):
+    """En-tête comme l'app Appels : sur-titre gris (étape · période), titre gras, question en gris.
+    cta = (page, libellé, icône) remplace le bouton « alertes à traiter » en haut à droite."""
     color = STAGE_COLORS.get(stage, C["cta"])
     SEC.update(n=0, color=color)
-    st.markdown(f'<div class="fl-head"><span class="fl-chip" style="--c:{color}">{esc(stage)}</span>'
-                f'<h1>{esc(title)}</h1><p>{esc(question)}</p></div>', unsafe_allow_html=True)
+    left, right = HEAD.columns([5, 1.6], vertical_alignment="center", gap="medium")
+    left.markdown(f'<div class="fl-head"><div><div class="sup"><span class="fl-chip" style="--c:{color}">{esc(stage)}</span>'
+                  f'{esc(sup if sup is not None else fmt_period(start, end))}</div><h1>{esc(title)}</h1><p>{esc(question)}</p></div></div>',
+                  unsafe_allow_html=True)
+    with right.container(key="fl_cta"):  # bouton phare en haut à droite : alertes à traiter -> Vue d'ensemble
+        if cta:
+            st.page_link(cta[0], label=cta[1], icon=cta[2], width="stretch")
+            return
+        try:
+            n = len(active_alerts()[0])
+            lbl = f"{n} alerte{'s' if n > 1 else ''} à traiter" if n else "Aucune alerte à traiter"
+        except Exception:  # noqa: BLE001
+            lbl = "Alertes"
+        st.page_link(PG_HOME, label=lbl, icon=":material/notifications_active:", width="stretch")
 
 
-# ------------------------------------------------------------------ apparence (style flugia.com)
+# ------------------------------------------------------------------ apparence (même système visuel que l'app Appels FLUGIA)
 st.logo(str(ROOT / "assets" / "logo-flugia.svg"), size="large")
 st.markdown(
     f"""<style>
     /* =========================================================================
-       Système visuel FLUGIA (inspiré des principes d'interface d'Apple)
-       - grille d'espacement en multiples de 8 px
-       - palette neutre + une seule couleur d'accentuation (bleu FLUGIA) pour les actions et la sélection
-       - police système (SF Pro sur Mac / iPhone), hiérarchie par taille + graisse + interlignage
-       - matériaux translucides discrets (menu, barre de filtres), bordures fines, une seule ombre par niveau
-       - mouvements courts, amortis, sans rebond ; désactivés si « réduire les animations » est activé
+       Système visuel FLUGIA — repris de l'app Appels (app-cold-call)
+       - fond gris-bleu très clair, surfaces blanches à bordure fine, sans ombre
+       - cartes arrondies (18 px), boutons en pilule, une seule couleur d'action (#4361EE)
+       - dégradé du logo (#4361EE → #4CC9F0) réservé aux éléments phares
+       - police Inter, titres serrés, libellés en petites capitales grises
        ========================================================================= */
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
     :root {{
-        --bg: #FBFBFD; --surface: #FFFFFF; --fill: #F5F5F7; --fill-2: #EDEDF0;
-        --line: rgba(0,0,0,0.08); --line-strong: rgba(0,0,0,0.12);
-        --text: #1D1D1F; --text-2: #6E6E73; --text-3: #8E8E93;
-        --accent: {C['cta']}; --accent-tint: rgba(67,97,238,0.10); --accent-tint-2: rgba(67,97,238,0.06);
-        --good: #248A3D; --bad: #D70015;
-        --s1: 8px; --s2: 16px; --s3: 24px; --s4: 32px; --s5: 40px; --s6: 48px; --s8: 64px;
-        --r-sm: 10px; --r-md: 14px; --r-lg: 20px;
-        --shadow-1: 0 1px 2px rgba(0,0,0,0.04);
-        --shadow-2: 0 1px 2px rgba(0,0,0,0.04), 0 8px 24px rgba(0,0,0,0.06);
-        --shadow-pop: 0 2px 6px rgba(0,0,0,0.06), 0 16px 40px rgba(0,0,0,0.12);
-        --ease: cubic-bezier(0.32, 0.72, 0, 1);   /* courbe « ressort amorti » */
+        --ink: #0F0F0F; --ink-2: #3F3F3F; --muted: #6B7280;
+        --line: #DFE6EF; --soft: #EEF2F7; --softer: #F6F8FB; --surface: #FFFFFF;
+        --cta: {C['cta']}; --deep: {C['deep']}; --main: {C['main']}; --cyan: {C['cyan']};
+        --cta-ring: rgba(67,97,238,0.18);
+        --good: #0A7D1E; --good-bg: #E7F6EA; --bad: #C62F30; --bad-bg: #FDEDED; --warn: #B87700; --warn-bg: #FFF4DC;
+        --grad: linear-gradient(90deg, #4361EE 0%, #4CC9F0 100%);
+        --r-card: 18px; --r-md: 14px; --r-sm: 12px;
         --font: {FONT};
     }}
     html, body, .stApp, .stApp p, .stApp label, .stApp input, .stApp textarea, .stApp button, .stApp h1, .stApp h2, .stApp h3,
-    div[data-testid="stMarkdownContainer"] {{ font-family: var(--font); -webkit-font-smoothing: antialiased; }}
+    div[data-testid="stMarkdownContainer"] {{ font-family: var(--font); -webkit-font-smoothing: antialiased; font-feature-settings: "cv11", "ss01"; }}
     [data-testid="stHeaderActionElements"], .stMarkdown h1 > a, .stMarkdown h2 > a, .stMarkdown h3 > a,
     [data-testid="stMarkdownContainer"] h1 > span > a, [data-testid="stMarkdownContainer"] h3 > span > a {{ display: none !important; }}
     [data-testid="stIconMaterial"], .material-symbols-rounded {{ font-family: "Material Symbols Rounded" !important; }}
-    .stApp {{ color: var(--text); background: var(--bg); font-size: .9375rem; }}
+    .stApp {{ color: var(--ink); background: var(--softer); font-size: .9375rem; }}
     .stApp p, .stApp li {{ line-height: 1.5; }}
-    .block-container {{ padding: 3.5rem var(--s5) var(--s8); max-width: 1280px; }}
-    .stApp [data-testid="stVerticalBlock"] {{ gap: var(--s2); }}
-    [data-testid="stCaptionContainer"], .stCaption {{ color: var(--text-2) !important; font-size: .8125rem; }}
+    .block-container {{ padding: 2.5rem 3rem 4rem; max-width: 1320px; }}
+    .stApp [data-testid="stVerticalBlock"] {{ gap: 16px; }}
+    [data-testid="stCaptionContainer"], .stCaption {{ color: var(--muted) !important; font-size: .8125rem; }}
 
-    /* Barre supérieure : matériau translucide, sans outils Streamlit */
-    header[data-testid="stHeader"] {{ background: rgba(251,251,253,0.72) !important; backdrop-filter: blur(20px) saturate(180%);
-        -webkit-backdrop-filter: blur(20px) saturate(180%); height: 3rem; }}
+    /* Barre supérieure : invisible (le menu latéral porte la navigation) */
+    header[data-testid="stHeader"] {{ background: transparent !important; height: 0; }}
     [data-testid="stToolbarActions"], [data-testid="stMainMenu"], [data-testid="stAppDeployButton"],
     [data-testid="stStatusWidget"], [data-testid="stDecoration"], #MainMenu, .stAppDeployButton {{ display: none !important; }}
 
-    /* Menu latéral : matériau plus dense (région structurelle) */
-    section[data-testid="stSidebar"] {{ background: rgba(242,242,247,0.86) !important; backdrop-filter: blur(24px) saturate(180%);
-        -webkit-backdrop-filter: blur(24px) saturate(180%); border-right: 1px solid var(--line); }}
-    section[data-testid="stSidebar"] [data-testid="stSidebarNav"] {{ padding-top: var(--s1); }}
-    [data-testid="stSidebarNavLink"] {{ border-radius: var(--r-sm) !important; padding: 6px 12px !important; margin: 2px var(--s1) !important;
-        transition: background-color 160ms var(--ease), transform 120ms var(--ease); }}
-    [data-testid="stSidebarNavLink"]:active {{ transform: scale(0.98); }}
-    [data-testid="stSidebarNavLink"] span {{ font-weight: 500; color: var(--text) !important; font-size: .9375rem; letter-spacing: -0.005em; }}
-    [data-testid="stSidebarNavLink"] [data-testid="stIconMaterial"] {{ color: var(--text-2) !important; }}
-    [data-testid="stSidebarNavLink"]:hover {{ background: rgba(0,0,0,0.04) !important; }}
-    [data-testid="stSidebarNavLink"][aria-current="page"] {{ background: var(--accent-tint) !important; }}
-    [data-testid="stSidebarNavLink"][aria-current="page"] span, [data-testid="stSidebarNavLink"][aria-current="page"] [data-testid="stIconMaterial"] {{
-        color: var(--accent) !important; font-weight: 600; }}
+    /* ---------- Menu latéral : blanc, bordure fine, liens arrondis ---------- */
+    section[data-testid="stSidebar"] {{ background: var(--surface) !important; border-right: 1px solid var(--line); width: 272px !important; min-width: 272px !important; }}
+    section[data-testid="stSidebar"] > div {{ background: var(--surface) !important; }}
+    [data-testid="stSidebarHeader"] {{ padding: 20px 16px 12px 20px !important; margin-bottom: 0 !important; height: auto !important; }}
+    [data-testid="stSidebarContent"] {{ padding: 0 !important; }}
+    img[data-testid="stSidebarLogo"] {{ height: 24px !important; width: auto !important; max-width: 140px; }}
+    [data-testid="stSidebarHeader"] {{ position: relative; }}
+    [data-testid="stSidebarHeader"] > div:first-child::after {{ content: "Pilotage"; position: absolute; left: 146px; top: 50%; transform: translateY(-30%);
+        display: inline-flex; align-items: center;
+        border-radius: 999px; padding: 3px 10px; font-size: .75rem; font-weight: 600; color: var(--cta); background: var(--soft); }}
+    [data-testid="stSidebarHeader"] > div:first-child {{ display: flex; align-items: center; flex: 1; gap: 8px; padding-right: 8px; }}
+    [data-testid="stSidebarHeader"] > div:first-child > div, [data-testid="stSidebarHeader"] div:has(> img[data-testid="stSidebarLogo"]) {{
+        width: max-content !important; flex: none !important; min-width: max-content !important; max-width: none !important; }}
+    [data-testid="stSidebarUserContent"] {{ padding: 4px 16px 20px !important; flex: 1; display: flex; flex-direction: column; }}
+    [data-testid="stSidebarUserContent"] > div, [data-testid="stSidebarUserContent"] > div > [data-testid="stVerticalBlock"] {{ flex: 1; display: flex; flex-direction: column; }}
+    [data-testid="stSidebarContent"] {{ display: flex; flex-direction: column; }}
+    section[data-testid="stSidebar"] [data-testid="stVerticalBlock"] {{ gap: 4px; }}
+    .fl-space {{ border-radius: var(--r-sm); background: var(--softer); padding: 12px 14px; font-size: .875rem; font-weight: 600; color: var(--ink); margin: 4px 0 18px; }}
+    .fl-space small {{ display: block; font-size: .75rem; font-weight: 500; color: var(--muted); margin-top: 1px; }}
+    /* Liens du menu */
+    section[data-testid="stSidebar"] [data-testid="stPageLink"] a {{ border-radius: var(--r-sm); padding: 9px 12px; margin: 0; gap: 12px;
+        transition: background-color 150ms ease, color 150ms ease; }}
+    section[data-testid="stSidebar"] [data-testid="stPageLink"] a p, section[data-testid="stSidebar"] [data-testid="stPageLink"] a span {{
+        font-size: .875rem !important; font-weight: 500; color: var(--ink-2) !important; }}
+    section[data-testid="stSidebar"] [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {{ font-size: 18px; color: var(--ink-2) !important; }}
+    section[data-testid="stSidebar"] [data-testid="stPageLink"] a:hover {{ background: var(--softer) !important; }}
+    section[data-testid="stSidebar"] [data-testid="stPageLink"] a {{ background: transparent !important; }}
+    section[data-testid="stSidebar"] .st-key-fl_nav_on [data-testid="stPageLink"] a {{ background: var(--soft) !important; }}
+    section[data-testid="stSidebar"] .st-key-fl_nav_on [data-testid="stPageLink"] a *,
+    section[data-testid="stSidebar"] .st-key-fl_nav_on [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {{ color: var(--cta) !important; }}
+    /* Sections du menu avec sous-menu (dépliables) */
+    section[data-testid="stSidebar"] [data-testid="stExpander"] {{ margin: 6px 0 2px; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] details {{ border: 0 !important; background: transparent !important; border-radius: var(--r-sm) !important; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ padding: 9px 12px !important; border-radius: var(--r-sm); min-height: 0;
+        transition: background-color 150ms ease; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ background: transparent !important; border: 0 !important; display: flex; align-items: center; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary > span {{ flex: 1; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary::after {{ content: "expand_more"; font-family: "Material Symbols Rounded";
+        font-size: 18px; color: var(--muted); transition: transform 150ms ease; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] details[open] > summary::after {{ transform: rotate(180deg); }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary::-webkit-details-marker {{ display: none; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary:hover {{ background: var(--softer) !important; }}
+    section[data-testid="stSidebar"] [data-testid="stExpanderDetails"] {{ border: 0 !important; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] details > div {{ border: 0 !important; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary p, section[data-testid="stSidebar"] [data-testid="stExpander"] summary span {{
+        font-size: .875rem !important; font-weight: 600 !important; color: var(--ink) !important; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary [data-testid="stIconMaterial"] {{ font-size: 18px; color: var(--ink-2) !important; }}
+    section[data-testid="stSidebar"] [data-testid="stExpanderDetails"] {{ padding: 2px 0 4px 21px !important; }}
+    section[data-testid="stSidebar"] [data-testid="stExpanderDetails"] > div {{ border-left: 1px solid var(--line); padding-left: 8px; }}
+    section[data-testid="stSidebar"] [data-testid="stExpanderDetails"] [data-testid="stPageLink"] a {{ padding: 7px 12px; }}
 
-    /* Barre de filtres : barre d'outils translucide qui reste visible au défilement */
-    div:has(> .st-key-fl_toolbar), .st-key-fl_toolbar {{ position: sticky; top: 3rem; z-index: 50; }}
-    .st-key-fl_toolbar {{ margin: 0 calc(-1 * var(--s2)) var(--s1);
-        padding: var(--s1) var(--s2) var(--s2); background: rgba(251,251,253,0.78); backdrop-filter: blur(20px) saturate(180%);
-        -webkit-backdrop-filter: blur(20px) saturate(180%); border-bottom: 1px solid var(--line); border-radius: 0 0 var(--r-md) var(--r-md); }}
-    .fl-filterlabel {{ font-size: .75rem; font-weight: 500; color: var(--text-2); margin: 0 0 6px 2px; letter-spacing: 0.005em; }}
-    div[data-testid="stPopover"] button, div[data-testid="stPopoverButton"] {{ border-radius: var(--r-sm) !important; border: 1px solid var(--line-strong) !important;
-        background: var(--surface) !important; color: var(--text) !important; font-weight: 500; min-height: 40px; justify-content: space-between;
-        box-shadow: var(--shadow-1); transition: border-color 160ms var(--ease), transform 100ms var(--ease); }}
-    div[data-testid="stPopover"] button:hover {{ border-color: var(--accent) !important; }}
-    div[data-testid="stPopoverBody"] {{ border-radius: var(--r-md); border: 1px solid var(--line); box-shadow: var(--shadow-pop);
-        transform-origin: top left; animation: fl-pop 220ms var(--ease); }}
-    @keyframes fl-pop {{ from {{ opacity: 0; transform: scale(0.98) translateY(-4px); }} to {{ opacity: 1; transform: none; }} }}
+    /* Bas du menu */
+    div[data-testid="stLayoutWrapper"]:has(> .st-key-fl_side_bottom) {{ margin-top: auto; padding-top: 16px; }}
+    .st-key-fl_side_bottom {{ gap: 8px !important; }}
+    .st-key-fl_side_bottom [data-testid="stMarkdownContainer"] {{ margin-bottom: 0 !important; }}
+    .st-key-fl_side_bottom .stElementContainer {{ height: auto !important; }}
+    .fl-side-card {{ display: block; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 14px 16px; margin-bottom: 4px; color: var(--ink); text-decoration: none; }}
+    .fl-side-card .row {{ display: flex; justify-content: space-between; font-size: .75rem; font-weight: 600; }}
+    .fl-side-card .row span:last-child {{ color: var(--muted); }}
+    .fl-side-card .track {{ margin-top: 8px; height: 6px; border-radius: 999px; background: var(--soft); overflow: hidden; }}
+    .fl-side-card .track i {{ display: block; height: 100%; border-radius: 999px; background: var(--grad); }}
+    .fl-side-card small {{ display: block; margin-top: 6px; font-size: .75rem; color: var(--muted); }}
+    .fl-user {{ display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 8px; }}
+    .fl-user .av {{ flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--soft);
+        color: var(--cta); font-size: .75rem; font-weight: 700; }}
+    .fl-user .who {{ min-width: 0; }}
+    .fl-user .who b {{ display: block; font-size: .875rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+    .fl-user .who span {{ display: block; font-size: .75rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
 
-    /* Boutons : retour immédiat à la pression */
-    .stButton button, .stFormSubmitButton button, .stDownloadButton button, div[data-testid="stPopover"] button {{
-        transition: transform 100ms var(--ease), background-color 160ms var(--ease), border-color 160ms var(--ease), box-shadow 160ms var(--ease); }}
-    .stButton button:active, .stFormSubmitButton button:active, .stDownloadButton button:active, div[data-testid="stPopover"] button:active {{ transform: scale(0.97); }}
-    .stButton button[kind="primary"], .stFormSubmitButton button {{ border-radius: 999px !important; background: var(--accent) !important; color: #fff !important;
-        border: 0 !important; font-weight: 600; padding: 0 var(--s3); min-height: 40px; }}
-    .stButton button[kind="primary"]:hover, .stFormSubmitButton button:hover {{ background: #3651D4 !important; }}
-    .stButton button[kind="secondary"], .stDownloadButton button {{ border-radius: 999px !important; border: 1px solid var(--line-strong) !important;
-        color: var(--accent) !important; background: var(--surface) !important; font-weight: 600; min-height: 40px; }}
-    .stButton button[kind="secondary"]:hover, .stDownloadButton button:hover {{ border-color: var(--accent) !important; }}
-    .stButton button[kind="tertiary"] {{ color: var(--accent) !important; }}
+    /* ---------- Barre de filtres : carte blanche, comme le bloc « Agendas » ---------- */
+    div:has(> .st-key-fl_toolbar), .st-key-fl_toolbar {{ position: sticky; top: 8px; z-index: 50; }}
+    .st-key-fl_toolbar {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 18px 24px 20px;
+        margin: 0 0 8px; box-shadow: 0 6px 18px -14px rgba(15,15,15,0.18); }}
+    .fl-filterlabel {{ font-size: .75rem; font-weight: 600; color: var(--ink-2); margin: 0 0 6px 2px; }}
+    div[data-testid="stPopover"] button, div[data-testid="stPopoverButton"] {{ border-radius: var(--r-sm) !important; border: 1px solid var(--line) !important;
+        background: var(--surface) !important; color: var(--ink) !important; font-weight: 500; min-height: 40px; justify-content: space-between;
+        box-shadow: none !important; transition: border-color 150ms ease; }}
+    div[data-testid="stPopover"] button:hover {{ border-color: var(--cta) !important; }}
+    div[data-testid="stPopoverBody"] {{ border-radius: var(--r-md); border: 1px solid var(--line); box-shadow: 0 12px 32px -12px rgba(15,15,15,0.18); }}
+
+    /* ---------- Boutons : pilules ---------- */
+    .stButton button, .stFormSubmitButton button, .stDownloadButton button {{ transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease; }}
+    .stButton button[kind="primary"], .stFormSubmitButton button {{ border-radius: 999px !important; background: var(--cta) !important; color: #fff !important;
+        border: 0 !important; font-weight: 600; padding: 0 20px; min-height: 40px; }}
+    .stButton button[kind="primary"]:hover, .stFormSubmitButton button:hover {{ background: var(--deep) !important; }}
+    .stButton button[kind="secondary"], .stDownloadButton button {{ border-radius: 999px !important; border: 1px solid var(--line) !important;
+        color: var(--ink) !important; background: var(--surface) !important; font-weight: 600; min-height: 40px; }}
+    .stButton button[kind="secondary"]:hover, .stDownloadButton button:hover {{ border-color: var(--cta) !important; color: var(--cta) !important; }}
+    .stButton button[kind="secondary"]:hover * {{ color: var(--cta) !important; }}
+    .stButton button[kind="tertiary"] {{ color: var(--cta) !important; font-weight: 600; }}
     div[data-baseweb="select"] > div, div[data-baseweb="input"] > div, div[data-testid="stDateInput"] > div > div,
-    div[data-testid="stNumberInputContainer"] {{ border-radius: var(--r-sm) !important; border-color: var(--line-strong) !important; background: var(--surface) !important; }}
-    div[data-baseweb="select"] > div:focus-within, div[data-baseweb="input"] > div:focus-within {{ border-color: var(--accent) !important;
-        box-shadow: 0 0 0 3px var(--accent-tint) !important; }}
+    div[data-testid="stNumberInputContainer"], div[data-baseweb="textarea"] {{ border-radius: var(--r-sm) !important; border-color: var(--line) !important; background: var(--surface) !important; }}
+    [data-testid="stSelectbox"] [data-baseweb="select"] > div, [data-testid="stSelectbox"] [data-baseweb="select"] div {{ background-color: var(--surface) !important; }}
+    div[data-baseweb="select"] > div:focus-within, div[data-baseweb="input"] > div:focus-within {{ border-color: var(--cta) !important;
+        box-shadow: 0 0 0 3px var(--cta-ring) !important; }}
     div[data-baseweb="popover"] ul {{ border-radius: var(--r-sm); }}
+    .stCheckbox label span[role="checkbox"], [data-baseweb="checkbox"] > span {{ border-radius: 6px !important; }}
 
-    /* Onglets : segment sobre, souligné à l'accent */
-    .stTabs [data-baseweb="tab-list"] {{ gap: var(--s3); border-bottom: 1px solid var(--line); }}
-    .stTabs [data-baseweb="tab"] {{ padding: 10px 0; font-weight: 500; color: var(--text-2); }}
-    .stTabs [aria-selected="true"] {{ color: var(--text) !important; font-weight: 600; }}
-    .stTabs [data-baseweb="tab-highlight"] {{ background: var(--accent) !important; height: 2px; transition: all 280ms var(--ease); }}
-    .stTabs [data-baseweb="tab-border"] {{ display: none; }}
+    /* ---------- Onglets : sélecteur segmenté (comme « Cette semaine ») ---------- */
+    .stTabs [role="tablist"] {{ gap: 4px; display: inline-flex; width: fit-content !important; max-width: 100%; overflow-x: auto; background: var(--surface);
+        border: 1px solid var(--line); border-radius: 999px; padding: 4px; margin-bottom: 12px; box-shadow: none; }}
+    .stTabs [role="tablist"]::after, .stTabs [role="tablist"]::before {{ display: none !important; }}
+    .stTabs [data-testid="stTab"], .stTabs [role="tab"] {{ padding: 7px 16px; height: auto; min-height: 0; border-radius: 999px; color: var(--ink-2);
+        background: transparent; border: 0; transition: background-color 150ms ease, color 150ms ease; white-space: nowrap; }}
+    .stTabs [role="tab"] p {{ font-size: .875rem !important; font-weight: 600; margin: 0; color: inherit; }}
+    .stTabs [role="tab"]:hover {{ background: var(--softer); color: var(--ink); }}
+    .stTabs [role="tab"][aria-selected="true"] {{ background: var(--cta) !important; color: #fff !important; }}
+    .stTabs [role="tab"][aria-selected="true"] p {{ color: #fff !important; }}
+    .stTabs .react-aria-SelectionIndicator, .stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"] {{ display: none !important; }}
 
-    /* En-tête de page */
-    .fl-head {{ margin: var(--s2) 0 var(--s4); }}
-    .fl-head h1 {{ font-size: clamp(1.75rem, 2.6vw, 2.25rem); font-weight: 700; color: var(--text); letter-spacing: -0.025em; line-height: 1.1;
-        margin: var(--s1) 0 var(--s1); padding: 0; }}
-    .fl-head p {{ color: var(--text-2); margin: 0; font-size: 1.0625rem; line-height: 1.45; letter-spacing: -0.005em; }}
-    .fl-chip {{ display: inline-block; font-size: .75rem; font-weight: 600; padding: 4px 10px; border-radius: 999px;
-        color: var(--text-2); background: var(--fill-2); letter-spacing: 0.01em; }}
-    .fl-head .fl-chip {{ color: var(--accent); background: var(--accent-tint); }}
-    .fl-status {{ font-size: .8125rem; color: var(--text-2); display: flex; gap: var(--s1); align-items: center; justify-content: flex-end; height: 100%; }}
-    .fl-dot {{ width: 8px; height: 8px; border-radius: 50%; background: #34C759; display: inline-block; }}
-    .fl-dot.warn {{ background: #FF9F0A; }}
+    /* ---------- Bouton phare en haut à droite (dégradé du logo) : alertes à traiter ---------- */
+    .st-key-fl_cta {{ align-items: flex-end; }}
+    .st-key-fl_cta [data-testid="stPageLink"] {{ width: 100%; }}
+    .st-key-fl_cta [data-testid="stPageLink"] a {{ background: var(--grad) !important; justify-content: center; border-radius: 999px !important;
+        padding: 11px 20px !important; box-shadow: 0 6px 16px -8px rgba(67,97,238,0.55); transition: opacity 150ms ease, box-shadow 150ms ease; }}
+    .st-key-fl_cta [data-testid="stPageLink"] a:hover {{ opacity: .94; box-shadow: 0 8px 20px -8px rgba(67,97,238,0.7); }}
+    .stApp .st-key-fl_cta [data-testid="stPageLink"] a *, .stApp .st-key-fl_cta [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {{
+        color: #fff !important; font-weight: 600 !important; font-size: .875rem !important; }}
 
-    /* Sections : pictogramme, titre, texte explicatif */
-    .fl-section {{ display: flex; gap: var(--s2); align-items: center; margin: var(--s6) 0 var(--s2); padding-top: var(--s4); border-top: 1px solid var(--line); }}
-    .fl-section.first {{ border-top: 0; padding-top: 0; margin-top: var(--s2); }}
-    .fl-section .ico {{ flex: none; width: 40px; height: 40px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center;
-        font-size: 22px; color: var(--accent); background: var(--accent-tint-2); }}
-    .fl-section h3 {{ font-size: 1.25rem; font-weight: 600; color: var(--text); letter-spacing: -0.015em; line-height: 1.25; margin: 0; padding: 0; }}
-    .fl-section p {{ font-size: .875rem; color: var(--text-2); margin: 4px 0 0; line-height: 1.45; }}
+    /* ---------- En-tête de page : sur-titre gris, titre gras serré ---------- */
+    .fl-head {{ display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 4px 0 20px; }}
+    .fl-head .sup {{ display: flex; align-items: center; gap: 8px; font-size: .875rem; color: var(--muted); margin-bottom: 4px; }}
+    .fl-head h1 {{ font-size: 1.75rem; font-weight: 700; color: var(--ink); letter-spacing: -0.025em; line-height: 1.15; margin: 0; padding: 0; }}
+    .fl-head p {{ color: var(--muted); margin: 6px 0 0; font-size: .9375rem; line-height: 1.45; }}
+    .fl-chip {{ display: inline-flex; align-items: center; gap: 6px; font-size: .75rem; font-weight: 600; padding: 3px 10px; border-radius: 999px;
+        color: var(--cta); background: var(--soft); }}
+    .fl-chip::before {{ content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--c, var(--cta)); }}
+    .fl-status {{ font-size: .8125rem; color: var(--muted); display: flex; gap: 8px; align-items: center; justify-content: flex-end; height: 100%; }}
+    .fl-dot {{ width: 8px; height: 8px; border-radius: 50%; background: var(--good); display: inline-block; }}
+    .fl-dot.warn {{ background: var(--warn); }}
+    .fl-dot.bad {{ background: var(--bad); }}
+
+    /* ---------- Sections ---------- */
+    .fl-section {{ display: flex; gap: 12px; align-items: center; margin: 32px 0 4px; }}
+    .fl-section.first {{ margin-top: 8px; }}
+    .fl-section .ico {{ flex: none; width: 36px; height: 36px; border-radius: var(--r-sm); display: inline-flex; align-items: center; justify-content: center;
+        font-size: 20px; color: var(--cta); background: var(--surface); border: 1px solid var(--line); }}
+    .fl-section h3 {{ font-size: 1.125rem; font-weight: 700; color: var(--ink); letter-spacing: -0.015em; line-height: 1.25; margin: 0; padding: 0; }}
+    .fl-section p {{ font-size: .8125rem; color: var(--muted); margin: 2px 0 0; line-height: 1.45; }}
+
+    /* ---------- Cartes indicateurs (comme « Appels analysés ») ---------- */
+    .fl-kpis {{ display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: 16px; margin-bottom: 4px; }}
+    @media (max-width: 1100px) {{ .fl-kpis {{ grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }} }}
+    .fl-kpi {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 22px 24px; }}
+    .fl-kpi .t {{ font-size: .6875rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; line-height: 1.35; min-height: 2.7em; }}
+    .fl-kpi .v {{ font-size: 1.875rem; font-weight: 700; color: var(--ink); letter-spacing: -0.025em; line-height: 1.1; font-variant-numeric: tabular-nums;
+        margin: 10px 0 8px; white-space: nowrap; }}
+    .fl-kpi .d {{ font-size: .8125rem; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }}
+    .fl-kpi .s {{ font-size: .8125rem; color: var(--muted); margin-top: 6px; }}
+    .cmp {{ color: var(--muted); }}
+    .fl-delta {{ display: inline-flex; align-items: center; border-radius: 999px; padding: 1px 8px; font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; }}
+    .fl-delta.good {{ color: var(--good); background: var(--good-bg); }} .fl-delta.bad {{ color: var(--bad); background: var(--bad-bg); }}
+    .fl-delta.flat {{ color: var(--muted); background: var(--soft); }}
+    .fl-empty {{ border: 1px dashed var(--line); border-radius: var(--r-card); padding: 22px 24px; color: var(--muted); font-size: .875rem; background: var(--surface); }}
+
+    /* ---------- Bloc phare (premier bloc de chaque page) : carte avec liseré dégradé, comme « Prochaine étape » ---------- */
+    .fl-hero, .fl-hero-panel {{ position: relative; overflow: hidden; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card);
+        padding: 32px 32px 28px; margin: 0 0 4px; }}
+    .fl-hero::before, .fl-hero-panel::before {{ content: ""; position: absolute; inset: 0 0 auto 0; height: 4px; background: var(--grad); }}
+    .fl-hero-label {{ display: inline-flex; align-items: center; gap: 6px; color: var(--cta); background: var(--soft); border-radius: 999px;
+        padding: 4px 12px; font-size: .8125rem; font-weight: 600; margin: 0 0 20px; }}
+    .fl-hero-label::before {{ content: "✦"; font-size: .8rem; }}
+    .fl-hero .fl-kpis {{ gap: 0; margin: 0; }}
+    .fl-hero .fl-kpi {{ background: transparent; border: 0; border-left: 1px solid var(--line); border-radius: 0; padding: 4px 24px; }}
+    .fl-hero .fl-kpi:first-child {{ border-left: 0; padding-left: 0; }}
+    .fl-hero .fl-kpi .v {{ font-size: clamp(1.5rem, 2.1vw, 2.125rem); }}
+    @media (max-width: 1100px) {{ .fl-hero .fl-kpis {{ gap: 16px 0; }} .fl-hero .fl-kpi {{ border-left: 0; padding-left: 0; }} }}
+
+    /* ---------- Tunnel ---------- */
+    .fl-funnel {{ display: grid; grid-template-columns: minmax(0,1fr) 108px minmax(0,1fr) 108px minmax(0,1fr) 108px minmax(0,1fr); align-items: stretch; gap: 0; }}
+    .fl-step {{ background: var(--softer); border: 1px solid var(--line); border-radius: var(--r-md); padding: 22px 22px 20px; position: relative; }}
+    .fl-step .n {{ display: inline-flex; align-items: center; gap: 6px; font-size: .6875rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }}
+    .fl-step .n::before {{ content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--c, var(--cta)); }}
+    .fl-step .w {{ font-size: .9375rem; color: var(--ink); font-weight: 600; margin-top: 4px; }}
+    .fl-step .v {{ white-space: nowrap; font-size: clamp(1.375rem, 2.1vw, 2.125rem); font-weight: 700; color: var(--ink); letter-spacing: -0.03em; line-height: 1.1;
+        margin: 10px 0 8px; font-variant-numeric: tabular-nums; }}
+    .fl-step .d {{ font-size: .8125rem; min-height: 1.2em; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }}
+    .fl-bar {{ height: 6px; background: var(--soft); border-radius: 99px; margin: 16px 0 6px; overflow: hidden; }}
+    .fl-bar i {{ display: block; height: 100%; border-radius: 99px; background: var(--grad); }}
+    .fl-step .o {{ font-size: .75rem; color: var(--muted); }}
+    .fl-conv {{ display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 8px; text-align: center; gap: 4px; }}
+    .fl-conv .arrow {{ width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--surface); border: 1px solid var(--line);
+        color: var(--cta); font-size: .875rem; line-height: 1; }}
+    .fl-conv b {{ font-size: 1.0625rem; color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }}
+    .fl-conv small {{ font-size: .6875rem; color: var(--muted); line-height: 1.3; }}
+    .fl-conv .fl-delta {{ font-size: .6875rem; }}
+    @media (max-width: 900px) {{ .fl-funnel {{ grid-template-columns: 1fr; }} .fl-conv {{ flex-direction: row; gap: 8px; padding: 8px 0; }}
+        .fl-conv .arrow {{ transform: rotate(90deg); }} }}
+    .fl-focus {{ display: block; margin-top: 4px; border-radius: var(--r-md); padding: 16px 22px; background: var(--soft);
+        color: var(--ink-2); font-size: .9rem; }}
+    .fl-focus::before {{ content: "✦"; color: var(--cta); font-weight: 700; margin-right: 10px; }}
+    .fl-focus b {{ color: var(--cta); }}
+
+    /* ---------- Alertes ---------- */
+    .fl-alert-head {{ display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }}
+    .fl-alert-title {{ font-weight: 700; color: var(--ink); font-size: 1rem; letter-spacing: -0.01em; line-height: 1.35; margin: 4px 0 6px; }}
+    .fl-alert-detail {{ color: var(--muted); font-size: .875rem; line-height: 1.5; margin-bottom: 14px; }}
+    .fl-alert-act {{ font-size: .875rem; color: var(--ink-2); background: var(--softer); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 14px 16px; line-height: 1.5; }}
+    .fl-alert-act b {{ color: var(--cta); font-weight: 600; }}
+    [class*="st-key-done_"] {{ margin-top: 8px; }}
+    [class*="st-key-done_"] button[kind] {{ min-height: 40px !important; border-radius: 999px !important; font-weight: 600 !important;
+        color: var(--ink) !important; background: var(--surface) !important; border: 1px solid var(--line) !important; box-shadow: none !important; }}
+    [class*="st-key-done_"] button[kind]:hover {{ border-color: var(--cta) !important; color: var(--cta) !important; }}
+    [class*="st-key-done_"] button:hover * {{ color: var(--cta) !important; }}
+    [class*="st-key-done_"] button:focus-visible {{ box-shadow: 0 0 0 3px var(--cta-ring) !important; }}
+    .fl-prio {{ display: inline-flex; align-items: center; font-size: .75rem; font-weight: 600; padding: 3px 10px; border-radius: 999px; color: var(--c); background: var(--b); }}
+    div[data-testid="stVerticalBlockBorderWrapper"], div[data-testid="stLayoutWrapper"] > div[data-testid="stVerticalBlock"][class*="border"] {{
+        border-radius: var(--r-card) !important; border-color: var(--line) !important; background: var(--surface); box-shadow: none; }}
+    div[data-testid="stVerticalBlockBorderWrapper"]:has(.fl-alert-title) {{ padding: 8px 8px 4px; transition: border-color 150ms ease; }}
+    div[data-testid="stVerticalBlockBorderWrapper"]:has(.fl-alert-title):hover {{ border-color: #C9D3DF !important; }}
+
+    /* ---------- Relations presse ---------- */
+    .st-key-fl_pr_toolbar {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 18px 24px 20px; margin: 8px 0 0; }}
+    .fl-tag {{ display: inline-flex; align-items: center; border-radius: 999px; padding: 3px 10px; font-size: .75rem; font-weight: 600;
+        color: var(--ink-2); background: var(--soft); margin: 0 6px 6px 0; }}
+    .fl-tag.strong {{ color: var(--cta); background: var(--soft); }}
+    .fl-tag.kw {{ color: #7B61FF; background: #F1EEFF; }}
+    .fl-tag.status {{ color: #fff; background: #7B61FF; }}
+    [class*="st-key-pp_pick_"] {{ margin-top: 10px; }}
+    .fl-tag.media {{ color: var(--ink-2); background: var(--surface); border: 1px solid var(--line); }}
+    .fl-muted {{ color: var(--muted); font-size: .8125rem; }}
+    .fl-subject .head {{ display: flex; gap: 20px; align-items: flex-start; }}
+    .fl-subject .score {{ flex: none; width: 72px; height: 72px; border-radius: 18px; background: var(--bg); color: var(--fg);
+        display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; }}
+    .fl-subject .score b {{ font-size: 1.625rem; font-weight: 800; letter-spacing: -0.03em; }}
+    .fl-subject .score small {{ font-size: .6875rem; font-weight: 600; opacity: .75; margin-top: 3px; }}
+    .fl-subject .t {{ min-width: 0; flex: 1; }}
+    .fl-subject .meta {{ display: flex; flex-wrap: wrap; align-items: center; }}
+    .fl-subject .lvl {{ display: inline-flex; border-radius: 999px; padding: 3px 10px; font-size: .75rem; font-weight: 700; color: var(--fg); background: var(--bg); margin: 0 6px 6px 0; }}
+    .fl-subject h4 {{ font-size: 1.0625rem; font-weight: 700; letter-spacing: -0.01em; line-height: 1.35; margin: 2px 0 6px; color: var(--ink); }}
+    .fl-subject p {{ font-size: .875rem; color: var(--ink-2); line-height: 1.55; margin: 0 0 8px; }}
+    .fl-subject .src {{ font-size: .75rem; color: var(--muted); }}
+    .fl-subject .grid {{ display: grid; grid-template-columns: 1.3fr 1fr; gap: 28px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }}
+    @media (max-width: 1000px) {{ .fl-subject .grid {{ grid-template-columns: 1fr; }} }}
+    .fl-subject .lbl, .fl-pos .lbl, .fl-checks .lbl {{ font-size: .6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 6px; }}
+    .fl-subject .q {{ font-weight: 600; color: var(--ink); }}
+    .fl-subject .grid p + .lbl, .fl-subject .grid p + div + .lbl {{ margin-top: 16px; }}
+    .fl-subject .crits {{ background: var(--softer); border: 1px solid var(--line); border-radius: var(--r-md); padding: 16px 18px; }}
+    .fl-subject .crit {{ display: grid; grid-template-columns: 1fr 90px 44px; gap: 10px; align-items: center; font-size: .8125rem; color: var(--ink-2); margin: 8px 0; }}
+    .fl-subject .crit .bar {{ height: 6px; border-radius: 99px; background: var(--soft); overflow: hidden; }}
+    .fl-subject .crit .bar i {{ display: block; height: 100%; border-radius: 99px; background: var(--grad); }}
+    .fl-subject .crit b {{ text-align: right; font-variant-numeric: tabular-nums; color: var(--ink); }}
+    .fl-subject .crit.bonus b {{ color: #7B61FF; }}
+    .stMain div[data-testid="stVerticalBlock"][class*="st-key-pr_card_"], .stMain div[data-testid="stVerticalBlock"][class*="st-key-pp_card_"] {{
+        padding: 24px 26px 18px !important; border-radius: var(--r-card) !important; border-color: var(--line) !important; background: var(--surface); gap: 16px; }}
+    .fl-pos {{ height: 100%; border: 1px solid var(--line); border-radius: var(--r-card); padding: 22px 24px; background: var(--surface); margin-bottom: 4px; }}
+    .fl-pos.on {{ border: 2px solid var(--cta); background: #FAFBFF; }}
+    .fl-pos .top {{ display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }}
+    .fl-pos .top .fl-tag {{ margin: 0; }}
+    .fl-pos .n {{ font-size: .6875rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: #7B61FF; margin-right: 4px; }}
+    .fl-pos .chosen {{ margin-left: auto; font-size: .75rem; font-weight: 700; color: var(--cta); }}
+    .fl-pos h4 {{ font-size: 1.125rem; font-weight: 800; letter-spacing: -0.015em; margin: 4px 0 6px; }}
+    .fl-pos .these {{ font-size: .9375rem; font-weight: 600; color: var(--ink); line-height: 1.5; margin: 0 0 14px; }}
+    .fl-pos .quote {{ font-style: italic; font-size: .9rem; color: var(--ink-2); background: var(--softer); border-left: 3px solid var(--cta);
+        border-radius: 0 10px 10px 0; padding: 12px 16px; margin: 0 0 16px; line-height: 1.5; }}
+    .fl-pos ul {{ margin: 0 0 14px; padding-left: 18px; }}
+    .fl-pos li {{ font-size: .875rem; color: var(--ink-2); line-height: 1.5; margin-bottom: 4px; }}
+    .fl-pos ul.obj li {{ color: var(--muted); }}
+    .fl-pos .tp {{ font-weight: 700; font-size: .9rem; margin: 0 0 14px; }}
+    .fl-pos .risk {{ font-size: .8125rem; color: var(--muted); margin: 0 0 12px; }}
+    .fl-checks {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 20px 22px; }}
+    .fl-checks ul {{ list-style: none; margin: 0; padding: 0; }}
+    .fl-checks li {{ display: flex; gap: 10px; align-items: flex-start; font-size: .875rem; color: var(--ink-2); line-height: 1.45; margin: 0 0 10px; }}
+    .fl-checks li span {{ flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: .7rem; font-weight: 800; }}
+    .fl-checks li.ok span {{ color: var(--good); background: var(--good-bg); }}
+    .fl-checks li.ko span {{ color: var(--warn); background: var(--warn-bg); }}
+    .fl-checks .lbl {{ margin-top: 16px; }}
+    .fl-checks ul.todo li {{ display: list-item; list-style: disc; margin-left: 18px; }}
+    .fl-valid {{ border-radius: var(--r-md); padding: 14px 18px; background: var(--warn-bg); color: var(--ink-2); font-size: .9rem; line-height: 1.5; }}
+    .fl-valid b {{ color: var(--warn); }}
+    .fl-valid.ok {{ background: var(--good-bg); }}
+    .fl-valid.ok b {{ color: var(--good); }}
+    .st-key-fl_cp_validate {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 16px 20px; }}
+    .fl-li {{ background: #fff; border: 1px solid var(--line); border-radius: var(--r-card); padding: 20px 22px 8px;
+        font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }}
+    .fl-li .who {{ display: flex; gap: 12px; align-items: center; margin-bottom: 14px; }}
+    .fl-li .av {{ width: 48px; height: 48px; border-radius: 50%; background: var(--grad); color: #fff; display: grid; place-items: center; font-weight: 700; }}
+    .fl-li .who b {{ display: block; font-size: .9375rem; color: rgba(0,0,0,.9); }}
+    .fl-li .who span, .fl-li .who small {{ display: block; font-size: .75rem; color: rgba(0,0,0,.6); line-height: 1.35; }}
+    .fl-li .txt {{ font-size: .875rem; line-height: 1.45; color: rgba(0,0,0,.9); margin-bottom: 14px; }}
+    .fl-li .tag {{ color: #0a66c2; font-weight: 600; }}
+    .fl-li .more {{ color: rgba(0,0,0,.6); font-weight: 600; margin-left: 2px; }}
+    .fl-li .rest {{ display: block; color: rgba(0,0,0,.42); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 10px; }}
+    .fl-li .bar {{ display: flex; justify-content: space-around; border-top: 1px solid #e8e8e8; padding: 8px 0 4px; font-size: .8125rem; font-weight: 600; color: rgba(0,0,0,.6); }}
+    .fl-hook {{ font-size: .9rem; line-height: 1.45; color: var(--ink-2); }}
+    .fl-hook.on {{ color: var(--cta); font-weight: 600; }}
+    .stMain div[data-testid="stVerticalBlock"][class*="st-key-li_hook_"] {{ padding: 14px 18px 12px !important; border-radius: var(--r-md) !important;
+        border-color: var(--line) !important; background: var(--surface); gap: 4px; }}
+    div[data-testid="stCode"] pre {{ border-radius: var(--r-md) !important; }}
+    iframe {{ border-radius: var(--r-card); }}
 
     /* Assistant */
-    .st-key-fl_chat {{ background: var(--surface) !important; border-radius: var(--r-lg) !important; border: 1px solid var(--line) !important;
-        box-shadow: var(--shadow-1); padding: var(--s1) var(--s1) 0; }}
-    .fl-chat-empty {{ font-size: .8125rem; font-weight: 500; color: var(--text-2); margin-bottom: var(--s1); }}
-    [data-testid="stChatMessage"] {{ background: transparent; padding: var(--s1) 0; }}
-    [data-testid="stChatInput"] {{ border-radius: var(--r-md) !important; }}
-    [data-testid="stChatInput"] > div {{ border-radius: var(--r-md) !important; border-color: var(--line-strong) !important; background: var(--fill) !important; }}
-    .stPills button, [data-testid="stPills"] button {{ border-radius: 999px !important; border-color: var(--line-strong) !important;
-        transition: background-color 160ms var(--ease), transform 100ms var(--ease); }}
-    .stPills button:active, [data-testid="stPills"] button:active {{ transform: scale(0.97); }}
-
-    /* Cartes indicateurs */
-    .fl-kpis {{ display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: var(--s2); margin-bottom: var(--s1); }}
-    @media (max-width: 1100px) {{ .fl-kpis {{ grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); }} }}
-    .fl-kpi {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s2) 20px; box-shadow: var(--shadow-1); }}
-    .fl-kpi .t {{ font-size: .8125rem; color: var(--text-2); font-weight: 500; line-height: 1.3; overflow-wrap: normal; word-break: normal; min-height: 2.6em; }}
-    .fl-kpi .v {{ font-size: 1.75rem; font-weight: 600; color: var(--text); letter-spacing: -0.022em; line-height: 1.1; font-variant-numeric: tabular-nums;
-        margin: var(--s1) 0 6px; white-space: nowrap; }}
-    .fl-kpi .d {{ font-size: .8125rem; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }}
-    .fl-kpi .s {{ font-size: .75rem; color: var(--text-3); margin-top: 4px; }}
-    .cmp {{ color: var(--text-3); }}
-    .fl-delta {{ font-weight: 600; font-variant-numeric: tabular-nums; }}
-    .fl-delta.good {{ color: var(--good); }} .fl-delta.bad {{ color: var(--bad); }} .fl-delta.flat {{ color: var(--text-2); }}
-    .fl-empty {{ border: 1px dashed var(--line-strong); border-radius: var(--r-md); padding: var(--s2) 20px; color: var(--text-2); font-size: .875rem; background: var(--fill); }}
-
-    /* Chiffres clés (premier bloc de chaque page) : surface surélevée, grands chiffres, séparateurs fins */
-    .fl-hero, .fl-hero-panel {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--s3);
-        box-shadow: var(--shadow-2); margin: 0 0 var(--s1); }}
-    .fl-hero-label {{ color: var(--text-2); font-size: .8125rem; font-weight: 500; margin: 0 0 var(--s2); letter-spacing: 0.005em; }}
-    .fl-hero-label::before {{ content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
-        margin-right: var(--s1); vertical-align: 1px; }}
-    .fl-hero .fl-kpis {{ gap: 0; margin: 0; }}
-    .fl-hero .fl-kpi {{ background: transparent; border: 0; border-left: 1px solid var(--line); border-radius: 0; box-shadow: none; padding: 4px 20px; }}
-    .fl-hero .fl-kpi:first-child {{ border-left: 0; padding-left: 0; }}
-    .fl-hero .fl-kpi .v {{ font-size: clamp(1.5rem, 2.1vw, 2.25rem); font-weight: 700; letter-spacing: -0.03em; }}
-    @media (max-width: 1100px) {{ .fl-hero .fl-kpis {{ gap: var(--s2) 0; }} .fl-hero .fl-kpi {{ border-left: 0; padding-left: 0; }} }}
-
-    /* Tunnel */
-    .fl-funnel {{ display: grid; grid-template-columns: minmax(0,1fr) 112px minmax(0,1fr) 112px minmax(0,1fr) 112px minmax(0,1fr); align-items: stretch; gap: 0; }}
-    .fl-step {{ background: var(--fill); border: 0; border-radius: var(--r-md); padding: var(--s2) 20px; position: relative; }}
-    .fl-step .n {{ font-size: .75rem; font-weight: 600; color: var(--text-2); letter-spacing: 0.01em; }}
-    .fl-step .w {{ font-size: .9375rem; color: var(--text); font-weight: 500; margin-top: 2px; }}
-    .fl-step .v {{ white-space: nowrap; font-size: clamp(1.375rem, 2.1vw, 2.25rem); font-weight: 700; color: var(--text); letter-spacing: -0.03em; line-height: 1.1;
-        margin: var(--s1) 0 4px; font-variant-numeric: tabular-nums; }}
-    .fl-step .d {{ font-size: .8125rem; min-height: 1.2em; }}
-    .fl-bar {{ height: 4px; background: var(--fill-2); border-radius: 99px; margin: var(--s2) 0 6px; overflow: hidden; }}
-    .fl-bar i {{ display: block; height: 100%; border-radius: 99px; background: var(--accent); transform-origin: left;
-        animation: fl-grow 700ms var(--ease) both; }}
-    @keyframes fl-grow {{ from {{ transform: scaleX(0); }} to {{ transform: scaleX(1); }} }}
-    .fl-step .o {{ font-size: .75rem; color: var(--text-2); }}
-    .fl-conv {{ display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 var(--s1); text-align: center; gap: 2px; }}
-    .fl-conv .arrow {{ color: var(--text-3); font-size: 1.125rem; line-height: 1; }}
-    .fl-conv b {{ font-size: 1.0625rem; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }}
-    .fl-conv small {{ font-size: .6875rem; color: var(--text-2); line-height: 1.25; }}
-    .fl-conv .fl-delta {{ font-size: .6875rem; }}
-    @media (max-width: 900px) {{ .fl-funnel {{ grid-template-columns: 1fr; }} .fl-conv {{ flex-direction: row; gap: var(--s1); padding: var(--s1) 0; }}
-        .fl-conv .arrow {{ transform: rotate(90deg); }} }}
-    .fl-focus {{ margin-top: var(--s2); border-radius: var(--r-md); padding: var(--s2) 20px; background: var(--surface); border: 1px solid var(--line);
-        border-left: 3px solid var(--accent); color: var(--text); font-size: .9375rem; box-shadow: var(--shadow-1); }}
-    .fl-focus b {{ color: var(--accent); }}
-
-    /* Alertes */
-    .fl-alert-head {{ display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: var(--s1); }}
-    .fl-alert-title {{ font-weight: 600; color: var(--text); font-size: 1.0625rem; letter-spacing: -0.01em; line-height: 1.3; margin: 4px 0 6px; }}
-    .fl-alert-detail {{ color: var(--text-2); font-size: .875rem; line-height: 1.5; margin-bottom: var(--s2); }}
-    .fl-alert-act {{ font-size: .875rem; color: var(--text); background: var(--fill); border-radius: var(--r-sm); padding: 12px var(--s2); line-height: 1.45; }}
-    .fl-alert-act b {{ color: var(--accent); font-weight: 600; }}
-    /* CTA « Marquer comme fait » des alertes */
-    [class*="st-key-done_"] {{ margin-top: 4px; }}
-    [class*="st-key-done_"] button[kind] {{ min-height: 44px !important; border-radius: 999px !important; font-weight: 600 !important;
-        letter-spacing: -0.005em; color: var(--accent) !important; background: var(--accent-tint-2) !important;
-        border: 1px solid var(--accent-tint) !important; box-shadow: none !important;
-        transition: background 200ms var(--ease), color 200ms var(--ease), box-shadow 200ms var(--ease), transform 120ms var(--ease) !important; }}
-    [class*="st-key-done_"] button[kind]:hover {{ background: var(--accent) !important; color: #fff !important; border-color: var(--accent) !important;
-        box-shadow: 0 6px 16px rgba(67,97,238,0.28) !important; }}
-    [class*="st-key-done_"] button:hover * {{ color: #fff !important; }}
-    [class*="st-key-done_"] button:focus-visible {{ box-shadow: 0 0 0 3px var(--accent-tint) !important; }}
-    .fl-prio {{ display: inline-block; font-size: .75rem; font-weight: 600; padding: 4px 10px; border-radius: 999px; color: var(--c); background: var(--b); }}
-    div[data-testid="stVerticalBlockBorderWrapper"] {{ border-radius: var(--r-md) !important; border-color: var(--line) !important; background: var(--surface);
-        box-shadow: var(--shadow-1); transition: box-shadow 200ms var(--ease), transform 200ms var(--ease); }}
-    div[data-testid="stVerticalBlockBorderWrapper"]:has(.fl-alert-title):hover {{ box-shadow: var(--shadow-2); }}
+    .st-key-fl_chat {{ background: var(--surface) !important; border-radius: var(--r-card) !important; border: 1px solid var(--line) !important; padding: 20px 22px 12px !important; }}
+    .fl-chat-empty {{ font-size: .6875rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 8px; }}
+    [data-testid="stChatMessage"] {{ background: transparent; padding: 8px 0; }}
+    [data-testid="stChatInput"] {{ border-radius: var(--r-sm) !important; }}
+    [data-testid="stChatInput"] > div {{ border-radius: var(--r-sm) !important; border-color: var(--line) !important; background: var(--softer) !important; }}
+    .stPills button, [data-testid="stPills"] button, [data-testid="stButtonGroup"] button {{ border-radius: 999px !important; border-color: var(--line) !important;
+        font-weight: 500; transition: background-color 150ms ease, border-color 150ms ease; }}
+    [data-testid="stButtonGroup"] button[kind*="Active"], .stPills button[aria-checked="true"] {{ background: var(--soft) !important; border-color: var(--cta) !important; color: var(--cta) !important; }}
 
     /* GEO */
-    .fl-geo {{ border-radius: var(--r-md); padding: var(--s2) 20px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-1); }}
-    .fl-geo h4 {{ margin: 0 0 4px; font-size: 1.0625rem; font-weight: 600; color: var(--text); letter-spacing: -0.01em; }}
-    .fl-geo p {{ margin: 0; color: var(--text-2); font-size: .875rem; }}
+    .fl-geo {{ border-radius: var(--r-card); padding: 22px 24px; background: var(--surface); border: 1px solid var(--line); }}
+    .fl-geo h4 {{ margin: 0 0 4px; font-size: 1rem; font-weight: 700; color: var(--ink); letter-spacing: -0.01em; }}
+    .fl-geo p {{ margin: 0; color: var(--muted); font-size: .875rem; }}
 
-    /* Tableaux, graphiques, expanders */
-    div[data-testid="stDataFrame"] {{ border-radius: var(--r-md); overflow: hidden; border: 1px solid var(--line); }}
-    div[data-testid="stExpander"] details {{ border-radius: var(--r-md) !important; border-color: var(--line) !important; background: var(--surface); }}
+    /* Tableaux, graphiques, expanders, messages */
+    div[data-testid="stDataFrame"] {{ border-radius: var(--r-card); overflow: hidden; border: 1px solid var(--line); background: var(--surface); }}
+    div[data-testid="stPlotlyChart"] {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 20px 4px 12px; overflow: hidden; }}
+    div[data-testid="stExpander"] details {{ border-radius: var(--r-card) !important; border-color: var(--line) !important; background: var(--surface); }}
+    div[data-testid="stExpander"] summary {{ font-weight: 600; padding: 14px 20px; }}
+    .stMain div[data-testid="stExpanderDetails"] {{ padding: 4px 20px 20px; }}
+    div[data-testid="stPopoverBody"] {{ padding: 18px 20px !important; }}
+    /* Cadres (st.container(border=True)) : marge intérieure confortable */
+    .stMain div[data-testid="stVerticalBlock"]:has(> .stElementContainer .fl-alert-title) {{ padding: 22px 24px 20px !important;
+        border-radius: var(--r-card) !important; border-color: var(--line) !important; background: var(--surface); gap: 14px; transition: border-color 150ms ease; }}
+    .stMain div[data-testid="stVerticalBlock"]:has(> .stElementContainer .fl-alert-title):hover {{ border-color: #C9D3DF !important; }}
+    div[data-testid="stAlert"] > div {{ border-radius: var(--r-md) !important; }}
     div[role="radiogroup"] label p {{ font-size: .9375rem; }}
     hr {{ border-color: var(--line) !important; }}
 
-    /* Apparition douce du contenu (une seule fois, courte, sans rebond) */
-    .fl-head, .fl-hero, .fl-hero-panel, .fl-section {{ animation: fl-rise 360ms var(--ease) both; }}
-    @keyframes fl-rise {{ from {{ opacity: 0; transform: translateY(8px); }} to {{ opacity: 1; transform: none; }} }}
-
-    /* Accessibilité : moins d'animations, moins de transparence, plus de contraste */
-    @media (prefers-reduced-motion: reduce) {{
-        *, *::before, *::after {{ animation: none !important; transition-duration: 1ms !important; }}
-        .stButton button:active, div[data-testid="stPopover"] button:active {{ transform: none; }}
-    }}
-    @media (prefers-reduced-transparency: reduce) {{
-        header[data-testid="stHeader"], section[data-testid="stSidebar"], .st-key-fl_toolbar {{ backdrop-filter: none !important;
-            -webkit-backdrop-filter: none !important; background: var(--bg) !important; }}
-        section[data-testid="stSidebar"] {{ background: #F2F2F7 !important; }}
-    }}
-    @media (prefers-contrast: more) {{
-        :root {{ --line: rgba(0,0,0,0.24); --line-strong: rgba(0,0,0,0.4); --text-2: #3A3A3C; --text-3: #48484A; }}
-    }}
+    /* Accessibilité */
+    @media (prefers-reduced-motion: reduce) {{ *, *::before, *::after {{ animation: none !important; transition-duration: 1ms !important; }} }}
+    @media (prefers-contrast: more) {{ :root {{ --line: #9AA5B1; --muted: #3F3F3F; }} }}
     </style>""",
     unsafe_allow_html=True,
 )
@@ -620,17 +775,35 @@ def p_conversion(): page_conversion()
 def p_retention(): page_retention()
 def p_explorer(): page_explorer()
 def p_parametres(): page_parametres()
+def p_presse_sujets(): page_presse_sujets()
+def p_presse_positions(): page_presse_positions()
+def p_presse_communiques(): page_presse_communiques()
+def p_presse_linkedin(): page_presse_linkedin()
 
 
-nav = st.navigation([
-    st.Page(p_accueil, title="Vue d'ensemble", url_path="accueil", default=True, icon=":material/dashboard:"),
-    st.Page(p_visibilite, title="Visibilité", url_path="visibilite", icon=":material/visibility:"),
-    st.Page(p_interet, title="Intérêt", url_path="interet", icon=":material/ads_click:"),
-    st.Page(p_conversion, title="Conversion", url_path="conversion", icon=":material/how_to_reg:"),
-    st.Page(p_retention, title="Rétention", url_path="retention", icon=":material/payments:"),
-    st.Page(p_explorer, title="Explorer", url_path="explorer", icon=":material/query_stats:"),
-    st.Page(p_parametres, title="Paramétrages", url_path="parametrages", icon=":material/settings:"),
-], position="sidebar")
+PG_HOME = st.Page(p_accueil, title="Vue d'ensemble", url_path="accueil", default=True, icon=":material/home:")
+PG_SETTINGS = st.Page(p_parametres, title="Paramétrages", url_path="parametrages", icon=":material/settings:")
+# Structure du menu : un lien seul, ou une section (titre, pictogramme, sous-pages) qui se déplie.
+# Pour ajouter une section : ajouter un tuple ("Nom", ":material/xxx:", [st.Page(...), ...]) à la liste.
+MENU = [
+    PG_HOME,
+    ("Analytics Marketing", ":material/monitoring:", [
+        st.Page(p_visibilite, title="Visibilité", url_path="visibilite", icon=":material/visibility:"),
+        st.Page(p_interet, title="Intérêt", url_path="interet", icon=":material/ads_click:"),
+        st.Page(p_conversion, title="Conversion", url_path="conversion", icon=":material/how_to_reg:"),
+        st.Page(p_retention, title="Rétention", url_path="retention", icon=":material/payments:"),
+        st.Page(p_explorer, title="Explorer", url_path="explorer", icon=":material/query_stats:"),
+    ]),
+    ("Relations presse", ":material/campaign:", [
+        PG_PR_SUJETS := st.Page(p_presse_sujets, title="Sujets à traiter", url_path="presse-sujets", icon=":material/radar:"),
+        PG_PR_POSITIONS := st.Page(p_presse_positions, title="Prises de position", url_path="presse-positions", icon=":material/balance:"),
+        PG_PR_CP := st.Page(p_presse_communiques, title="Communiqués", url_path="presse-communiques", icon=":material/article:"),
+        PG_PR_LI := st.Page(p_presse_linkedin, title="LinkedIn", url_path="presse-linkedin", icon=":material/share:"),
+    ]),
+]
+ALL_PAGES = [x for item in MENU for x in (item[2] if isinstance(item, tuple) else [item])] + [PG_SETTINGS]
+# Menu dessiné à la main (comme l'app Appels) : sections dépliables, puis réglages et compte en bas
+nav = st.navigation(ALL_PAGES, position="hidden")
 
 # ------------------------------------------------------------------ barre de filtres (codes GA4 / Meta Ads)
 PRESETS = ["7 derniers jours", "14 derniers jours", "28 derniers jours", "30 derniers jours", "90 derniers jours",
@@ -669,34 +842,38 @@ days_n = (end - start).days + 1
 GRAN = ss["f_gran"] if ss["f_gran"] != "Auto" else ("Jour" if days_n <= 31 else "Semaine" if days_n <= 180 else "Mois")
 chosen = [f for f in FAMILIES if ss.get(f"ch_{f}", True)]
 
-bar = st.container(key="fl_toolbar").columns([3.8, 2.2, 1.7, 2.3], gap="small", vertical_alignment="bottom")
-with bar[0]:
-    st.markdown('<div class="fl-filterlabel">Période</div>', unsafe_allow_html=True)
-    cmp_lbl = f"{brand.day(pstart.date())} – {brand.day(pend.date(), pstart.year != end.year)}"
-    with st.popover(f"{fmt_period(start, end)}" + (f"  ·  vs {cmp_lbl}" if COMPARE_ON else ""), icon=":material/calendar_today:",
-                    width="stretch"):
-        c1_, c2_ = st.columns([1, 1.3])
-        c1_.radio("Plage de dates", PRESETS, key="f_preset", on_change=_preset_changed)
-        with c2_:
-            st.date_input("Dates personnalisées", key="f_custom", max_value=last_day, format="DD/MM/YYYY", on_change=_custom_changed)
-            st.selectbox("Comparer à", COMPARES, key="f_compare")
-            st.caption(f"Données disponibles jusqu'au {brand.day(last_day, True)} (collecte chaque nuit).")
-with bar[1]:
-    st.markdown('<div class="fl-filterlabel">Canaux</div>', unsafe_allow_html=True)
-    ch_label = "Tous les canaux" if len(chosen) == len(FAMILIES) else (
-        "Aucun canal" if not chosen else f"{len(chosen)} canaux sur {len(FAMILIES)}")
-    with st.popover(ch_label, icon=":material/filter_list:", width="stretch"):
-        b1, b2 = st.columns(2)
-        b1.button("Tout sélectionner", on_click=_all_channels, args=(True,), type="tertiary", width="stretch")
-        b2.button("Tout désélectionner", on_click=_all_channels, args=(False,), type="tertiary", width="stretch")
-        for f in FAMILIES:
-            st.checkbox(fam_label(f), key=f"ch_{f}")
-        st.caption("Les données sans canal (démos, comportement Clarity, facturation) restent toujours affichées.")
-with bar[2]:
-    st.markdown('<div class="fl-filterlabel">Afficher par</div>', unsafe_allow_html=True)
-    st.selectbox("Afficher par", GRANS, key="f_gran", label_visibility="collapsed",
-                 format_func=lambda g: "Automatique" if g == "Auto" else g,
-                 help="Automatique : par jour jusqu'à 31 jours, par semaine jusqu'à 6 mois, par mois au-delà.")
+HEAD = st.container()  # l'en-tête de page s'affiche au-dessus de la barre de filtres
+PRESS_PAGES = {"presse-sujets", "presse-positions", "presse-communiques", "presse-linkedin"}
+SHOW_FILTERS = nav.url_path not in PRESS_PAGES  # la barre période / canaux ne concerne que les pages marketing
+if SHOW_FILTERS:
+    bar = st.container(key="fl_toolbar").columns([3.8, 2.2, 1.7, 2.3], gap="small", vertical_alignment="bottom")
+    with bar[0]:
+        st.markdown('<div class="fl-filterlabel">Période</div>', unsafe_allow_html=True)
+        cmp_lbl = f"{brand.day(pstart.date())} – {brand.day(pend.date(), pstart.year != end.year)}"
+        with st.popover(f"{fmt_period(start, end)}" + (f"  ·  vs {cmp_lbl}" if COMPARE_ON else ""), icon=":material/calendar_today:",
+                        width="stretch"):
+            c1_, c2_ = st.columns([1, 1.3])
+            c1_.radio("Plage de dates", PRESETS, key="f_preset", on_change=_preset_changed)
+            with c2_:
+                st.date_input("Dates personnalisées", key="f_custom", max_value=last_day, format="DD/MM/YYYY", on_change=_custom_changed)
+                st.selectbox("Comparer à", COMPARES, key="f_compare")
+                st.caption(f"Données disponibles jusqu'au {brand.day(last_day, True)} (collecte chaque nuit).")
+    with bar[1]:
+        st.markdown('<div class="fl-filterlabel">Canaux</div>', unsafe_allow_html=True)
+        ch_label = "Tous les canaux" if len(chosen) == len(FAMILIES) else (
+            "Aucun canal" if not chosen else f"{len(chosen)} canaux sur {len(FAMILIES)}")
+        with st.popover(ch_label, icon=":material/filter_list:", width="stretch"):
+            b1, b2 = st.columns(2)
+            b1.button("Tout sélectionner", on_click=_all_channels, args=(True,), type="tertiary", width="stretch")
+            b2.button("Tout désélectionner", on_click=_all_channels, args=(False,), type="tertiary", width="stretch")
+            for f in FAMILIES:
+                st.checkbox(fam_label(f), key=f"ch_{f}")
+            st.caption("Les données sans canal (démos, comportement Clarity, facturation) restent toujours affichées.")
+    with bar[2]:
+        st.markdown('<div class="fl-filterlabel">Afficher par</div>', unsafe_allow_html=True)
+        st.selectbox("Afficher par", GRANS, key="f_gran", label_visibility="collapsed",
+                     format_func=lambda g: "Automatique" if g == "Auto" else g,
+                     help="Automatique : par jour jusqu'à 31 jours, par semaine jusqu'à 6 mois, par mois au-delà.")
 if not chosen:
     st.warning("Aucun canal sélectionné : tous les canaux sont affichés.", icon=":material/info:")
     chosen = FAMILIES
@@ -834,7 +1011,7 @@ def alert_card(a: dict, k: int):
 
 # ------------------------------------------------------------------ 1. Vue d'ensemble
 def page_accueil():
-    page_header("Vue d'ensemble", "Tunnel de conversion", f"Du {fmt_period(start, end)} · de la première vue au paiement.")
+    page_header("Vue d'ensemble", "Tunnel de conversion", "De la première vue au paiement : où le tunnel perd des prospects, et quoi faire.")
     fv = funnel_values()
     parts, attain = [], {}
     stages = obj_mod.STAGES
@@ -1029,7 +1206,7 @@ def geo_block(context: str):
             fig = go.Figure(go.Bar(x=sov.values, y=sov.index, orientation="h",
                                    marker_color=[C["cta"] if n == "FLUGIA" else "#C9D3DF" for n in sov.index],
                                    hovertemplate="%{y} : %{x:.0f} réponse(s)<extra></extra>"))
-            fig.update_layout(title=dict(text="Marques citées dans les réponses IA (dernière mesure)", font=dict(size=13, color="#3F3F3F"), x=0))
+            fig.update_layout(title=dict(text="Marques citées dans les réponses IA (dernière mesure)", font=dict(size=13, color="#0F0F0F", family=FONT), x=0, xref="container", xanchor="left", pad=dict(l=20)))
             st.plotly_chart(style(fig, 70 + 30 * len(sov), legend=False).update_xaxes(tickformat=",d", rangemode="tozero")
                             .update_yaxes(type="category", tickmode="linear", ticksuffix="  ").update_layout(hovermode="closest", margin=dict(t=36)),
                             width="stretch")
@@ -1039,7 +1216,7 @@ def geo_block(context: str):
                 empty("Pas encore de visite venant d'un assistant IA sur la période.")
             else:
                 fig = px.line(resample(ai), x="day", y="value", markers=True, color_discrete_sequence=["#7B61FF"])
-                fig.update_layout(title=dict(text="Évolution des visites venant des IA", font=dict(size=13, color="#3F3F3F"), x=0))
+                fig.update_layout(title=dict(text="Évolution des visites venant des IA", font=dict(size=13, color="#0F0F0F", family=FONT), x=0, xref="container", xanchor="left", pad=dict(l=20)))
                 st.plotly_chart(style(fig, 260, legend=False).update_layout(margin=dict(t=36)), width="stretch")
 
 
@@ -1331,7 +1508,7 @@ def page_retention():
             t = t.groupby(pd.Grouper(key="day", freq={"Jour": "D", "Semaine": "W-MON", "Mois": "MS"}.get(GRAN, "D")))["value"].last().reset_index()
             fig = px.area(t, x="day", y="value", color_discrete_sequence=[C["deep"]])
             fig.update_traces(fillcolor="rgba(19,52,203,0.08)")
-            fig.update_layout(title=dict(text="Revenu mensuel récurrent", font=dict(size=13, color="#3F3F3F"), x=0))
+            fig.update_layout(title=dict(text="Revenu mensuel récurrent", font=dict(size=13, color="#0F0F0F", family=FONT), x=0, xref="container", xanchor="left", pad=dict(l=20)))
             st.plotly_chart(style(fig, 300, money=True, legend=False).update_layout(margin=dict(t=36)), width="stretch")
 
     section("Conversion par canal", "Taux d'essais convertis en clients, par canal d'origine (essais terminés sur la période).")
@@ -1565,8 +1742,11 @@ def data_settings():
 
 
 def page_parametres():
-    page_header("Paramétrages", "Réglages du tableau de bord", "Objectifs mensuels, veille des annuaires et état de la collecte des données.")
-    t_obj, t_ann, t_data = st.tabs(["Objectifs", "Veille des annuaires", "Données et collecte"])
+    page_header("Paramétrages", "Réglages du tableau de bord", "Objectifs mensuels, veille des annuaires, relations presse et état de la collecte des données.")
+    t_obj, t_ann, t_pr, t_data = st.tabs(["Objectifs", "Veille des annuaires", "Relations presse", "Données et collecte"])
+    with t_pr:
+        SEC.update(n=0, flat=True)
+        presse_settings()
     with t_obj:
         SEC["flat"] = True
         objectives_settings()
@@ -1825,4 +2005,637 @@ def crunchbase_settings():
                          hide_index=True, width="stretch")
 
 
+# ------------------------------------------------------------------ Relations presse
+PR_STAGE = "Relations presse"
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def load_presse(db_url: str) -> dict:
+    from flugia_tracking import presse as pr
+    from flugia_tracking.db import DB
+
+    db = DB(db_url, read_only=True)
+    try:
+        subs = pr.load_subjects(db)
+        arts: dict[str, list] = {}
+        last = None
+        try:
+            for a in db.query("SELECT * FROM ui_presse_articles WHERE sujet_id IS NOT NULL AND sujet_id <> '-' ORDER BY publie_le DESC"):
+                arts.setdefault(a["sujet_id"], []).append(a)
+            last = db.query("SELECT MAX(collecte_le) AS d, COUNT(*) AS n FROM ui_presse_articles")[0]
+        except Exception:  # noqa: BLE001
+            db.conn.rollback()
+        return {"sujets": subs, "articles": arts, "params": pr.press_params(db), "last": last}
+    finally:
+        db.close()
+
+
+def presse_write(action) -> bool:
+    """Exécute action(db) avec l'utilisateur d'écriture, puis rafraîchit les données affichées."""
+    try:
+        db = _write_db()
+        try:
+            action(db)
+        finally:
+            db.close()
+        load_presse.clear()
+        return True
+    except Exception as e:  # noqa: BLE001
+        st.error(f"Enregistrement impossible ({type(e).__name__}). Vérifiez les droits d'écriture sur les tables ui_presse_* "
+                 "(voir Paramétrages › Relations presse).", icon=":material/error:")
+        return False
+
+
+def score_tone(score: float) -> tuple[str, str, str]:
+    """Couleur du score : (texte, fond, libellé)."""
+    if score >= 75:
+        return "#1334CB", "#E8ECFD", "Prioritaire"
+    if score >= 60:
+        return "#008CFC", "#E5F3FF", "Intéressant"
+    return "#6B7280", "#EEF2F7", "Secondaire"
+
+
+def last_watch_txt(data: dict) -> str:
+    last = (data.get("last") or {}).get("d")
+    if not last:
+        return "Aucune veille pour l'instant"
+    d = pd.to_datetime(last, utc=True).tz_convert("Europe/Brussels")
+    return f"Veille du {brand.day(d.date(), True)} à {d:%H:%M}"
+
+
+def presse_header(title: str, question: str, data: dict, cta: str = "sujets"):
+    subs = data["sujets"]
+    if cta == "sujets":
+        n = sum(1 for s in subs if s["statut"] == "nouveau" and s["score"] >= 60)
+        target = (PG_PR_SUJETS, f"{n} sujet{'s' if n > 1 else ''} à trier" if n else "Aucun sujet à trier", ":material/radar:")
+    elif cta == "positions":
+        n = sum(1 for s in subs if s["statut"] == "selectionne")
+        target = (PG_PR_POSITIONS, f"{n} position{'s' if n > 1 else ''} à choisir" if n else "Prises de position", ":material/balance:")
+    else:
+        n = sum(1 for s in subs if s["statut"] == "position")
+        target = (PG_PR_CP, f"{n} communiqué{'s' if n > 1 else ''} à rédiger" if n else "Communiqués", ":material/article:")
+    page_header(PR_STAGE, title, question, sup=last_watch_txt(data), cta=target)
+
+
+def chips(items, cls="fl-tag") -> str:
+    return "".join(f'<span class="{cls}">{esc(x)}</span>' for x in items if x)
+
+
+def subject_html(s: dict, arts: list, compact: bool = False, status: str | None = None) -> str:
+    d = s.get("details") or {}
+    fg, bg, lvl = score_tone(s["score"] or 0)
+    notes = d.get("notes") or {}
+    from flugia_tracking.presse import CRITERES
+
+    crit = "".join(
+        f'<div class="crit"><span>{esc(lbl)}</span><div class="bar"><i style="width:{100 * notes.get(k, 0) / 25:.0f}%"></i></div>'
+        f'<b>{notes.get(k, 0)}/25</b></div>' for k, (lbl, _h) in CRITERES.items())
+    if d.get("bonus_mots_cles"):
+        crit += f'<div class="crit bonus"><span>Mots-clés suivis</span><div class="bar"></div><b>+{d["bonus_mots_cles"]}</b></div>'
+    meta = chips([status], "fl-tag status") + chips([f"Sous {d.get('urgence')}" if d.get("urgence") else None, d.get("format")], "fl-tag strong") + \
+        chips([f"# {k}" for k in d.get("mots_cles") or []], "fl-tag kw")
+    srcs = sorted({a["source"] for a in arts})
+    src_txt = f"{len(arts)} article{'s' if len(arts) > 1 else ''} · " + ", ".join(srcs[:4]) + ("…" if len(srcs) > 4 else "")
+    body = "" if compact else (
+        f'<div class="grid"><div><div class="lbl">Angle pour la presse belge</div><p>{esc(d.get("angle_belge") or "—")}</p>'
+        f'<div class="lbl">La question qui divise</div><p class="q">{esc(d.get("question_debat") or "—")}</p>'
+        f'<div class="lbl">Médias à viser</div><div>{chips(d.get("medias_cibles") or [], "fl-tag media")}</div></div>'
+        f'<div class="crits"><div class="lbl">Détail de la note</div>{crit}</div></div>')
+    return (f'<div class="fl-subject"><div class="head"><div class="score" style="--fg:{fg};--bg:{bg}"><b>{s["score"]:.0f}</b><small>/100</small></div>'
+            f'<div class="t"><div class="meta"><span class="lvl" style="--fg:{fg};--bg:{bg}">{lvl}</span>{meta}</div>'
+            f'<h4>{esc(s["titre"])}</h4><p>{esc(s.get("resume") or "")}</p>'
+            + (f'<p class="q">{esc(d.get("question_debat"))}</p>' if compact and d.get("question_debat") else "")
+            + f'<div class="src">{esc(src_txt)}</div></div></div>{body}</div>')
+
+
+def sources_expander(arts: list, key: str):
+    if not arts:
+        return
+    with st.expander(f"Sources ({len(arts)})", icon=":material/link:"):
+        for a in arts[:15]:
+            when = brand.day(pd.to_datetime(a["publie_le"]).date(), True) if a.get("publie_le") else ""
+            st.markdown(f"[{esc(a['titre'])}]({a['url']})  \n<span class='fl-muted'>{esc(a['source'])}"
+                        f"{' · ' + esc(a['pays']) if a.get('pays') else ''}{' · ' + when if when else ''}</span>", unsafe_allow_html=True)
+
+
+def run_watch():
+    key = _anthropic_key()
+    if not key:
+        st.error("La clé ANTHROPIC_API_KEY manque dans les secrets de l'application : la notation des sujets en a besoin.", icon=":material/key:")
+        return
+    from flugia_tracking import presse as pr
+
+    with st.status("Veille en cours : lecture de la presse internationale…", expanded=True) as status:
+        out = {}
+
+        def action(db):
+            out.update(pr.run(db, api_key=key, log=status.write))
+
+        if presse_write(action):
+            status.update(label=f"Veille terminée : {out.get('nouveaux', 0)} nouveaux articles, {len(out.get('sujets', []))} sujets notés",
+                          state="complete", expanded=False)
+            if out.get("erreurs"):
+                st.caption("Sources indisponibles cette fois : " + ", ".join(out["erreurs"]))
+        else:
+            status.update(label="Veille interrompue", state="error")
+
+
+# ---------- page 1 : sujets à traiter
+def page_presse_sujets():
+    data = load_presse(DB_URL)
+    presse_header("Sujets à traiter", "Ce qui se dit sur l'IA dans le monde et mérite une prise de parole du CEO dans la presse belge.", data, "positions")
+    subs = data["sujets"]
+    week = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=7)
+    recent = [s for s in subs if pd.to_datetime(s["cree_le"], utc=True) >= week]
+    seuil = 75
+    kpi_cards(hero=True, hero_label="Veille presse · 7 derniers jours", items=[
+        {"titre": "Sujets détectés (7 jours)", "valeur": brand.num(len(recent), 0), "aide": f"{(data.get('last') or {}).get('n') or 0} articles analysés au total"},
+        {"titre": "Sujets prioritaires", "valeur": brand.num(sum(1 for s in recent if s["score"] >= seuil), 0), "aide": f"note de {seuil}/100 ou plus"},
+        {"titre": "Sujets sélectionnés", "valeur": brand.num(sum(1 for s in subs if s["statut"] in ("selectionne", "position", "communique")), 0),
+         "aide": "en cours de traitement"},
+        {"titre": "Communiqués rédigés", "valeur": brand.num(sum(1 for s in subs if s["statut"] == "communique"), 0), "aide": "prêts à envoyer"},
+    ])
+    with st.container(key="fl_pr_toolbar"):
+        c1, c2, c3 = st.columns([2.4, 1.6, 1.4], vertical_alignment="bottom", gap="medium")
+        view = c1.segmented_control("Afficher", ["À trier", "Sélectionnés", "Écartés", "Tous"], default="À trier", key="pr_view")
+        mini = c2.slider("Note minimale", 0, 100, 50, step=5, key="pr_min")
+        if c3.button("Lancer la veille maintenant", icon=":material/travel_explore:", type="primary", width="stretch",
+                     help="Lit les sources de presse, puis l'IA regroupe et note les nouveaux sujets (1 à 2 minutes)."):
+            run_watch()
+            st.rerun()
+    want = {"À trier": ("nouveau",), "Sélectionnés": ("selectionne", "position", "communique"), "Écartés": ("ecarte",),
+            "Tous": tuple(STATUS_ALL)}.get(view or "À trier", ("nouveau",))
+    shown = [s for s in subs if s["statut"] in want and (s["score"] or 0) >= mini]
+    section("Sujets classés par note", "Note sur 100 : actualité, intérêt pour la Belgique, potentiel de débat et légitimité de FLUGIA "
+                                         "(bonus si un mot-clé suivi apparaît). Sélectionnez ceux sur lesquels prendre la parole.")
+    if not subs:
+        empty("Aucun sujet pour l'instant. Lancez la veille (bouton ci-dessus) ou attendez la collecte de nuit.")
+        return
+    if not shown:
+        empty("Aucun sujet ne correspond à ces filtres.")
+    for s in shown:
+        arts = data["articles"].get(s["id"], [])
+        with st.container(border=True, key=f"pr_card_{s['id']}"):
+            st.markdown(subject_html(s, arts), unsafe_allow_html=True)
+            b1, b2, b3 = st.columns([1.3, 1, 3], vertical_alignment="center")
+            if s["statut"] == "nouveau":
+                if b1.button("Sélectionner", key=f"pr_sel_{s['id']}", icon=":material/check:", type="primary", width="stretch"):
+                    if presse_write(lambda db, sid=s["id"]: _pr().update_subject(db, sid, viewer(), statut="selectionne")):
+                        st.toast("Sujet sélectionné : proposez les positions dans « Prises de position ».", icon=":material/balance:")
+                        st.rerun()
+                if b2.button("Écarter", key=f"pr_rej_{s['id']}", type="tertiary", width="stretch"):
+                    if presse_write(lambda db, sid=s["id"]: _pr().update_subject(db, sid, viewer(), statut="ecarte")):
+                        st.rerun()
+            elif s["statut"] == "ecarte":
+                if b1.button("Remettre à trier", key=f"pr_back_{s['id']}", type="secondary", width="stretch"):
+                    if presse_write(lambda db, sid=s["id"]: _pr().update_subject(db, sid, viewer(), statut="nouveau")):
+                        st.rerun()
+            else:
+                b1.page_link(PG_PR_POSITIONS if s["statut"] == "selectionne" else PG_PR_CP,
+                             label="Choisir la position" if s["statut"] == "selectionne" else "Voir le communiqué",
+                             icon=":material/arrow_forward:")
+            with b3:
+                sources_expander(arts, s["id"])
+
+
+STATUS_ALL = ("nouveau", "selectionne", "ecarte", "position", "communique")
+
+
+def _pr():
+    from flugia_tracking import presse as pr
+
+    return pr
+
+
+# ---------- page 2 : prises de position
+def position_html(p_: dict, i: int, chosen: bool) -> str:
+    risk = {"faible": ("#0A7D1E", "#E7F6EA"), "modéré": ("#B87700", "#FFF4DC"), "élevé": ("#C62F30", "#FDEDED")}.get(p_.get("risque"), ("#6B7280", "#EEF2F7"))
+    args = "".join(f"<li>{esc(a)}</li>" for a in p_.get("arguments", []))
+    objs = "".join(f"<li>{esc(a)}</li>" for a in p_.get("contre_arguments", []))
+    return (f'<div class="fl-pos{" on" if chosen else ""}"><div class="top"><span class="n">Position {"AB"[i]}</span>'
+            f'<span class="fl-tag" style="color:{risk[0]};background:{risk[1]}">Risque {esc(p_.get("risque", "—"))}</span>'
+            f'{"<span class=chosen>✓ Position choisie</span>" if chosen else ""}</div>'
+            f'<h4>{esc(p_.get("etiquette", ""))}</h4><p class="these">{esc(p_.get("these", ""))}</p>'
+            f'<div class="quote">« {esc(p_.get("citation", "").strip("«» "))} »</div>'
+            f'<div class="lbl">Arguments</div><ul>{args}</ul>'
+            f'<div class="lbl">Ce que les journalistes objecteront</div><ul class="obj">{objs}</ul>'
+            f'<div class="lbl">Titre possible</div><p class="tp">{esc(p_.get("titre_presse", ""))}</p>'
+            f'<div class="lbl">Risque d\'image</div><p class="risk">{esc(p_.get("risque_note", ""))}</p>'
+            f'<div>{chips(p_.get("medias_cibles") or [], "fl-tag media")}</div></div>')
+
+
+def page_presse_positions():
+    data = load_presse(DB_URL)
+    presse_header("Prises de position", "Pour chaque sujet sélectionné, deux positions tranchées et opposées : choisissez celle que le CEO défendra.",
+                  data, "communiques")
+    todo = [s for s in data["sujets"] if s["statut"] in ("selectionne", "position", "communique")]
+    todo.sort(key=lambda s: ({"selectionne": 0, "position": 1, "communique": 2}[s["statut"]], -(s["score"] or 0)))
+    if not todo:
+        empty("Aucun sujet sélectionné. Commencez par « Sujets à traiter ».")
+        st.page_link(PG_PR_SUJETS, label="Aller aux sujets à traiter", icon=":material/arrow_forward:")
+        return
+    key = _anthropic_key()
+    for s in todo:
+        arts = data["articles"].get(s["id"], [])
+        with st.container(border=True, key=f"pp_card_{s['id']}"):
+            st.markdown(subject_html(s, arts, compact=True, status=STATUS_LABEL(s)), unsafe_allow_html=True)
+            pos = s.get("positions") or []
+            if not pos:
+                c1, c2 = st.columns([1.4, 3], vertical_alignment="center")
+                if c1.button("Proposer 2 positions", key=f"pp_gen_{s['id']}", icon=":material/auto_awesome:", type="primary", width="stretch",
+                             disabled=not key):
+                    with st.spinner("Analyse du sujet et rédaction de deux positions opposées…"):
+                        try:
+                            res = _pr().positions(s, arts, data["params"], api_key=key)
+                        except Exception as e:  # noqa: BLE001
+                            st.error(f"Proposition impossible ({type(e).__name__}). Réessayez dans un instant.")
+                            res = None
+                    if res and presse_write(lambda db, sid=s["id"]: _pr().update_subject(db, sid, viewer(), positions=res)):
+                        st.rerun()
+                c2.caption("L'IA analyse les sources et propose deux avis nettement opposés, défendables par le CEO, avec arguments, "
+                           "citation, objections attendues et risque d'image." if key else "Ajoutez ANTHROPIC_API_KEY aux secrets pour activer cette étape.")
+            else:
+                cols = st.columns(2, gap="medium")
+                for i, p_ in enumerate(pos[:2]):
+                    chosen = s.get("position_choisie") == i
+                    with cols[i]:
+                        st.markdown(position_html(p_, i, chosen), unsafe_allow_html=True)
+                        if not chosen and st.button(f"Défendre la position {'AB'[i]}", key=f"pp_pick_{s['id']}_{i}", icon=":material/check:",
+                                                    type="primary" if s.get("position_choisie") is None else "secondary", width="stretch"):
+                            if presse_write(lambda db, sid=s["id"], ii=i: _pr().update_subject(
+                                    db, sid, viewer(), position_choisie=ii, statut="position" if s["statut"] != "communique" else "communique")):
+                                st.toast("Position choisie : rédigez le communiqué.", icon=":material/article:")
+                                st.rerun()
+                r1, r2, r3 = st.columns([1.3, 1.3, 2.4], vertical_alignment="center")
+                if s.get("position_choisie") is not None:
+                    r1.page_link(PG_PR_CP, label="Rédiger le communiqué", icon=":material/arrow_forward:")
+                if r2.button("Proposer d'autres positions", key=f"pp_regen_{s['id']}", icon=":material/refresh:", type="tertiary", disabled=not key):
+                    with st.spinner("Nouvelles positions…"):
+                        try:
+                            res = _pr().positions(s, arts, data["params"], api_key=key)
+                        except Exception as e:  # noqa: BLE001
+                            st.error(f"Proposition impossible ({type(e).__name__}).")
+                            res = None
+                    if res and presse_write(lambda db, sid=s["id"]: _pr().update_subject(db, sid, viewer(), positions=res, position_choisie=None,
+                                                                                         statut="selectionne")):
+                        st.rerun()
+                if r3.button("Retirer ce sujet", key=f"pp_drop_{s['id']}", type="tertiary"):
+                    if presse_write(lambda db, sid=s["id"]: _pr().update_subject(db, sid, viewer(), statut="ecarte")):
+                        st.rerun()
+
+
+def STATUS_LABEL(s: dict) -> str:  # noqa: N802
+    return _pr().STATUTS.get(s["statut"], s["statut"])
+
+
+# ---------- page 3 : communiqués
+def cp_checks(cp: dict, p: dict) -> list[tuple[bool, str]]:
+    pr = _pr()
+    wc = pr.word_count(cp)
+    words = lambda t: len(re.findall(r"\w+(?:[-'’]\w+)*", t or ""))  # noqa: E731
+    chapo_w, title_w = words(cp.get("chapo")), words(cp.get("titre"))
+    return [
+        (wc <= pr.MAX_MOTS, f"Une page A4 : {wc} mots sur {pr.MAX_MOTS} maximum"),
+        (title_w <= 14 and not (cp.get("titre") or "").rstrip().endswith(("!", "?")), f"Titre informatif de {title_w} mots (14 maximum), sans « ! » ni « ? »"),
+        (35 <= chapo_w <= 80, f"Chapô de {chapo_w} mots (50 à 70 conseillés) avec qui, quoi, quand, où, pourquoi"),
+        (len(cp.get("paragraphes") or []) in (2, 3), f"Corps en pyramide inversée : {len(cp.get('paragraphes') or [])} paragraphes"),
+        (bool(cp.get("citation")), "Une citation du porte-parole qui porte la position"),
+        ((pr.flugia_mentions(cp) <= 1) if not cp.get("flugia") else (pr.flugia_mentions(cp) <= 3),
+         f"FLUGIA citée {pr.flugia_mentions(cp)} fois dans le texte" + (" (1 maximum : présentation du porte-parole)" if not cp.get("flugia")
+                                                                         else " (mise en avant activée : rester sobre)")),
+        (not pr.cp_unsourced(cp), "Chaque étude, article ou expert cité a sa source nommée" if not pr.cp_unsourced(cp) else
+         f"Source manquante : {len(pr.cp_unsourced(cp))} référence(s) vague(s) — « {pr.cp_unsourced(cp)[0][:90]}… »"),
+        (not p["presse.porte_parole"].startswith("["), "Nom du porte-parole renseigné (Paramétrages › Relations presse)"),
+        (bool(p.get("presse.contact_email") or p.get("presse.contact_tel")), "Contact presse renseigné (e-mail ou téléphone)"),
+        (True, "Date, lieu, « Pour diffusion immédiate », citation mise en évidence, coordonnées cliquables puis « À propos » ajoutés automatiquement"),
+    ]
+
+
+def page_presse_communiques():
+    data = load_presse(DB_URL)
+    presse_header("Communiqués de presse", "Rédaction automatique d'un communiqué d'une page A4, à relire, ajuster et envoyer aux rédactions.",
+                  data, "sujets")
+    ready = [s for s in data["sujets"] if s.get("position_choisie") is not None and s.get("positions")]
+    if not ready:
+        empty("Aucun sujet avec une position choisie. Choisissez d'abord une position dans « Prises de position ».")
+        st.page_link(PG_PR_POSITIONS, label="Aller aux prises de position", icon=":material/arrow_forward:")
+        return
+    ready.sort(key=lambda s: s.get("decide_le") or "", reverse=True)
+    p = data["params"]
+    key = _anthropic_key()
+    with st.container(key="fl_pr_toolbar"):
+        c1, c2, c3 = st.columns([2.8, 2.2, 1.4], vertical_alignment="bottom", gap="medium")
+        sid = c1.selectbox("Sujet", [s["id"] for s in ready], format_func=lambda i: next(s["titre"] for s in ready if s["id"] == i), key="cp_sujet")
+        lang = c2.segmented_control("Langue", list(_pr().LANGUES), format_func=lambda k: _pr().LANGUES[k], default="fr", key="cp_lang") or "fr"
+        s = next(x for x in ready if x["id"] == sid)
+        cps = s.get("communiques") or {}
+        exists = lang in cps
+        go = c3.button("Régénérer" if exists else "Rédiger le communiqué", icon=":material/refresh:" if exists else ":material/edit_note:",
+                       type="secondary" if exists else "primary", width="stretch", disabled=not key)
+        promo = st.toggle("Mettre en avant FLUGIA dans le contenu", value=bool(cps.get(lang, {}).get("flugia", False)), key=f"cp_promo_{sid}_{lang}",
+                          help="Désactivé (recommandé) : vous parlez en votre nom d'expert, FLUGIA n'apparaît que dans votre fonction et le bas "
+                               "de page présente votre parcours. Activé : une ou deux phrases sobres sur l'approche de FLUGIA en fin de texte, "
+                               "et « À propos de FLUGIA » en bas de page.")
+    pos = s["positions"][s["position_choisie"]]
+    arts = data["articles"].get(s["id"], [])
+    if go:
+        with st.spinner(f"Rédaction du communiqué ({_pr().LANGUES[lang].lower()})…"):
+            try:
+                cp = _pr().communique(s, pos, arts, p, lang, api_key=key, mettre_en_avant=promo)
+            except Exception as e:  # noqa: BLE001
+                st.error(f"Rédaction impossible ({type(e).__name__}). Réessayez dans un instant.")
+                cp = None
+        if cp and presse_write(lambda db: _pr().update_subject(db, s["id"], viewer(), communiques={**cps, lang: cp}, statut="communique")):
+            st.rerun()
+    st.markdown(f'<div class="fl-focus">Position défendue : <b>{esc(pos.get("etiquette", ""))}</b> — {esc(pos.get("these", ""))}</div>',
+                unsafe_allow_html=True)
+    if not exists:
+        empty("Choisissez la langue puis cliquez sur « Rédiger le communiqué ». Comptez une trentaine de secondes."
+              if key else "Ajoutez ANTHROPIC_API_KEY aux secrets de l'application pour rédiger les communiqués.")
+        return
+    cp = cps[lang]
+    if bool(cp.get("flugia", False)) != promo:
+        st.caption("Le réglage « Mettre en avant FLUGIA » a changé : cliquez sur « Régénérer » pour l'appliquer à ce communiqué.")
+    with st.container(key="fl_cp_validate"):
+        v1, v2 = st.columns([3, 1.4], vertical_alignment="center", gap="medium")
+        if cp.get("valide_le"):
+            when = pd.to_datetime(cp["valide_le"], utc=True).tz_convert("Europe/Brussels")
+            v1.markdown(f'<div class="fl-valid ok"><b>✓ Communiqué validé</b> le {esc(brand.day(when.date(), True))} à {when:%H:%M} — '
+                        f'prêt à envoyer et à décliner sur LinkedIn.</div>', unsafe_allow_html=True)
+            with v2:
+                st.page_link(PG_PR_LI, label="Créer le post LinkedIn", icon=":material/share:", width="stretch")
+                if st.button("Retirer la validation", key=f"cp_unval_{sid}_{lang}", type="tertiary", width="stretch"):
+                    if presse_write(lambda db: _pr().update_subject(db, s["id"], viewer(), communiques={**cps, lang: {**cp, "valide_le": None}})):
+                        st.rerun()
+        else:
+            v1.markdown('<div class="fl-valid"><b>À valider</b> — relisez, ajustez si besoin, puis validez : le post LinkedIn se crée à partir '
+                        'de la version validée.</div>', unsafe_allow_html=True)
+            if v2.button("Valider le communiqué", key=f"cp_val_{sid}_{lang}", icon=":material/verified:", type="primary", width="stretch"):
+                if presse_write(lambda db: _pr().update_subject(db, s["id"], viewer(), communiques={**cps, lang: {**cp, "valide_le": _pr().now_iso()}})):
+                    st.toast("Communiqué validé : créez maintenant le post LinkedIn.", icon=":material/share:")
+                    st.rerun()
+    left, right = st.columns([1.35, 1], gap="large")
+    with left:
+        section("Aperçu A4", "Mise en page prête à imprimer ou à enregistrer en PDF.", icon="description")
+        preview = _pr().to_html(cp, p).replace("</style>", " body{padding:14px 0;} .page{zoom:.74; box-shadow:0 1px 3px rgba(0,0,0,.08), 0 12px 32px -16px rgba(0,0,0,.18);}</style>", 1)
+        components.html(preview, height=900, scrolling=True)
+    with right:
+        section("Contrôle des règles", "Vérifications automatiques avant envoi.", icon="fact_check")
+        rows = "".join(f'<li class="{"ok" if ok else "ko"}"><span>{"✓" if ok else "!"}</span>{esc(t)}</li>' for ok, t in cp_checks(cp, p))
+        todo = "".join(f"<li>{esc(x)}</li>" for x in cp.get("a_verifier") or [])
+        st.markdown(f'<div class="fl-checks"><ul>{rows}</ul>' + (f'<div class="lbl">À vérifier avant envoi</div><ul class="todo">{todo}</ul>' if todo else "")
+                    + "</div>", unsafe_allow_html=True)
+        section("Télécharger", "Word pour retoucher, PDF ou page web pour joindre, texte pour le corps de l'e-mail.", icon="download")
+        slug = re.sub(r"[^a-z0-9]+", "-", cp.get("titre", "communique").lower())[:50].strip("-") or "communique"
+        d1, d2 = st.columns(2)
+        d1.download_button("Word (.docx)", _pr().to_docx(cp, p), f"communique-{slug}-{lang}.docx", icon=":material/description:", width="stretch",
+                           mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        d2.download_button("Page A4 (.html)", _pr().to_html(cp, p), f"communique-{slug}-{lang}.html", icon=":material/web:", width="stretch",
+                           mime="text/html", help="Ouvrir dans le navigateur puis Imprimer › Enregistrer en PDF.")
+        d3, d4 = st.columns(2)
+        d3.download_button("Texte (.txt)", _pr().to_text(cp, p), f"communique-{slug}-{lang}.txt", icon=":material/notes:", width="stretch")
+        pdf = pdf_bytes(json.dumps(cp, ensure_ascii=False, sort_keys=True), json.dumps(p, sort_keys=True))
+        if pdf:
+            d4.download_button("PDF", pdf, f"communique-{slug}-{lang}.pdf", icon=":material/picture_as_pdf:", width="stretch", mime="application/pdf")
+    section("Ajuster le texte", "Modifiez directement le communiqué : l'aperçu, le contrôle et les fichiers sont mis à jour à l'enregistrement.", icon="edit")
+    with st.form(key=f"cp_edit_{s['id']}_{lang}", border=True):
+        t = st.text_input("Titre", cp.get("titre", ""))
+        st_ = st.text_input("Sous-titre", cp.get("sous_titre", ""))
+        ch = st.text_area("Chapô", cp.get("chapo", ""), height=110)
+        paras = [st.text_area(f"Paragraphe {i + 1}", x, height=130, key=f"cp_p{i}_{s['id']}_{lang}") for i, x in enumerate(cp.get("paragraphes", []))]
+        q = st.text_area("Citation du porte-parole", _pr()._quote(cp), height=90)
+        if st.form_submit_button("Enregistrer les modifications", icon=":material/save:"):
+            new = {**cp, "titre": t, "sous_titre": st_, "chapo": ch, "paragraphes": [x for x in paras if x.strip()], "citation": q}
+            if presse_write(lambda db: _pr().update_subject(db, s["id"], viewer(), communiques={**cps, lang: new}, statut="communique")):
+                st.toast("Communiqué mis à jour.", icon=":material/check_circle:")
+                st.rerun()
+    sources_expander(arts, f"cp_{s['id']}")
+
+
+# ---------- page 4 : LinkedIn
+def li_preview_html(text: str, p: dict) -> str:
+    """Aperçu façon LinkedIn : le texte visible avant « … voir plus », puis la suite en gris."""
+    pr = _pr()
+    name = p["presse.porte_parole"]
+    initials = "".join(w[0] for w in name.split() if w[:1].isalpha() and w[0].isupper())[:2] or "PV"
+    cut = min(len(text), pr.LI_FOLD)
+    nl = [i for i in range(len(text)) if text[i] == "\n"]
+    if len(nl) >= 3 and nl[2] < cut:  # LinkedIn coupe aussi après 3 lignes
+        cut = nl[2]
+    vis, rest = text[:cut], text[cut:]
+    fmt = lambda t: esc(t).replace("\n", "<br>")  # noqa: E731
+    tags = lambda h: re.sub(r"(?<![&\w])(#\w+)", r'<span class="tag">\1</span>', h)  # noqa: E731  (« &#x27; » n'est pas un hashtag)
+    return (f'<div class="fl-li"><div class="who"><div class="av">{esc(initials)}</div><div><b>{esc(name)}</b>'
+            f'<span>{esc(p["presse.fonction"])}</span><small>Maintenant · 🌐</small></div></div>'
+            f'<div class="txt">{tags(fmt(vis))}<span class="more">… voir plus</span><span class="rest">{tags(fmt(rest))}</span></div>'
+            f'<div class="bar"><span>👍 J\'aime</span><span>💬 Commenter</span><span>🔁 Republier</span><span>✈️ Envoyer</span></div></div>')
+
+
+def page_presse_linkedin():
+    data = load_presse(DB_URL)
+    presse_header("Post LinkedIn", "À partir du communiqué validé, un post personnel qui respecte les codes de LinkedIn, prêt à publier.",
+                  data, "sujets")
+    p = data["params"]
+    ready = [(s, lang) for s in data["sujets"] for lang, cp in (s.get("communiques") or {}).items()
+             if lang in _pr().LANGUES and isinstance(cp, dict) and cp.get("valide_le")]
+    if not ready:
+        empty("Aucun communiqué validé. Validez d'abord un communiqué dans « Communiqués » : le post LinkedIn en découle.")
+        st.page_link(PG_PR_CP, label="Aller aux communiqués", icon=":material/arrow_forward:")
+        return
+    ready.sort(key=lambda x: (x[0]["communiques"][x[1]].get("valide_le") or ""), reverse=True)
+    opts = [f"{s['id']}|{lang}" for s, lang in ready]
+    label = {f"{s['id']}|{lang}": f"{s['titre']} ({_pr().LANGUES[lang]})" for s, lang in ready}
+    key = _anthropic_key()
+    with st.container(key="fl_pr_toolbar"):
+        c1, c2 = st.columns([3.6, 1.4], vertical_alignment="bottom", gap="medium")
+        pick = c1.selectbox("Communiqué validé", opts, format_func=label.get, key="li_pick")
+        sid, lang = pick.split("|")
+        s = next(x for x, _l in ready if x["id"] == sid)
+        cps = s["communiques"]
+        lis = cps.get("linkedin") or {}
+        li = lis.get(lang)
+        promo = st.toggle("Mettre en avant FLUGIA dans le post", value=bool((li or {}).get("flugia", False)), key=f"li_promo_{sid}_{lang}",
+                          help="Désactivé (recommandé) : le post parle du sujet et de votre avis ; votre titre de CEO FLUGIA s'affiche "
+                               "déjà sous votre nom. Activé : une mention naturelle de votre expérience chez FLUGIA.")
+        go = c2.button("Régénérer le post" if li else "Créer le post LinkedIn", icon=":material/refresh:" if li else ":material/auto_awesome:",
+                       type="secondary" if li else "primary", width="stretch", disabled=not key)
+    if go:
+        with st.spinner("Rédaction du post LinkedIn…"):
+            try:
+                new = _pr().linkedin(s, cps[lang], p, lang, mettre_en_avant=promo, api_key=key)
+            except Exception as e:  # noqa: BLE001
+                st.error(f"Rédaction impossible ({type(e).__name__}). Réessayez dans un instant.")
+                new = None
+        if new and presse_write(lambda db: _pr().update_subject(db, sid, viewer(), communiques={**cps, "linkedin": {**lis, lang: new}})):
+            st.rerun()
+    if not li:
+        empty("Cliquez sur « Créer le post LinkedIn » : accroche, texte, question finale, hashtags, premier commentaire et idée de visuel."
+              if key else "Ajoutez ANTHROPIC_API_KEY aux secrets de l'application pour créer le post.")
+        return
+    if bool(li.get("flugia", False)) != promo:
+        st.caption("Le réglage « Mettre en avant FLUGIA » a changé : cliquez sur « Régénérer le post » pour l'appliquer.")
+
+    def save(**changes):
+        upd = {**li, **changes}
+        if "texte" not in changes:
+            upd["texte"] = _pr().li_compose(upd)
+        return presse_write(lambda db: _pr().update_subject(db, sid, viewer(), communiques={**cps, "linkedin": {**lis, lang: upd}}))
+
+    text = li.get("texte") or _pr().li_compose(li)
+    left, right = st.columns([1.2, 1], gap="large")
+    with left:
+        section("Aperçu", "Tel qu'il apparaîtra dans le fil : la partie avant « … voir plus » est celle qui décide du clic.", icon="visibility")
+        st.markdown(li_preview_html(text, p), unsafe_allow_html=True)
+        section("Publier", "Copiez le texte ou ouvrez LinkedIn avec le post prérempli, puis ajoutez le visuel et le premier commentaire.",
+                icon="send")
+        b1, b2 = st.columns(2)
+        b1.link_button("Ouvrir LinkedIn (texte prérempli)", _pr().li_share_url(text), icon=":material/open_in_new:", width="stretch")
+        if li.get("publie_le"):
+            when = pd.to_datetime(li["publie_le"], utc=True).tz_convert("Europe/Brussels")
+            b2.markdown(f'<div class="fl-valid ok"><b>✓ Publié</b> le {esc(brand.day(when.date(), True))}</div>', unsafe_allow_html=True)
+        elif b2.button("Marquer comme publié", icon=":material/check_circle:", type="secondary", width="stretch", key=f"li_pub_{sid}_{lang}"):
+            if save(publie_le=_pr().now_iso(), texte=text):
+                st.rerun()
+        st.caption("Texte à copier (icône en haut à droite du bloc) :")
+        st.code(text, language=None, wrap_lines=True)
+        st.caption("Premier commentaire, à publier juste après le post :")
+        st.code(li.get("premier_commentaire", ""), language=None, wrap_lines=True)
+    with right:
+        section("Contrôle des codes LinkedIn", "Vérifications automatiques.", icon="fact_check")
+        checks = _pr().li_checks(text)
+        vague = _pr().unsourced_refs(text)
+        checks.append((not vague, "Chaque étude, article ou expert cité a sa source nommée" if not vague else
+                       f"Source manquante : « {vague[0][:90]}… »"))
+        n_fl = len(re.findall(r"flugia", text, re.I))
+        checks.append(((n_fl == 0) if not li.get("flugia") else (n_fl <= 2),
+                       f"FLUGIA citée {n_fl} fois" + (" (0 conseillé : votre titre s'affiche déjà)" if not li.get("flugia") else " (mise en avant : rester naturel)")))
+        rows = "".join(f'<li class="{"ok" if ok else "ko"}"><span>{"✓" if ok else "!"}</span>{esc(t)}</li>' for ok, t in checks)
+        st.markdown(f'<div class="fl-checks"><ul>{rows}</ul><div class="lbl">Meilleur moment</div>'
+                    f'<p class="fl-muted" style="margin:0">Du mardi au jeudi, entre 8 h et 10 h. Répondez aux commentaires dans la première heure : '
+                    f'c\'est elle qui décide de la portée du post.</p></div>', unsafe_allow_html=True)
+        section("Autres accroches", "La première ligne fait tout : testez une autre accroche en un clic.", icon="bolt")
+        for i, h in enumerate(li.get("accroches", [])):
+            on = h == li.get("accroche")
+            with st.container(border=True, key=f"li_hook_{i}"):
+                st.markdown(f'<div class="fl-hook{" on" if on else ""}">{"✓ " if on else ""}{esc(h)}</div>', unsafe_allow_html=True)
+                if not on and st.button("Utiliser cette accroche", key=f"li_use_{sid}_{lang}_{i}", type="tertiary"):
+                    if save(accroche=h):
+                        st.rerun()
+        section("Idée de visuel", "Un post avec image ou carrousel est davantage vu qu'un texte seul.", icon="image")
+        st.markdown(f'<div class="fl-checks"><p style="margin:0">{esc(li.get("visuel", ""))}</p></div>', unsafe_allow_html=True)
+    section("Ajuster le post", "Modifiez librement : l'aperçu et le contrôle se mettent à jour à l'enregistrement.", icon="edit")
+    with st.form(key=f"li_edit_{sid}_{lang}", border=True):
+        txt = st.text_area("Texte complet du post", text, height=380)
+        st.caption(f"{len(txt)} caractères · {_pr().LI_FOLD} visibles avant « voir plus » · limite {_pr().LI_MAX}")
+        com = st.text_input("Premier commentaire", li.get("premier_commentaire", ""))
+        if st.form_submit_button("Enregistrer le post", icon=":material/save:"):
+            if save(texte=txt, premier_commentaire=com):
+                st.toast("Post enregistré.", icon=":material/check_circle:")
+                st.rerun()
+
+
+@st.cache_data(show_spinner=False, max_entries=20)
+def pdf_bytes(cp_json: str, p_json: str) -> bytes | None:
+    return _pr().to_pdf(json.loads(cp_json), json.loads(p_json))
+
+
+# ---------- réglages
+def presse_settings():
+    data = load_presse(DB_URL)
+    p = data["params"]
+    from flugia_tracking import presse as pr
+
+    section("Porte-parole et contact presse", "Utilisés dans chaque communiqué : citation, coordonnées (cliquables) et « À propos ».", icon="badge")
+    with st.form("presse_params", border=True):
+        c1, c2, c3 = st.columns(3)
+        name = c1.text_input("Nom du porte-parole", "" if p["presse.porte_parole"].startswith("[") else p["presse.porte_parole"],
+                             placeholder="Prénom Nom")
+        role = c2.text_input("Fonction", p["presse.fonction"])
+        city = c3.text_input("Ville (lieu du communiqué)", p["presse.ville"])
+        st.markdown('<div class="fl-filterlabel" style="margin-top:8px">Contact presse (affiché en premier en bas du communiqué)</div>',
+                    unsafe_allow_html=True)
+        c4, c5, c6, c7 = st.columns(4)
+        cn = c4.text_input("Prénom et nom", p.get("presse.contact_nom", ""))
+        cf = c5.text_input("Fonction ", p.get("presse.contact_fonction", ""))
+        ce = c6.text_input("E-mail", p.get("presse.contact_email", ""))
+        ct = c7.text_input("Téléphone", p.get("presse.contact_tel", ""))
+        bio = st.text_area("À propos du porte-parole — français (bas de communiqué par défaut)", p["presse.bio"], height=100)
+        about = st.text_area("À propos de FLUGIA — français (remplace le précédent quand « Mettre en avant FLUGIA » est activé)",
+                             p["presse.a_propos"], height=100)
+        with st.expander("Versions néerlandaise et anglaise (communiqués NL / EN)"):
+            bio_nl = st.text_area("Over de woordvoerder — néerlandais", p.get("presse.bio_nl", ""), height=100)
+            bio_en = st.text_area("About the spokesperson — anglais", p.get("presse.bio_en", ""), height=100)
+            about_nl = st.text_area("Over FLUGIA — néerlandais", p.get("presse.a_propos_nl", ""), height=100)
+            about_en = st.text_area("About FLUGIA — anglais", p.get("presse.a_propos_en", ""), height=100)
+        cfg = pr.config()
+        kw = st.text_input("Mots-clés suivis (séparés par des virgules)", ", ".join(pr.watched_terms_from(p, cfg)),
+                           help="Un article qui contient l'un de ces mots donne un bonus de 5 points au sujet et le signale.")
+        if st.form_submit_button("Enregistrer", icon=":material/save:"):
+            vals = {"presse.porte_parole": name, "presse.fonction": role, "presse.ville": city, "presse.contact_nom": cn,
+                    "presse.contact_fonction": cf, "presse.contact_email": ce, "presse.contact_tel": ct, "presse.a_propos": about,
+                    "presse.a_propos_nl": about_nl, "presse.a_propos_en": about_en, "presse.bio": bio, "presse.bio_nl": bio_nl,
+                    "presse.bio_en": bio_en, "presse.mots_cles": kw}
+
+            def action(db):
+                for k_, v_ in vals.items():
+                    cb.set_param(db, k_, v_.strip() if v_ else None)
+
+            if presse_write(action):
+                st.toast("Réglages relations presse enregistrés.", icon=":material/check_circle:")
+                st.rerun()
+    section("Sources lues", "Modifiables dans tracking/config/presse.yaml (sans toucher au code).", icon="rss_feed")
+    cfg = pr.config()
+    st.markdown(
+        f'<div class="fl-checks"><ul>'
+        f'<li class="ok"><span>✓</span>GDELT (presse mondiale, plus de 100 langues) : {len(cfg.get("gdelt", {}).get("requetes", []))} recherches</li>'
+        f'<li class="ok"><span>✓</span>Google Actualités : {len(cfg.get("google_news", []))} recherches (Belgique, France, Europe, États-Unis, presse belge FR et NL)</li>'
+        f'<li class="ok"><span>✓</span>Flux de médias : {esc(", ".join(s["nom"] for s in cfg.get("rss", [])))}</li>'
+        f'<li class="ok"><span>✓</span>Alerte Slack / e-mail après la veille de nuit pour les nouveaux sujets notés {cfg.get("seuil_alerte", 70)}/100 ou plus</li>'
+        f'</ul></div>', unsafe_allow_html=True)
+    with st.expander("Droits de base de données (Supabase) pour cette section", icon=":material/database:"):
+        st.markdown("Si l'interface affiche « Enregistrement impossible », donnez à l'utilisateur de l'interface les droits d'écriture "
+                    "sur les deux tables créées par la collecte de nuit (éditeur SQL de Supabase) :")
+        st.code("GRANT SELECT, INSERT, UPDATE, DELETE ON ui_presse_articles, ui_presse_sujets TO <utilisateur_interface>;", language="sql")
+
+
+# ------------------------------------------------------------------ menu latéral
+def sidebar():
+    if not runs.empty:
+        last_runs = runs.sort_values("run_at").groupby("collector").tail(1)
+        ok_n, all_n = int((last_runs["status"] == "ok").sum()), len(last_runs)
+        last_run = pd.to_datetime(runs["run_at"].max(), utc=True)
+    else:
+        ok_n, all_n, last_run = 0, 0, None
+    who = viewer()
+    name = (who or "Équipe FLUGIA").split("@")[0].replace(".", " ").title() if who else "Équipe FLUGIA"
+    initials = "".join(p_[0] for p_ in name.split()[:2]).upper() or "F"
+    with st.sidebar:
+        st.markdown(f'<div class="fl-space">Marketing FLUGIA<small>Données au {esc(brand.day(last_day, True))}</small></div>',
+                    unsafe_allow_html=True)
+        for i_, item in enumerate(MENU):
+            if isinstance(item, tuple):  # section avec sous-menu, ouverte si la page affichée en fait partie
+                title_, icon_, pages_ = item
+                inside = any(pg.url_path == nav.url_path for pg in pages_)
+                with st.container(key=f"fl_group_{i_}"):
+                    with st.expander(title_, icon=icon_, expanded=inside or ss.get(f"menu_open_{i_}", True)):
+                        for j_, pg in enumerate(pages_):
+                            with st.container(key="fl_nav_on" if pg.url_path == nav.url_path else f"fl_nav_{i_}_{j_}"):
+                                st.page_link(pg)
+            else:
+                with st.container(key="fl_nav_on" if item.url_path == nav.url_path else f"fl_nav_{i_}"):
+                    st.page_link(item)
+        with st.container(key="fl_side_bottom"):
+            if all_n:
+                state = "à jour" if ok_n == all_n else f"{all_n - ok_n} en erreur"
+                when = brand.day(last_run.date(), True) if last_run is not None else "—"
+                st.markdown(f'<div class="fl-side-card"><div class="row"><span>Sources connectées</span><span>{ok_n}/{all_n}</span></div>'
+                            f'<div class="track"><i style="width:{100 * ok_n / all_n:.0f}%"></i></div>'
+                            f'<small>Collecte {esc(state)} · {esc(when)}</small></div>', unsafe_allow_html=True)
+            with st.container(key="fl_nav_on" if nav.url_path == PG_SETTINGS.url_path else "fl_nav_settings"):
+                st.page_link(PG_SETTINGS)
+            st.markdown(f'<div class="fl-user"><div class="av">{esc(initials)}</div><div class="who"><b>{esc(name)}</b>'
+                        f'<span>{esc(who or "Accès au tableau de bord")}</span></div></div>', unsafe_allow_html=True)
+
+
+sidebar()
 nav.run()

@@ -95,6 +95,32 @@ python -m pytest -q tests
 
 Les tests simulent les réponses de chaque API : ils tournent sans aucun accès.
 
+## Relations presse (veille IA et communiqués)
+
+Section « Relations presse » du Pilotage : repérer dans l'actualité mondiale de l'IA les sujets sur lesquels le CEO peut
+prendre la parole dans la presse belge, choisir une position tranchée, puis obtenir un communiqué de presse d'une page A4.
+
+1. **Veille** (chaque nuit, ou bouton « Lancer la veille maintenant ») : GDELT (presse mondiale, plus de 100 langues),
+   Google Actualités (Belgique FR/NL, France, Europe, États-Unis, ce que publie déjà la presse belge) et flux RSS de médias.
+   Les sources se règlent dans `config/presse.yaml`. Aucune clé n'est nécessaire pour la lecture.
+2. **Notation** : Claude regroupe les articles en sujets et les note sur 100 (actualité, intérêt pour la Belgique,
+   potentiel de débat, légitimité de FLUGIA, + 5 si un mot-clé suivi apparaît). Les nouveaux sujets notés au-dessus du seuil
+   (`seuil_alerte`, 70 par défaut) sont envoyés sur Slack / par e-mail.
+3. **Prises de position** : pour un sujet sélectionné, deux positions nettement opposées (thèse, arguments, citation,
+   objections attendues, risque d'image, médias à viser). On en choisit une.
+4. **Communiqué** : rédaction en français, néerlandais ou anglais, selon les règles du genre (titre informatif, chapô 5W,
+   pyramide inversée, une citation, « À propos », contact, ###, 350 mots maximum pour tenir sur une page A4), contrôle
+   automatique des règles, édition, téléchargement Word, PDF, page A4 (HTML) et texte. Le porte-parole s'exprime en son nom,
+   comme expert ; FLUGIA n'apparaît que dans sa fonction et dans « À propos », sauf si l'option « Mettre en avant FLUGIA » est activée.
+5. **LinkedIn** : une fois le communiqué validé, post personnel aux codes du réseau (accroche avant « voir plus », paragraphes
+   courts, question finale, 3 à 5 hashtags, lien en premier commentaire), 3 accroches au choix, idée de visuel, contrôle
+   automatique, bouton « Ouvrir LinkedIn » avec le texte prérempli.
+
+Réglages (Paramétrages › Relations presse) : nom du porte-parole, fonction, contact presse, « À propos », mots-clés suivis.
+Il faut la clé `ANTHROPIC_API_KEY` dans les secrets GitHub (veille de nuit) et dans ceux de l'application Streamlit
+(boutons de l'interface). Avec Postgres et un utilisateur restreint pour l'interface :
+`GRANT SELECT, INSERT, UPDATE, DELETE ON ui_presse_articles, ui_presse_sujets TO <utilisateur_interface>;`
+
 ## Interface de pilotage (consultation à la demande)
 
 `app_pilotage.py` est une application web (Streamlit) branchée en direct sur la base : vue d'ensemble, visibilité par canal,

@@ -1,0 +1,72 @@
+# Veille presse IA : sources lues chaque nuit (et à la demande depuis l'interface, page « Sujets à traiter »).
+# Ajoutez / retirez librement. Aucune clé n'est nécessaire pour ces sources ; seule la notation utilise Claude.
+
+# GDELT : base mondiale d'actualités (plus de 100 langues, mise à jour toutes les 15 minutes), gratuite.
+# Syntaxe : https://blog.gdeltproject.org/gdelt-doc-2-0-api-debuts/
+gdelt:
+  periode: 2d          # fenêtre de recherche à chaque passage
+  max_par_requete: 75
+  requetes:
+    - '("artificial intelligence" OR "generative AI" OR "AI agents" OR OpenAI OR Anthropic OR "Mistral AI") sourcelang:english'
+    - '("intelligence artificielle" OR "IA générative" OR "agents IA") sourcelang:french'
+    - '("kunstmatige intelligentie" OR "AI-agenten" OR "generatieve AI") sourcelang:dutch'
+    - '("künstliche Intelligenz" OR "KI-Agenten") sourcelang:german'
+    - '("AI Act" OR "AI regulation" OR "AI jobs" OR "AI layoffs" OR "AI copyright") sourcelang:english'
+
+# Google Actualités : recherches par langue et par pays (flux RSS publics).
+google_news:
+  - {q: "intelligence artificielle", hl: fr, gl: BE}
+  - {q: "kunstmatige intelligentie", hl: nl, gl: BE}
+  - {q: "intelligence artificielle PME", hl: fr, gl: FR}
+  - {q: "artificial intelligence Europe", hl: en, gl: GB}
+  - {q: "AI agents business", hl: en, gl: US}
+  - {q: "AI Act", hl: en, gl: IE}
+  - {q: "IA emploi", hl: fr, gl: FR}
+  # Ce que la presse belge publie déjà sur l'IA (pour repérer les débats en cours et les journalistes qui couvrent le sujet)
+  - {q: "(\"intelligence artificielle\" OR IA) (site:lesoir.be OR site:lecho.be OR site:rtbf.be OR site:lalibre.be OR site:trends.levif.be OR site:sudinfo.be)", hl: fr, gl: BE}
+  - {q: "(AI OR \"artificiële intelligentie\" OR \"kunstmatige intelligentie\") (site:tijd.be OR site:standaard.be OR site:vrt.be OR site:hln.be OR site:knack.be)", hl: nl, gl: BE}
+  - {q: "AI site:brusselstimes.com", hl: en, gl: BE}
+
+# Flux RSS de médias de référence (international, Europe, Belgique).
+rss:
+  - {nom: "TechCrunch (IA)", url: "https://techcrunch.com/category/artificial-intelligence/feed/", pays: US, langue: en}
+  - {nom: "The Verge (IA)", url: "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml", pays: US, langue: en}
+  - {nom: "MIT Technology Review (IA)", url: "https://www.technologyreview.com/topic/artificial-intelligence/feed", pays: US, langue: en}
+  - {nom: "Euractiv", url: "https://www.euractiv.com/feed/", pays: EU, langue: en}
+  - {nom: "Sifted", url: "https://sifted.eu/feed", pays: EU, langue: en}
+  - {nom: "Le Monde (Pixels)", url: "https://www.lemonde.fr/pixels/rss_full.xml", pays: FR, langue: fr}
+  - {nom: "Data News", url: "https://datanews.levif.be/feed/", pays: BE, langue: fr}
+
+# Médias belges proposés comme cibles (le modèle choisit les plus adaptés à chaque sujet).
+medias_belges:
+  - Le Soir
+  - La Libre Belgique
+  - L'Echo
+  - RTBF
+  - LN24
+  - Trends-Tendances
+  - Data News
+  - Sudinfo
+  - De Tijd
+  - De Standaard
+  - Het Laatste Nieuws
+  - VRT NWS
+  - Knack
+  - Bruzz
+  - The Brussels Times
+
+# Sujets sur lesquels FLUGIA est légitime pour s'exprimer (sert à la note « légitimité »).
+expertise:
+  - agents IA et « collaborateurs IA » en entreprise
+  - adoption de l'IA par les PME, indépendants et commerces locaux
+  - IA et emploi, productivité, transformation des métiers
+  - régulation européenne (AI Act, RGPD) et souveraineté numérique
+  - concurrence entre géants américains, chinois et acteurs européens
+  - confiance, supervision humaine et éthique de l'IA au travail
+
+# Mots-clés suivis : un article qui les contient donne une alerte et un bonus de note au sujet.
+# (modifiables aussi dans Paramétrages > Relations presse)
+mots_cles: ["FLUGIA", "Belgique", "België", "PME", "kmo", "AI Act", "agents IA"]
+
+# Note minimale pour qu'un nouveau sujet soit envoyé en alerte (Slack / e-mail) après la veille de nuit.
+seuil_alerte: 70
