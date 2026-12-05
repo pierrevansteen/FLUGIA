@@ -2632,8 +2632,6 @@ def sidebar():
     name = (who or "Équipe FLUGIA").split("@")[0].replace(".", " ").title() if who else "Équipe FLUGIA"
     initials = "".join(p_[0] for p_ in name.split()[:2]).upper() or "F"
     with st.sidebar:
-        st.markdown(f'<div class="fl-space">Marketing FLUGIA<small>Données au {esc(brand.day(last_day, True))}</small></div>',
-                    unsafe_allow_html=True)
         for i_, item in enumerate(MENU):
             if isinstance(item, tuple):  # section avec sous-menu, ouverte si la page affichée en fait partie
                 title_, icon_, pages_ = item
