@@ -519,6 +519,8 @@ def positions(sujet: dict, articles: list[dict], p: dict, client=None, api_key: 
         "humaine, RGPD, AI Act, souveraineté européenne) ;\n"
         "- un avis tranché, sans langue de bois, mais sans attaque personnelle, sans diffamation, sans dénigrer de concurrent nommé ;\n"
         "- appuyées uniquement sur des faits présents dans les sources ; aucun chiffre inventé ;\n"
+        "- toute référence précise (étude, rapport, sondage, article, expert…) est accompagnée de sa source nommée "
+        "(média, institution, auteur) ; jamais de « une étude montre » sans dire laquelle ;\n"
         "- ramener chaque fois l'enjeu à la Belgique (entreprises, emploi, PME, régulation européenne).\n"
         "Rédige en français."
     )
@@ -557,6 +559,10 @@ CP_RULES = """Règles strictes du communiqué de presse :
 6. Aucun superlatif non justifié, aucun jargon marketing, aucun anglicisme évitable, aucun emoji.
 7. Uniquement des faits présents dans les sources ; chaque chiffre est attribué à sa source dans le texte (« selon Reuters »). Rien d'inventé :
    si une information manque, ne pas la créer et la signaler dans a_verifier.
+   Toute référence précise (une étude, un rapport, un sondage, un article de presse, un expert, un chercheur…) mentionne
+   TOUJOURS sa source nommée : institution ou cabinet, média, auteur (« une étude de l'OCDE », « selon un article du Financial
+   Times », « d'après l'économiste X »). Si la source exacte n'apparaît pas dans les sources fournies, nommer le média qui la
+   rapporte (« une étude relayée par Reuters ») et l'ajouter à a_verifier. Jamais de « une étude montre » ou « des experts estiment » sans source.
 8. Ancrer le sujet en Belgique et en Europe (impact pour les entreprises, les PME, l'emploi, la régulation).
 9. Terminer le dernier paragraphe par une ouverture concrète (disponibilité de {nom} pour une interview, prochaine échéance), sans formule creuse.
 10. Le porte-parole s'exprime EN SON NOM, comme expert : à la première mention, « {nom}, {fonction} », puis simplement « {nom} ».
@@ -623,7 +629,8 @@ LI_RULES = """Codes de LinkedIn à respecter :
 6. Aucun lien dans le post (ils réduisent la portée) : le lien va dans le premier commentaire.
 7. 3 à 5 hashtags à la fin ; 0 à 3 émojis maximum, uniquement s'ils structurent ; pas de « 🚀 » ni de jargon creux.
 8. {flugia}
-9. Uniquement des faits présents dans le communiqué et les sources ; aucun chiffre inventé.
+9. Uniquement des faits présents dans le communiqué et les sources ; aucun chiffre inventé. Toute référence précise (étude,
+   rapport, sondage, article, expert) cite sa source nommée (« une étude relayée par Reuters », « selon l'OCDE »).
 10. Langue : {langue}."""
 LI_FLUGIA_OFF = ("Ne pas vendre FLUGIA : le post parle du sujet et de mon avis. FLUGIA n'est pas citée dans le texte (mon titre de CEO "
                  "s'affiche déjà sous mon nom).")
@@ -672,6 +679,35 @@ def li_checks(text: str) -> list[tuple[bool, str]]:
 def li_share_url(text: str) -> str:
     """Ouvre la fenêtre de publication LinkedIn avec le texte prérempli."""
     return "https://www.linkedin.com/feed/?shareActive=true&text=" + quote_plus(text)
+
+
+# Références vagues : « une étude », « un article », « des experts »… sans source nommée dans la même phrase
+_VAGUE = re.compile(
+    r"\b(?:une?|des|plusieurs|certains|certaines|de nombreux|de nombreuses|nombre d'|a|an|some|several|many|een|enkele|verschillende|veel)\s+"
+    r"(?:nouvel(?:le)?s?\s+|récente?s?\s+|recent\s+|new\s+|nieuwe?\s+)?"
+    r"(?:études?|enquêtes?|sondages?|rapports?|articles?|analyses?|recherches?|experts?|spécialistes?|chercheurs?|économistes?|observateurs?|"
+    r"stud(?:y|ies)|reports?|surveys?|research(?:ers)?|analysts?|economists?|studies|studie|onderzoek(?:en|ers)?|enquête|artikel(?:s|en)?|deskundigen)\b",
+    re.I)
+_SOURCED = re.compile(
+    r"(?:selon|d'après|d’après|publiée?s? par|relayée?s? par|réalisée?s? par|menée?s? par|commandée?s? par|signée?s? par|"
+    r"according to|published by|by|from|volgens|van|door|\bpar|"
+    r"\bd[eu']?\s?(?:l'|la |le )?)\s*(?:l'|la |le |les |the |de |het )?[A-ZÀ-Ý][\w&'’.-]+")
+
+
+def unsourced_refs(text: str) -> list[str]:
+    """Phrases qui citent une étude, un article, un expert… sans en nommer la source."""
+    out = []
+    for sent in re.split(r"(?<=[.!?»”])\s+", text or ""):
+        for m in _VAGUE.finditer(sent):
+            if not _SOURCED.search(sent[m.end():m.end() + 90]) and not _SOURCED.search(sent[max(0, m.start() - 60):m.start()]):
+                out.append(sent.strip())
+                break
+    return out
+
+
+def cp_unsourced(cp: dict) -> list[str]:
+    return unsourced_refs(" ".join([cp.get("titre", ""), cp.get("sous_titre", ""), cp.get("chapo", ""), cp.get("citation", ""),
+                                     *cp.get("paragraphes", [])]))
 
 
 def flugia_mentions(cp: dict) -> int:
@@ -1126,8 +1162,8 @@ DEMO_POSITIONS = [
 ]
 DEMO_CP = {
     "titre": "Agents IA : la pénurie de personnel menace davantage les PME belges que l'IA",
-    "sous_titre": "Pour Pierre van Steenberghe, l'étude annonçant la transformation d'un emploi de bureau sur quatre doit être lue à la lumière du manque de bras dans les petites entreprises.",
-    "chapo": "Une étude publiée cette semaine estime qu'un emploi de bureau sur quatre sera transformé par les agents IA d'ici 2028 en Europe. Pierre van Steenberghe, CEO FLUGIA, y voit d'abord une réponse au manque de personnel qui freine les PME belges, à condition que l'humain garde le contrôle.",
+    "sous_titre": "Pour Pierre van Steenberghe, l'étude relayée par Reuters, qui annonce la transformation d'un emploi de bureau sur quatre, doit être lue à la lumière du manque de bras dans les petites entreprises.",
+    "chapo": "Une étude relayée cette semaine par Reuters estime qu'un emploi de bureau sur quatre sera transformé par les agents IA d'ici 2028 en Europe. Pierre van Steenberghe, CEO FLUGIA, y voit d'abord une réponse au manque de personnel qui freine les PME belges, à condition que l'humain garde le contrôle.",
     "paragraphes": [
         "Selon le rapport, les fonctions administratives, la comptabilité et le service client seront les plus concernées. Les agents IA prendraient en charge des tâches répétitives comme la saisie, les relances ou les réponses aux demandes simples, plutôt que des métiers entiers.",
         "En Belgique, de nombreuses PME peinent à pourvoir leurs postes administratifs. Pour Pierre van Steenberghe, l'enjeu n'est donc pas de remplacer des salariés, mais de permettre à des équipes réduites de faire face à la charge de travail, à condition que chaque action de l'IA reste validée par une personne.",
@@ -1142,7 +1178,7 @@ DEMO_LI = {
     "accroches": ["Un emploi de bureau sur quatre va être transformé par l'IA d'ici 2028. Et pourtant, ce n'est pas ce qui m'inquiète pour nos PME.",
                   "On nous répète que l'IA va vider les bureaux. Dans les PME belges, le problème est exactement l'inverse.",
                   "Combien de postes administratifs sont vacants dans votre entreprise en ce moment ?"],
-    "corps": "Une étude publiée cette semaine chiffre l'impact des agents IA sur les métiers de bureau en Europe : saisie, relances, service client.\n\nLa réaction habituelle, c'est la peur.\nJe comprends. Mais je vois autre chose sur le terrain.\n\nLes PME que je rencontre ne cherchent pas à remplacer qui que ce soit.\nElles n'arrivent plus à recruter.\n\n→ Des dossiers qui s'accumulent\n→ Des clients qui attendent une réponse\n→ Des équipes réduites qui s'épuisent\n\nPour elles, l'IA n'est pas une menace. C'est une bouffée d'oxygène.\n\nÀ une condition, non négociable : chaque action de l'IA doit rester validée par une personne.\n\nLe vrai débat n'est donc pas « IA ou emplois ».\nC'est « comment former nos équipes à travailler avec elle ».",
+    "corps": "Une étude relayée cette semaine par Reuters chiffre l'impact des agents IA sur les métiers de bureau en Europe : saisie, relances, service client.\n\nLa réaction habituelle, c'est la peur.\nJe comprends. Mais je vois autre chose sur le terrain.\n\nLes PME que je rencontre ne cherchent pas à remplacer qui que ce soit.\nElles n'arrivent plus à recruter.\n\n→ Des dossiers qui s'accumulent\n→ Des clients qui attendent une réponse\n→ Des équipes réduites qui s'épuisent\n\nPour elles, l'IA n'est pas une menace. C'est une bouffée d'oxygène.\n\nÀ une condition, non négociable : chaque action de l'IA doit rester validée par une personne.\n\nLe vrai débat n'est donc pas « IA ou emplois ».\nC'est « comment former nos équipes à travailler avec elle ».",
     "question_finale": "Et vous, dans votre entreprise : l'IA vous fait plus peur qu'elle ne vous manque ?",
     "hashtags": ["IA", "PME", "Emploi", "Belgique", "FuturDuTravail"],
     "premier_commentaire": "L'étude dont je parle et mon communiqué complet : [lien à ajouter]",

@@ -130,3 +130,14 @@ def test_linkedin_post():
     assert all(ok for ok, _t in presse.li_checks(li["texte"]))
     assert not presse.li_checks(li["texte"] + "\n\nhttps://flugia.com")[3][0]  # lien interdit dans le post
     assert presse.li_share_url("a b").endswith("text=a+b")
+
+
+def test_unsourced_references_are_flagged():
+    assert presse.unsourced_refs("Une étude publiée cette semaine montre que l'IA progresse.")
+    assert presse.unsourced_refs("Des experts estiment que la bulle va éclater.")
+    assert not presse.unsourced_refs("Une étude de l'OCDE montre que l'IA progresse.")
+    assert not presse.unsourced_refs("Selon un article du Financial Times, l'IA progresse.")
+    assert not presse.unsourced_refs("Une étude relayée cette semaine par Reuters estime que l'IA progresse.")
+    assert not presse.unsourced_refs("Volgens een studie van de KU Leuven groeit AI.")
+    assert not presse.cp_unsourced(presse.DEMO_CP)
+    assert "TOUJOURS sa source nommée" in presse.CP_RULES

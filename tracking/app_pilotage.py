@@ -2303,6 +2303,8 @@ def cp_checks(cp: dict, p: dict) -> list[tuple[bool, str]]:
         ((pr.flugia_mentions(cp) <= 1) if not cp.get("flugia") else (pr.flugia_mentions(cp) <= 3),
          f"FLUGIA citée {pr.flugia_mentions(cp)} fois dans le texte" + (" (1 maximum : présentation du porte-parole)" if not cp.get("flugia")
                                                                          else " (mise en avant activée : rester sobre)")),
+        (not pr.cp_unsourced(cp), "Chaque étude, article ou expert cité a sa source nommée" if not pr.cp_unsourced(cp) else
+         f"Source manquante : {len(pr.cp_unsourced(cp))} référence(s) vague(s) — « {pr.cp_unsourced(cp)[0][:90]}… »"),
         (not p["presse.porte_parole"].startswith("["), "Nom du porte-parole renseigné (Paramétrages › Relations presse)"),
         (bool(p.get("presse.contact_email") or p.get("presse.contact_tel")), "Contact presse renseigné (e-mail ou téléphone)"),
         (True, "Date, lieu, « Pour diffusion immédiate », citation mise en évidence, coordonnées cliquables puis « À propos » ajoutés automatiquement"),
@@ -2501,6 +2503,9 @@ def page_presse_linkedin():
     with right:
         section("Contrôle des codes LinkedIn", "Vérifications automatiques.", icon="fact_check")
         checks = _pr().li_checks(text)
+        vague = _pr().unsourced_refs(text)
+        checks.append((not vague, "Chaque étude, article ou expert cité a sa source nommée" if not vague else
+                       f"Source manquante : « {vague[0][:90]}… »"))
         n_fl = len(re.findall(r"flugia", text, re.I))
         checks.append(((n_fl == 0) if not li.get("flugia") else (n_fl <= 2),
                        f"FLUGIA citée {n_fl} fois" + (" (0 conseillé : votre titre s'affiche déjà)" if not li.get("flugia") else " (mise en avant : rester naturel)")))
