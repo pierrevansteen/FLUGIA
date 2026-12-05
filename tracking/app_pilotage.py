@@ -379,6 +379,8 @@ def page_header(stage: str, title: str, question: str, sup: str | None = None, c
     left.markdown(f'<div class="fl-head"><div><div class="sup"><span class="fl-chip" style="--c:{color}">{esc(stage)}</span>'
                   f'{esc(sup if sup is not None else fmt_period(start, end))}</div><h1>{esc(title)}</h1><p>{esc(question)}</p></div></div>',
                   unsafe_allow_html=True)
+    if cta == "none":  # pas de bouton en haut à droite (pages Relations presse : barre d'étapes à la place)
+        return
     with right.container(key="fl_cta"):  # bouton phare en haut à droite : alertes à traiter -> Vue d'ensemble
         if cta:
             st.page_link(cta[0], label=cta[1], icon=cta[2], width="stretch")
@@ -718,6 +720,14 @@ st.markdown(
     .stMain div[data-testid="stVerticalBlock"][class*="st-key-li_hook_"] {{ padding: 14px 18px 12px !important; border-radius: var(--r-md) !important;
         border-color: var(--line) !important; background: var(--surface); gap: 4px; }}
     div[data-testid="stCode"] pre {{ border-radius: var(--r-md) !important; }}
+    .st-key-fl_pr_steps {{ margin: 0 0 8px; }}
+    .st-key-fl_pr_steps [data-testid="stPageLink"] a {{ background: var(--surface) !important; border: 1px solid var(--line); border-radius: var(--r-md) !important;
+        padding: 12px 16px !important; justify-content: center; transition: border-color 150ms ease, background-color 150ms ease; }}
+    .st-key-fl_pr_steps [data-testid="stPageLink"] a:hover {{ border-color: var(--cta); }}
+    .st-key-fl_pr_steps [data-testid="stPageLink"] a * {{ font-size: .875rem !important; font-weight: 600 !important; color: var(--ink-2) !important; }}
+    .st-key-fl_pr_steps [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {{ color: var(--good) !important; }}
+    .st-key-fl_pr_steps .st-key-fl_step_on [data-testid="stPageLink"] a {{ background: var(--cta) !important; border-color: var(--cta); }}
+    .st-key-fl_pr_steps .st-key-fl_step_on [data-testid="stPageLink"] a * {{ color: #fff !important; }}
     iframe {{ border-radius: var(--r-card); }}
 
     /* Assistant */
@@ -2063,18 +2073,30 @@ def last_watch_txt(data: dict) -> str:
     return f"Veille du {brand.day(d.date(), True)} à {d:%H:%M}"
 
 
-def presse_header(title: str, question: str, data: dict, cta: str = "sujets"):
-    subs = data["sujets"]
-    if cta == "sujets":
-        n = sum(1 for s in subs if s["statut"] == "nouveau" and s["score"] >= 60)
-        target = (PG_PR_SUJETS, f"{n} sujet{'s' if n > 1 else ''} à trier" if n else "Aucun sujet à trier", ":material/radar:")
-    elif cta == "positions":
-        n = sum(1 for s in subs if s["statut"] == "selectionne")
-        target = (PG_PR_POSITIONS, f"{n} position{'s' if n > 1 else ''} à choisir" if n else "Prises de position", ":material/balance:")
-    else:
-        n = sum(1 for s in subs if s["statut"] == "position")
-        target = (PG_PR_CP, f"{n} communiqué{'s' if n > 1 else ''} à rédiger" if n else "Communiqués", ":material/article:")
-    page_header(PR_STAGE, title, question, sup=last_watch_txt(data), cta=target)
+def presse_steps(subs: list[dict]) -> list[tuple]:
+    """Étapes du parcours Relations presse : (page, numéro, nom, nombre en attente, libellé du nombre)."""
+    cps = lambda s: s.get("communiques") or {}  # noqa: E731
+    langs = lambda s: [l for l in cps(s) if l in ("fr", "nl", "en")]  # noqa: E731
+    a_trier = sum(1 for s in subs if s["statut"] == "nouveau")
+    a_choisir = sum(1 for s in subs if s["statut"] == "selectionne")
+    a_rediger = sum(1 for s in subs if s["statut"] == "position" or
+                    (s["statut"] == "communique" and not any(cps(s)[l].get("valide_le") for l in langs(s))))
+    a_publier = sum(1 for s in subs for l in langs(s) if cps(s)[l].get("valide_le")
+                    and not ((cps(s).get("linkedin") or {}).get(l) or {}).get("publie_le"))
+    return [(PG_PR_SUJETS, 1, "Sujets", a_trier, "à trier"), (PG_PR_POSITIONS, 2, "Positions", a_choisir, "à choisir"),
+            (PG_PR_CP, 3, "Communiqués", a_rediger, "à rédiger ou valider"), (PG_PR_LI, 4, "LinkedIn", a_publier, "à publier")]
+
+
+def presse_header(title: str, question: str, data: dict, current: int):
+    """En-tête + barre d'étapes cliquable (1 Sujets → 2 Positions → 3 Communiqués → 4 LinkedIn) avec le travail en attente."""
+    page_header(PR_STAGE, title, question, sup=last_watch_txt(data), cta="none")
+    steps = presse_steps(data["sujets"])
+    with st.container(key="fl_pr_steps"):
+        cols = st.columns(len(steps), gap="small")
+        for col, (pg, n, name, count, what) in zip(cols, steps):
+            with col.container(key=f"fl_step_{'on' if n == current else n}"):
+                label = f"{n}. {name} · " + (f"{count} {what}" if count else "à jour")
+                st.page_link(pg, label=label, icon=":material/check_circle:" if not count and n != current else None, width="stretch")
 
 
 def chips(items, cls="fl-tag") -> str:
@@ -2143,7 +2165,7 @@ def run_watch():
 # ---------- page 1 : sujets à traiter
 def page_presse_sujets():
     data = load_presse(DB_URL)
-    presse_header("Sujets à traiter", "Ce qui se dit sur l'IA dans le monde et mérite une prise de parole du CEO dans la presse belge.", data, "positions")
+    presse_header("Sujets à traiter", "Ce qui se dit sur l'IA dans le monde et mérite une prise de parole du CEO dans la presse belge.", data, 1)
     subs = data["sujets"]
     week = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=7)
     recent = [s for s in subs if pd.to_datetime(s["cree_le"], utc=True) >= week]
@@ -2227,7 +2249,7 @@ def position_html(p_: dict, i: int, chosen: bool) -> str:
 def page_presse_positions():
     data = load_presse(DB_URL)
     presse_header("Prises de position", "Pour chaque sujet sélectionné, deux positions tranchées et opposées : choisissez celle que le CEO défendra.",
-                  data, "communiques")
+                  data, 2)
     todo = [s for s in data["sujets"] if s["statut"] in ("selectionne", "position", "communique")]
     todo.sort(key=lambda s: ({"selectionne": 0, "position": 1, "communique": 2}[s["statut"]], -(s["score"] or 0)))
     if not todo:
@@ -2314,7 +2336,7 @@ def cp_checks(cp: dict, p: dict) -> list[tuple[bool, str]]:
 def page_presse_communiques():
     data = load_presse(DB_URL)
     presse_header("Communiqués de presse", "Rédaction automatique d'un communiqué d'une page A4, à relire, ajuster et envoyer aux rédactions.",
-                  data, "sujets")
+                  data, 3)
     ready = [s for s in data["sujets"] if s.get("position_choisie") is not None and s.get("positions")]
     if not ready:
         empty("Aucun sujet avec une position choisie. Choisissez d'abord une position dans « Prises de position ».")
@@ -2434,7 +2456,7 @@ def li_preview_html(text: str, p: dict) -> str:
 def page_presse_linkedin():
     data = load_presse(DB_URL)
     presse_header("Post LinkedIn", "À partir du communiqué validé, un post personnel qui respecte les codes de LinkedIn, prêt à publier.",
-                  data, "sujets")
+                  data, 4)
     p = data["params"]
     ready = [(s, lang) for s in data["sujets"] for lang, cp in (s.get("communiques") or {}).items()
              if lang in _pr().LANGUES and isinstance(cp, dict) and cp.get("valide_le")]
