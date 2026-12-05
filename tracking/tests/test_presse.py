@@ -105,3 +105,26 @@ def test_alert_text_threshold():
     txt = presse.alert_text(sujets, 70)
     assert "Fort" in txt and "Faible" not in txt and "Ancien" not in txt
     assert presse.alert_text(sujets[1:2], 70) is None
+
+
+def test_press_release_not_promotional_by_default():
+    p = dict(presse.DEFAULT_PARAMS)
+    sujet = {"titre": "T", "resume": "R", "details": {}}
+    client = FakeClient(dict(presse.DEMO_CP))
+    cp = presse.communique(sujet, presse.DEMO_POSITIONS[0], [], p, "fr", client=client)
+    prompt = client.calls[0]["messages"][0]["content"]
+    assert "Ne pas faire la promotion de FLUGIA" in prompt and "Pierre van Steenberghe, CEO de FLUGIA" in prompt
+    assert cp["flugia"] is False and presse.flugia_mentions(presse.DEMO_CP) <= 1
+    client_on = FakeClient(dict(presse.DEMO_CP))
+    presse.communique(sujet, presse.DEMO_POSITIONS[0], [], p, "fr", client=client_on, mettre_en_avant=True)
+    assert "FLUGIA peut être évoquée" in client_on.calls[0]["messages"][0]["content"]
+
+
+def test_linkedin_post():
+    p = dict(presse.DEFAULT_PARAMS)
+    li = presse.linkedin({"titre": "T"}, presse.DEMO_CP, p, "fr", client=FakeClient(dict(presse.DEMO_LI)))
+    assert li["texte"].startswith(presse.DEMO_LI["accroches"][0]) and li["texte"].endswith("#FuturDuTravail")
+    checks = dict((t.split(" ")[0], ok) for ok, t in presse.li_checks(li["texte"]))
+    assert all(ok for ok, _t in presse.li_checks(li["texte"]))
+    assert not presse.li_checks(li["texte"] + "\n\nhttps://flugia.com")[3][0]  # lien interdit dans le post
+    assert presse.li_share_url("a b").endswith("text=a+b")

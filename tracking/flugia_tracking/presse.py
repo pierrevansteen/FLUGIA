@@ -80,9 +80,9 @@ LANGUES = {"fr": "Français", "nl": "Néerlandais", "en": "Anglais"}
 
 # Valeurs par défaut ; le nom du porte-parole et le contact presse se saisissent dans Paramétrages.
 DEFAULT_PARAMS = {
-    "presse.porte_parole": "[Nom du CEO]",
+    "presse.porte_parole": "Pierre van Steenberghe",
     "presse.fonction": "CEO de FLUGIA",
-    "presse.contact_nom": "",
+    "presse.contact_nom": "Pierre van Steenberghe",
     "presse.contact_email": "",
     "presse.contact_tel": "",
     "presse.ville": "Bruxelles",
@@ -304,6 +304,12 @@ FLUGIA = ("FLUGIA est une entreprise belge (Bruxelles) qui développe des « AI 
           "conformes au RGPD et à l'AI Act. Son CEO veut devenir une voix experte de l'IA dans la presse belge et européenne.")
 
 
+def speaker_context(p: dict) -> str:
+    return (f"Porte-parole : {p['presse.porte_parole']}, {p['presse.fonction']}. FLUGIA est une entreprise belge (Bruxelles) "
+            "de collaborateurs IA pour les PME. Il intervient dans les médias en son nom, comme expert de l'IA en Belgique et en "
+            "Europe ; l'objectif est d'être repris par les journalistes, pas de vendre FLUGIA.")
+
+
 # ------------------------------------------------------------------ 2. notation des sujets
 SCORE_TOOL = {
     "name": "enregistrer_sujets",
@@ -473,13 +479,15 @@ def sources_block(articles: list[dict], limit: int = 12) -> str:
 def positions(sujet: dict, articles: list[dict], p: dict, client=None, api_key: str | None = None) -> list[dict]:
     d = sujet.get("details") or {}
     prompt = (
-        f"{FLUGIA}\nPorte-parole : {p['presse.fonction']}.\n\n"
+        f"{speaker_context(p)}\n\n"
         f"SUJET : {sujet['titre']}\nRésumé : {sujet.get('resume')}\nAngle belge : {d.get('angle_belge')}\n"
         f"Question qui divise : {d.get('question_debat')}\n\nSources :\n{sources_block(articles)}\n\n"
-        "Propose DEUX positions que le CEO pourrait défendre publiquement. Règles :\n"
+        f"Propose DEUX positions que {p['presse.porte_parole']} pourrait défendre publiquement, en son nom, comme expert de l'IA. Règles :\n"
+        "- ce sont des avis d'expert sur un enjeu de société ou d'économie, pas de la promotion : ne pas parler des produits, "
+        "de l'offre ni des clients de FLUGIA (un journaliste ne reprend pas un discours commercial) ;\n"
         "- elles doivent être nettement opposées (si l'une dit oui, l'autre dit non ou « oui, mais pas comme ça ») : les contenus "
         "polarisants sont ceux que la presse reprend ;\n"
-        "- toutes deux crédibles pour le patron d'une entreprise belge d'IA pour PME, et cohérentes avec ses valeurs (supervision "
+        "- toutes deux crédibles pour un dirigeant belge du secteur de l'IA, et cohérentes avec ses valeurs (supervision "
         "humaine, RGPD, AI Act, souveraineté européenne) ;\n"
         "- un avis tranché, sans langue de bois, mais sans attaque personnelle, sans diffamation, sans dénigrer de concurrent nommé ;\n"
         "- appuyées uniquement sur des faits présents dans les sources ; aucun chiffre inventé ;\n"
@@ -522,27 +530,126 @@ CP_RULES = """Règles strictes du communiqué de presse :
 7. Uniquement des faits présents dans les sources ; chaque chiffre est attribué à sa source dans le texte (« selon Reuters »). Rien d'inventé :
    si une information manque, ne pas la créer et la signaler dans a_verifier.
 8. Ancrer le sujet en Belgique et en Europe (impact pour les entreprises, les PME, l'emploi, la régulation).
-9. Terminer le dernier paragraphe par une ouverture concrète (disponibilité du CEO pour interview, prochaine échéance), sans formule creuse.
-10. Dans le texte, désigner le porte-parole par sa fonction (« le CEO de FLUGIA ») : son nom est ajouté automatiquement sous la citation.
-11. Langue : {langue}. Respecter la typographie de la langue (en français : guillemets « », espace avant « : ; ? ! »)."""
+9. Terminer le dernier paragraphe par une ouverture concrète (disponibilité de {nom} pour une interview, prochaine échéance), sans formule creuse.
+10. Le porte-parole s'exprime EN SON NOM, comme expert : à la première mention, « {nom}, {fonction} », puis simplement « {nom} ».
+    Le sujet du communiqué est l'actualité et son avis, pas l'entreprise : le titre, le sous-titre et le chapô portent sur le fond.
+11. {flugia}
+12. Langue : {langue}. Respecter la typographie de la langue (en français : guillemets « », espace avant « : ; ? ! »)."""
+
+FLUGIA_OFF = ("Ne pas faire la promotion de FLUGIA : l'entreprise n'apparaît qu'une seule fois, dans la présentation du porte-parole "
+              "(« {nom}, {fonction} »). Aucune mention de produit, d'offre, de client, d'avantage commercial ni d'appel à l'action "
+              "commercial : un journaliste ne reprend pas un texte publicitaire.")
+FLUGIA_ON = ("FLUGIA peut être évoquée, avec sobriété : au plus une ou deux phrases, de préférence dans le dernier paragraphe, sur la "
+             "manière dont FLUGIA aborde concrètement le sujet (principe, approche, retour de terrain), jamais dans le titre, sans ton "
+             "publicitaire, sans superlatif ni appel à l'achat. Le texte doit rester d'abord une prise de position d'expert.")
 
 
-def communique(sujet: dict, position: dict, articles: list[dict], p: dict, langue: str = "fr", client=None, api_key: str | None = None) -> dict:
+def communique(sujet: dict, position: dict, articles: list[dict], p: dict, langue: str = "fr", client=None, api_key: str | None = None,
+               mettre_en_avant: bool = False) -> dict:
+    """mettre_en_avant=False (par défaut) : FLUGIA n'apparaît que dans la présentation du porte-parole et dans « À propos »."""
     d = sujet.get("details") or {}
+    names = {"nom": p["presse.porte_parole"], "fonction": p["presse.fonction"]}
     prompt = (
-        f"{FLUGIA}\nPorte-parole cité : {p['presse.fonction']}.\n\n"
+        f"{speaker_context(p)}\n\n"
         f"SUJET : {sujet['titre']}\nRésumé : {sujet.get('resume')}\nAngle belge : {d.get('angle_belge')}\n\n"
-        f"POSITION CHOISIE PAR LE CEO : {position['these']}\nArguments : {'; '.join(position.get('arguments', []))}\n"
+        f"POSITION CHOISIE PAR {names['nom'].upper()} : {position['these']}\nArguments : {'; '.join(position.get('arguments', []))}\n"
         f"Citation de départ (à retravailler si besoin) : {position.get('citation')}\n\n"
         f"Sources :\n{sources_block(articles)}\n\n"
-        + CP_RULES.format(max_mots=MAX_MOTS, langue=LANGUES.get(langue, "Français"))
+        + CP_RULES.format(max_mots=MAX_MOTS, langue=LANGUES.get(langue, "Français"),
+                          flugia=(FLUGIA_ON if mettre_en_avant else FLUGIA_OFF).format(**names), **names)
     )
     client = client or _client(api_key)
     cp = _tool_call(client, "Tu es attaché de presse senior en Belgique. Tu réponds uniquement via l'outil.", prompt, CP_TOOL, max_tokens=8000)
     cp["langue"] = langue
     cp["position"] = position.get("etiquette")
+    cp["flugia"] = mettre_en_avant
     cp["cree_le"] = now_iso()
     return cp
+
+
+# ------------------------------------------------------------------ 5. publication LinkedIn
+LI_MAX = 3000          # limite de LinkedIn
+LI_FOLD = 210          # caractères visibles avant « … voir plus » (environ 3 lignes sur ordinateur)
+LI_IDEAL = (900, 2000)
+
+LI_TOOL = {
+    "name": "rediger_post_linkedin",
+    "description": "Rédige un post LinkedIn personnel à partir du communiqué de presse validé.",
+    "input_schema": {"type": "object", "properties": {
+        "accroches": {"type": "array", "items": {"type": "string"}, "minItems": 3, "maxItems": 3,
+                      "description": "3 accroches différentes (constat choc, opinion tranchée, question/chiffre), 1 à 2 lignes, 150 caractères maximum chacune"},
+        "corps": {"type": "string", "description": "Suite du post après l'accroche (sans l'accroche ni les hashtags), paragraphes de 1 à 3 lignes séparés par une ligne vide"},
+        "question_finale": {"type": "string", "description": "Question ouverte qui invite à commenter (dernière ligne avant les hashtags)"},
+        "hashtags": {"type": "array", "items": {"type": "string"}, "minItems": 3, "maxItems": 5, "description": "Hashtags sans le #, pertinents et suivis"},
+        "premier_commentaire": {"type": "string", "description": "Premier commentaire à publier soi-même : source ou lien vers l'article / le communiqué (les liens dans le post réduisent sa portée)"},
+        "visuel": {"type": "string", "description": "Idée de visuel simple (citation en grand, carrousel de 3 à 5 pages, graphique…) avec le texte à mettre dessus"},
+    }, "required": ["accroches", "corps", "question_finale", "hashtags", "premier_commentaire", "visuel"]},
+}
+
+LI_RULES = """Codes de LinkedIn à respecter :
+1. Post personnel, à la première personne (« je »), au nom de {nom} : un avis d'expert assumé, pas un communiqué recopié.
+2. L'accroche (1re ligne) décide de tout : seuls ~{fold} caractères sont visibles avant « … voir plus ». Elle doit surprendre ou prendre position.
+3. Paragraphes très courts (1 à 3 lignes), une ligne vide entre chaque, rythme rapide ; listes à puces sobres (→ ou •) autorisées.
+4. Structure : accroche → fait d'actualité (avec sa source) → mon avis tranché et pourquoi → ce que cela change pour la Belgique / les entreprises → question ouverte.
+5. Longueur totale (accroche + corps + question + hashtags) : {ideal_min} à {ideal_max} caractères, jamais plus de {max}.
+6. Aucun lien dans le post (ils réduisent la portée) : le lien va dans le premier commentaire.
+7. 3 à 5 hashtags à la fin ; 0 à 3 émojis maximum, uniquement s'ils structurent ; pas de « 🚀 » ni de jargon creux.
+8. {flugia}
+9. Uniquement des faits présents dans le communiqué et les sources ; aucun chiffre inventé.
+10. Langue : {langue}."""
+LI_FLUGIA_OFF = ("Ne pas vendre FLUGIA : le post parle du sujet et de mon avis. FLUGIA n'est pas citée dans le texte (mon titre de CEO "
+                 "s'affiche déjà sous mon nom).")
+LI_FLUGIA_ON = ("Je peux évoquer FLUGIA une fois, naturellement, comme expérience de terrain (« chez FLUGIA, on voit que… »), "
+                "sans ton publicitaire ni appel à l'achat.")
+
+
+def linkedin(sujet: dict, cp: dict, p: dict, langue: str = "fr", mettre_en_avant: bool = False, client=None, api_key: str | None = None) -> dict:
+    names = {"nom": p["presse.porte_parole"], "fonction": p["presse.fonction"]}
+    prompt = (
+        f"{speaker_context(p)}\n\nSUJET : {sujet['titre']}\n\nCOMMUNIQUÉ VALIDÉ :\n{to_text(cp, p)}\n\n"
+        + LI_RULES.format(fold=LI_FOLD, ideal_min=LI_IDEAL[0], ideal_max=LI_IDEAL[1], max=LI_MAX, langue=LANGUES.get(langue, "Français"),
+                          flugia=LI_FLUGIA_ON if mettre_en_avant else LI_FLUGIA_OFF, **names)
+    )
+    client = client or _client(api_key)
+    li = _tool_call(client, "Tu es ghostwriter LinkedIn de dirigeants tech en Belgique. Tu réponds uniquement via l'outil.",
+                    prompt, LI_TOOL, max_tokens=6000)
+    li.update(accroche=li["accroches"][0], langue=langue, flugia=mettre_en_avant, cree_le=now_iso())
+    li["texte"] = li_compose(li)
+    return li
+
+
+def li_compose(li: dict) -> str:
+    tags = " ".join("#" + h.lstrip("#").replace(" ", "") for h in li.get("hashtags", []))
+    parts = [li.get("accroche", "").strip(), li.get("corps", "").strip(), li.get("question_finale", "").strip(), tags]
+    return "\n\n".join(x for x in parts if x)
+
+
+def li_checks(text: str) -> list[tuple[bool, str]]:
+    first = text.split("\n\n", 1)[0]
+    paras = [x for x in text.split("\n\n") if x.strip()]
+    tags = re.findall(r"(?<!\w)#\w+", text)
+    long_paras = [x for x in paras if len(x) > 320 and not x.lstrip().startswith(("→", "•", "-"))]
+    n = len(text)
+    return [
+        (n <= LI_MAX, f"{n} caractères (limite LinkedIn : {LI_MAX})"),
+        (LI_IDEAL[0] <= n <= LI_IDEAL[1], f"Longueur idéale : {LI_IDEAL[0]} à {LI_IDEAL[1]} caractères"),
+        (len(first) <= LI_FOLD, f"Accroche visible avant « voir plus » : {len(first)} caractères ({LI_FOLD} maximum)"),
+        (not re.search(r"https?://|www\.", text), "Aucun lien dans le post (à mettre en premier commentaire)"),
+        (3 <= len(tags) <= 5, f"{len(tags)} hashtags (3 à 5 conseillés)"),
+        (not long_paras, "Paragraphes courts (3 lignes maximum)"),
+        ("?" in (paras[-2] if len(paras) > 1 else text), "Question finale pour susciter les commentaires"),
+    ]
+
+
+def li_share_url(text: str) -> str:
+    """Ouvre la fenêtre de publication LinkedIn avec le texte prérempli."""
+    return "https://www.linkedin.com/feed/?shareActive=true&text=" + quote_plus(text)
+
+
+def flugia_mentions(cp: dict) -> int:
+    """Nombre de mentions de FLUGIA dans le contenu (hors en-tête, « À propos » et contact)."""
+    text = " ".join([cp.get("titre", ""), cp.get("sous_titre", ""), cp.get("chapo", ""), cp.get("citation", ""), *cp.get("paragraphes", [])])
+    return len(re.findall(r"flugia", text, re.I))
 
 
 def word_count(cp: dict) -> int:
@@ -839,18 +946,29 @@ DEMO_POSITIONS = [
      "medias_cibles": ["De Standaard", "RTBF", "L'Echo"]},
 ]
 DEMO_CP = {
-    "titre": "Agents IA et emploi : FLUGIA y voit une réponse à la pénurie de personnel",
-    "sous_titre": "Alors qu'une étude annonce la transformation d'un emploi de bureau sur quatre, la start-up bruxelloise estime que les PME belges ont d'abord un problème de recrutement.",
-    "chapo": "Une étude publiée cette semaine estime qu'un emploi de bureau sur quatre sera transformé par les agents IA d'ici 2028 en Europe. FLUGIA, entreprise bruxelloise qui développe des collaborateurs IA pour les PME, juge que cette évolution répond d'abord au manque de personnel qui freine les petites entreprises belges.",
+    "titre": "Agents IA : la pénurie de personnel menace davantage les PME belges que l'IA",
+    "sous_titre": "Pour Pierre van Steenberghe, l'étude annonçant la transformation d'un emploi de bureau sur quatre doit être lue à la lumière du manque de bras dans les petites entreprises.",
+    "chapo": "Une étude publiée cette semaine estime qu'un emploi de bureau sur quatre sera transformé par les agents IA d'ici 2028 en Europe. Pierre van Steenberghe, CEO de FLUGIA, y voit d'abord une réponse au manque de personnel qui freine les PME belges, à condition que l'humain garde le contrôle.",
     "paragraphes": [
-        "Selon le rapport, les fonctions administratives, la comptabilité et le service client seront les plus concernés. Les agents IA prendraient en charge des tâches répétitives comme la saisie, les relances ou les réponses aux demandes simples, plutôt que des métiers entiers.",
-        "En Belgique, de nombreuses PME peinent à pourvoir leurs postes administratifs. Pour FLUGIA, l'enjeu n'est pas de remplacer des salariés, mais de permettre aux équipes réduites de faire face à la charge de travail, à condition que chaque action de l'IA reste validée par un humain.",
-        "FLUGIA plaide pour un accompagnement des PME dans la formation de leurs équipes à ces outils. Son CEO se tient à la disposition des médias pour commenter l'étude et ses conséquences pour l'emploi en Belgique.",
+        "Selon le rapport, les fonctions administratives, la comptabilité et le service client seront les plus concernées. Les agents IA prendraient en charge des tâches répétitives comme la saisie, les relances ou les réponses aux demandes simples, plutôt que des métiers entiers.",
+        "En Belgique, de nombreuses PME peinent à pourvoir leurs postes administratifs. Pour Pierre van Steenberghe, l'enjeu n'est donc pas de remplacer des salariés, mais de permettre à des équipes réduites de faire face à la charge de travail, à condition que chaque action de l'IA reste validée par une personne.",
+        "Il plaide pour un accompagnement des PME dans la formation de leurs équipes à ces outils, plutôt que pour un frein à leur adoption. Pierre van Steenberghe se tient à la disposition des médias pour commenter l'étude et ses conséquences pour l'emploi en Belgique.",
     ],
     "citation": "Le vrai risque pour une PME belge, ce n'est pas l'IA qui prend des emplois, c'est de ne plus trouver personne pour faire le travail. Les agents IA sont une réponse à la pénurie, à condition de rester sous contrôle humain.",
     "intertitre_citation": 1,
     "a_verifier": ["Nom exact du cabinet et titre de l'étude citée", "Chiffre sur les postes administratifs vacants en Belgique (non cité faute de source)"],
-    "langue": "fr", "position": "Le contre-pied optimiste",
+    "langue": "fr", "position": "Le contre-pied optimiste", "flugia": False,
+}
+DEMO_LI = {
+    "accroches": ["Un emploi de bureau sur quatre va être transformé par l'IA d'ici 2028. Et pourtant, ce n'est pas ce qui m'inquiète pour nos PME.",
+                  "On nous répète que l'IA va vider les bureaux. Dans les PME belges, le problème est exactement l'inverse.",
+                  "Combien de postes administratifs sont vacants dans votre entreprise en ce moment ?"],
+    "corps": "Une étude publiée cette semaine chiffre l'impact des agents IA sur les métiers de bureau en Europe : saisie, relances, service client.\n\nLa réaction habituelle, c'est la peur.\nJe comprends. Mais je vois autre chose sur le terrain.\n\nLes PME que je rencontre ne cherchent pas à remplacer qui que ce soit.\nElles n'arrivent plus à recruter.\n\n→ Des dossiers qui s'accumulent\n→ Des clients qui attendent une réponse\n→ Des équipes réduites qui s'épuisent\n\nPour elles, l'IA n'est pas une menace. C'est une bouffée d'oxygène.\n\nÀ une condition, non négociable : chaque action de l'IA doit rester validée par une personne.\n\nLe vrai débat n'est donc pas « IA ou emplois ».\nC'est « comment former nos équipes à travailler avec elle ».",
+    "question_finale": "Et vous, dans votre entreprise : l'IA vous fait plus peur qu'elle ne vous manque ?",
+    "hashtags": ["IA", "PME", "Emploi", "Belgique", "FuturDuTravail"],
+    "premier_commentaire": "L'étude dont je parle et mon communiqué complet : [lien à ajouter]",
+    "visuel": "Citation en grand sur fond blanc : « Le vrai risque pour une PME belge, ce n'est pas l'IA qui prend des emplois, c'est de ne plus trouver personne pour faire le travail. » — avec votre photo et votre nom.",
+    "langue": "fr", "flugia": False,
 }
 
 
@@ -870,8 +988,11 @@ def seed_demo(db) -> None:
         db.execute("INSERT INTO ui_presse_sujets (id, cree_le, maj_le, titre, resume, score, details, statut) VALUES (?, ?, ?, ?, ?, ?, ?, 'nouveau')",
                    (sid, stamp, stamp, titre, resume, sc, json.dumps(details, ensure_ascii=False)))
         if i == 1:  # un sujet déjà traité de bout en bout : 2 positions, une choisie, un communiqué
+            li = {**DEMO_LI, "accroche": DEMO_LI["accroches"][0], "cree_le": stamp}
+            li["texte"] = li_compose(li)
+            cps = {"fr": {**DEMO_CP, "cree_le": stamp, "valide_le": stamp}, "linkedin": {"fr": li}}
             db.execute("UPDATE ui_presse_sujets SET statut = 'communique', positions = ?, position_choisie = 0, communiques = ?, decide_le = ? WHERE id = ?",
-                       (json.dumps(DEMO_POSITIONS, ensure_ascii=False), json.dumps({"fr": {**DEMO_CP, "cree_le": stamp}}, ensure_ascii=False), stamp, sid))
+                       (json.dumps(DEMO_POSITIONS, ensure_ascii=False), json.dumps(cps, ensure_ascii=False), stamp, sid))
         elif i == 0:
             db.execute("UPDATE ui_presse_sujets SET statut = 'selectionne', decide_le = ? WHERE id = ?", (stamp, sid))
         for j, (src, t, pays, lang) in enumerate(arts):

@@ -697,6 +697,27 @@ st.markdown(
     .fl-checks li.ko span {{ color: var(--warn); background: var(--warn-bg); }}
     .fl-checks .lbl {{ margin-top: 16px; }}
     .fl-checks ul.todo li {{ display: list-item; list-style: disc; margin-left: 18px; }}
+    .fl-valid {{ border-radius: var(--r-md); padding: 14px 18px; background: var(--warn-bg); color: var(--ink-2); font-size: .9rem; line-height: 1.5; }}
+    .fl-valid b {{ color: var(--warn); }}
+    .fl-valid.ok {{ background: var(--good-bg); }}
+    .fl-valid.ok b {{ color: var(--good); }}
+    .st-key-fl_cp_validate {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 16px 20px; }}
+    .fl-li {{ background: #fff; border: 1px solid var(--line); border-radius: var(--r-card); padding: 20px 22px 8px;
+        font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }}
+    .fl-li .who {{ display: flex; gap: 12px; align-items: center; margin-bottom: 14px; }}
+    .fl-li .av {{ width: 48px; height: 48px; border-radius: 50%; background: var(--grad); color: #fff; display: grid; place-items: center; font-weight: 700; }}
+    .fl-li .who b {{ display: block; font-size: .9375rem; color: rgba(0,0,0,.9); }}
+    .fl-li .who span, .fl-li .who small {{ display: block; font-size: .75rem; color: rgba(0,0,0,.6); line-height: 1.35; }}
+    .fl-li .txt {{ font-size: .875rem; line-height: 1.45; color: rgba(0,0,0,.9); margin-bottom: 14px; }}
+    .fl-li .tag {{ color: #0a66c2; font-weight: 600; }}
+    .fl-li .more {{ color: rgba(0,0,0,.6); font-weight: 600; margin-left: 2px; }}
+    .fl-li .rest {{ display: block; color: rgba(0,0,0,.42); border-top: 1px dashed var(--line); margin-top: 10px; padding-top: 10px; }}
+    .fl-li .bar {{ display: flex; justify-content: space-around; border-top: 1px solid #e8e8e8; padding: 8px 0 4px; font-size: .8125rem; font-weight: 600; color: rgba(0,0,0,.6); }}
+    .fl-hook {{ font-size: .9rem; line-height: 1.45; color: var(--ink-2); }}
+    .fl-hook.on {{ color: var(--cta); font-weight: 600; }}
+    .stMain div[data-testid="stVerticalBlock"][class*="st-key-li_hook_"] {{ padding: 14px 18px 12px !important; border-radius: var(--r-md) !important;
+        border-color: var(--line) !important; background: var(--surface); gap: 4px; }}
+    div[data-testid="stCode"] pre {{ border-radius: var(--r-md) !important; }}
     iframe {{ border-radius: var(--r-card); }}
 
     /* Assistant */
@@ -757,6 +778,7 @@ def p_parametres(): page_parametres()
 def p_presse_sujets(): page_presse_sujets()
 def p_presse_positions(): page_presse_positions()
 def p_presse_communiques(): page_presse_communiques()
+def p_presse_linkedin(): page_presse_linkedin()
 
 
 PG_HOME = st.Page(p_accueil, title="Vue d'ensemble", url_path="accueil", default=True, icon=":material/home:")
@@ -776,6 +798,7 @@ MENU = [
         PG_PR_SUJETS := st.Page(p_presse_sujets, title="Sujets à traiter", url_path="presse-sujets", icon=":material/radar:"),
         PG_PR_POSITIONS := st.Page(p_presse_positions, title="Prises de position", url_path="presse-positions", icon=":material/balance:"),
         PG_PR_CP := st.Page(p_presse_communiques, title="Communiqués", url_path="presse-communiques", icon=":material/article:"),
+        PG_PR_LI := st.Page(p_presse_linkedin, title="LinkedIn", url_path="presse-linkedin", icon=":material/share:"),
     ]),
 ]
 ALL_PAGES = [x for item in MENU for x in (item[2] if isinstance(item, tuple) else [item])] + [PG_SETTINGS]
@@ -820,7 +843,7 @@ GRAN = ss["f_gran"] if ss["f_gran"] != "Auto" else ("Jour" if days_n <= 31 else 
 chosen = [f for f in FAMILIES if ss.get(f"ch_{f}", True)]
 
 HEAD = st.container()  # l'en-tête de page s'affiche au-dessus de la barre de filtres
-PRESS_PAGES = {"presse-sujets", "presse-positions", "presse-communiques"}
+PRESS_PAGES = {"presse-sujets", "presse-positions", "presse-communiques", "presse-linkedin"}
 SHOW_FILTERS = nav.url_path not in PRESS_PAGES  # la barre période / canaux ne concerne que les pages marketing
 if SHOW_FILTERS:
     bar = st.container(key="fl_toolbar").columns([3.8, 2.2, 1.7, 2.3], gap="small", vertical_alignment="bottom")
@@ -2277,6 +2300,9 @@ def cp_checks(cp: dict, p: dict) -> list[tuple[bool, str]]:
         (35 <= chapo_w <= 80, f"Chapô de {chapo_w} mots (50 à 70 conseillés) avec qui, quoi, quand, où, pourquoi"),
         (len(cp.get("paragraphes") or []) in (2, 3), f"Corps en pyramide inversée : {len(cp.get('paragraphes') or [])} paragraphes"),
         (bool(cp.get("citation")), "Une citation du porte-parole qui porte la position"),
+        ((pr.flugia_mentions(cp) <= 1) if not cp.get("flugia") else (pr.flugia_mentions(cp) <= 3),
+         f"FLUGIA citée {pr.flugia_mentions(cp)} fois dans le texte" + (" (1 maximum : présentation du porte-parole)" if not cp.get("flugia")
+                                                                         else " (mise en avant activée : rester sobre)")),
         (not p["presse.porte_parole"].startswith("["), "Nom du porte-parole renseigné (Paramétrages › Relations presse)"),
         (bool(p.get("presse.contact_email") or p.get("presse.contact_tel")), "Contact presse renseigné (e-mail ou téléphone)"),
         (True, "Lieu et date, mention « Pour diffusion immédiate », « À propos » et fin (###) ajoutés automatiquement"),
@@ -2304,12 +2330,15 @@ def page_presse_communiques():
         exists = lang in cps
         go = c3.button("Régénérer" if exists else "Rédiger le communiqué", icon=":material/refresh:" if exists else ":material/edit_note:",
                        type="secondary" if exists else "primary", width="stretch", disabled=not key)
+        promo = st.toggle("Mettre en avant FLUGIA dans le contenu", value=bool(cps.get(lang, {}).get("flugia", False)), key=f"cp_promo_{sid}_{lang}",
+                          help="Désactivé (recommandé) : vous parlez en votre nom d'expert, FLUGIA n'apparaît que dans votre fonction et "
+                               "dans « À propos ». Activé : une ou deux phrases sobres sur l'approche de FLUGIA, en fin de texte.")
     pos = s["positions"][s["position_choisie"]]
     arts = data["articles"].get(s["id"], [])
     if go:
         with st.spinner(f"Rédaction du communiqué ({_pr().LANGUES[lang].lower()})…"):
             try:
-                cp = _pr().communique(s, pos, arts, p, lang, api_key=key)
+                cp = _pr().communique(s, pos, arts, p, lang, api_key=key, mettre_en_avant=promo)
             except Exception as e:  # noqa: BLE001
                 st.error(f"Rédaction impossible ({type(e).__name__}). Réessayez dans un instant.")
                 cp = None
@@ -2322,6 +2351,26 @@ def page_presse_communiques():
               if key else "Ajoutez ANTHROPIC_API_KEY aux secrets de l'application pour rédiger les communiqués.")
         return
     cp = cps[lang]
+    if bool(cp.get("flugia", False)) != promo:
+        st.caption("Le réglage « Mettre en avant FLUGIA » a changé : cliquez sur « Régénérer » pour l'appliquer à ce communiqué.")
+    with st.container(key="fl_cp_validate"):
+        v1, v2 = st.columns([3, 1.4], vertical_alignment="center", gap="medium")
+        if cp.get("valide_le"):
+            when = pd.to_datetime(cp["valide_le"], utc=True).tz_convert("Europe/Brussels")
+            v1.markdown(f'<div class="fl-valid ok"><b>✓ Communiqué validé</b> le {esc(brand.day(when.date(), True))} à {when:%H:%M} — '
+                        f'prêt à envoyer et à décliner sur LinkedIn.</div>', unsafe_allow_html=True)
+            with v2:
+                st.page_link(PG_PR_LI, label="Créer le post LinkedIn", icon=":material/share:", width="stretch")
+                if st.button("Retirer la validation", key=f"cp_unval_{sid}_{lang}", type="tertiary", width="stretch"):
+                    if presse_write(lambda db: _pr().update_subject(db, s["id"], viewer(), communiques={**cps, lang: {**cp, "valide_le": None}})):
+                        st.rerun()
+        else:
+            v1.markdown('<div class="fl-valid"><b>À valider</b> — relisez, ajustez si besoin, puis validez : le post LinkedIn se crée à partir '
+                        'de la version validée.</div>', unsafe_allow_html=True)
+            if v2.button("Valider le communiqué", key=f"cp_val_{sid}_{lang}", icon=":material/verified:", type="primary", width="stretch"):
+                if presse_write(lambda db: _pr().update_subject(db, s["id"], viewer(), communiques={**cps, lang: {**cp, "valide_le": _pr().now_iso()}})):
+                    st.toast("Communiqué validé : créez maintenant le post LinkedIn.", icon=":material/share:")
+                    st.rerun()
     left, right = st.columns([1.35, 1], gap="large")
     with left:
         section("Aperçu A4", "Mise en page prête à imprimer ou à enregistrer en PDF.", icon="description")
@@ -2358,6 +2407,125 @@ def page_presse_communiques():
                 st.toast("Communiqué mis à jour.", icon=":material/check_circle:")
                 st.rerun()
     sources_expander(arts, f"cp_{s['id']}")
+
+
+# ---------- page 4 : LinkedIn
+def li_preview_html(text: str, p: dict) -> str:
+    """Aperçu façon LinkedIn : le texte visible avant « … voir plus », puis la suite en gris."""
+    pr = _pr()
+    name = p["presse.porte_parole"]
+    initials = "".join(w[0] for w in name.split() if w[:1].isalpha() and w[0].isupper())[:2] or "PV"
+    cut = min(len(text), pr.LI_FOLD)
+    nl = [i for i in range(len(text)) if text[i] == "\n"]
+    if len(nl) >= 3 and nl[2] < cut:  # LinkedIn coupe aussi après 3 lignes
+        cut = nl[2]
+    vis, rest = text[:cut], text[cut:]
+    fmt = lambda t: esc(t).replace("\n", "<br>")  # noqa: E731
+    tags = lambda h: re.sub(r"(?<![&\w])(#\w+)", r'<span class="tag">\1</span>', h)  # noqa: E731  (« &#x27; » n'est pas un hashtag)
+    return (f'<div class="fl-li"><div class="who"><div class="av">{esc(initials)}</div><div><b>{esc(name)}</b>'
+            f'<span>{esc(p["presse.fonction"])}</span><small>Maintenant · 🌐</small></div></div>'
+            f'<div class="txt">{tags(fmt(vis))}<span class="more">… voir plus</span><span class="rest">{tags(fmt(rest))}</span></div>'
+            f'<div class="bar"><span>👍 J\'aime</span><span>💬 Commenter</span><span>🔁 Republier</span><span>✈️ Envoyer</span></div></div>')
+
+
+def page_presse_linkedin():
+    data = load_presse(DB_URL)
+    presse_header("Post LinkedIn", "À partir du communiqué validé, un post personnel qui respecte les codes de LinkedIn, prêt à publier.",
+                  data, "sujets")
+    p = data["params"]
+    ready = [(s, lang) for s in data["sujets"] for lang, cp in (s.get("communiques") or {}).items()
+             if lang in _pr().LANGUES and isinstance(cp, dict) and cp.get("valide_le")]
+    if not ready:
+        empty("Aucun communiqué validé. Validez d'abord un communiqué dans « Communiqués » : le post LinkedIn en découle.")
+        st.page_link(PG_PR_CP, label="Aller aux communiqués", icon=":material/arrow_forward:")
+        return
+    ready.sort(key=lambda x: (x[0]["communiques"][x[1]].get("valide_le") or ""), reverse=True)
+    opts = [f"{s['id']}|{lang}" for s, lang in ready]
+    label = {f"{s['id']}|{lang}": f"{s['titre']} ({_pr().LANGUES[lang]})" for s, lang in ready}
+    key = _anthropic_key()
+    with st.container(key="fl_pr_toolbar"):
+        c1, c2 = st.columns([3.6, 1.4], vertical_alignment="bottom", gap="medium")
+        pick = c1.selectbox("Communiqué validé", opts, format_func=label.get, key="li_pick")
+        sid, lang = pick.split("|")
+        s = next(x for x, _l in ready if x["id"] == sid)
+        cps = s["communiques"]
+        lis = cps.get("linkedin") or {}
+        li = lis.get(lang)
+        promo = st.toggle("Mettre en avant FLUGIA dans le post", value=bool((li or {}).get("flugia", False)), key=f"li_promo_{sid}_{lang}",
+                          help="Désactivé (recommandé) : le post parle du sujet et de votre avis ; votre titre de CEO de FLUGIA s'affiche "
+                               "déjà sous votre nom. Activé : une mention naturelle de votre expérience chez FLUGIA.")
+        go = c2.button("Régénérer le post" if li else "Créer le post LinkedIn", icon=":material/refresh:" if li else ":material/auto_awesome:",
+                       type="secondary" if li else "primary", width="stretch", disabled=not key)
+    if go:
+        with st.spinner("Rédaction du post LinkedIn…"):
+            try:
+                new = _pr().linkedin(s, cps[lang], p, lang, mettre_en_avant=promo, api_key=key)
+            except Exception as e:  # noqa: BLE001
+                st.error(f"Rédaction impossible ({type(e).__name__}). Réessayez dans un instant.")
+                new = None
+        if new and presse_write(lambda db: _pr().update_subject(db, sid, viewer(), communiques={**cps, "linkedin": {**lis, lang: new}})):
+            st.rerun()
+    if not li:
+        empty("Cliquez sur « Créer le post LinkedIn » : accroche, texte, question finale, hashtags, premier commentaire et idée de visuel."
+              if key else "Ajoutez ANTHROPIC_API_KEY aux secrets de l'application pour créer le post.")
+        return
+    if bool(li.get("flugia", False)) != promo:
+        st.caption("Le réglage « Mettre en avant FLUGIA » a changé : cliquez sur « Régénérer le post » pour l'appliquer.")
+
+    def save(**changes):
+        upd = {**li, **changes}
+        if "texte" not in changes:
+            upd["texte"] = _pr().li_compose(upd)
+        return presse_write(lambda db: _pr().update_subject(db, sid, viewer(), communiques={**cps, "linkedin": {**lis, lang: upd}}))
+
+    text = li.get("texte") or _pr().li_compose(li)
+    left, right = st.columns([1.2, 1], gap="large")
+    with left:
+        section("Aperçu", "Tel qu'il apparaîtra dans le fil : la partie avant « … voir plus » est celle qui décide du clic.", icon="visibility")
+        st.markdown(li_preview_html(text, p), unsafe_allow_html=True)
+        section("Publier", "Copiez le texte ou ouvrez LinkedIn avec le post prérempli, puis ajoutez le visuel et le premier commentaire.",
+                icon="send")
+        b1, b2 = st.columns(2)
+        b1.link_button("Ouvrir LinkedIn (texte prérempli)", _pr().li_share_url(text), icon=":material/open_in_new:", width="stretch")
+        if li.get("publie_le"):
+            when = pd.to_datetime(li["publie_le"], utc=True).tz_convert("Europe/Brussels")
+            b2.markdown(f'<div class="fl-valid ok"><b>✓ Publié</b> le {esc(brand.day(when.date(), True))}</div>', unsafe_allow_html=True)
+        elif b2.button("Marquer comme publié", icon=":material/check_circle:", type="secondary", width="stretch", key=f"li_pub_{sid}_{lang}"):
+            if save(publie_le=_pr().now_iso(), texte=text):
+                st.rerun()
+        st.caption("Texte à copier (icône en haut à droite du bloc) :")
+        st.code(text, language=None, wrap_lines=True)
+        st.caption("Premier commentaire, à publier juste après le post :")
+        st.code(li.get("premier_commentaire", ""), language=None, wrap_lines=True)
+    with right:
+        section("Contrôle des codes LinkedIn", "Vérifications automatiques.", icon="fact_check")
+        checks = _pr().li_checks(text)
+        n_fl = len(re.findall(r"flugia", text, re.I))
+        checks.append(((n_fl == 0) if not li.get("flugia") else (n_fl <= 2),
+                       f"FLUGIA citée {n_fl} fois" + (" (0 conseillé : votre titre s'affiche déjà)" if not li.get("flugia") else " (mise en avant : rester naturel)")))
+        rows = "".join(f'<li class="{"ok" if ok else "ko"}"><span>{"✓" if ok else "!"}</span>{esc(t)}</li>' for ok, t in checks)
+        st.markdown(f'<div class="fl-checks"><ul>{rows}</ul><div class="lbl">Meilleur moment</div>'
+                    f'<p class="fl-muted" style="margin:0">Du mardi au jeudi, entre 8 h et 10 h. Répondez aux commentaires dans la première heure : '
+                    f'c\'est elle qui décide de la portée du post.</p></div>', unsafe_allow_html=True)
+        section("Autres accroches", "La première ligne fait tout : testez une autre accroche en un clic.", icon="bolt")
+        for i, h in enumerate(li.get("accroches", [])):
+            on = h == li.get("accroche")
+            with st.container(border=True, key=f"li_hook_{i}"):
+                st.markdown(f'<div class="fl-hook{" on" if on else ""}">{"✓ " if on else ""}{esc(h)}</div>', unsafe_allow_html=True)
+                if not on and st.button("Utiliser cette accroche", key=f"li_use_{sid}_{lang}_{i}", type="tertiary"):
+                    if save(accroche=h):
+                        st.rerun()
+        section("Idée de visuel", "Un post avec image ou carrousel est davantage vu qu'un texte seul.", icon="image")
+        st.markdown(f'<div class="fl-checks"><p style="margin:0">{esc(li.get("visuel", ""))}</p></div>', unsafe_allow_html=True)
+    section("Ajuster le post", "Modifiez librement : l'aperçu et le contrôle se mettent à jour à l'enregistrement.", icon="edit")
+    with st.form(key=f"li_edit_{sid}_{lang}", border=True):
+        txt = st.text_area("Texte complet du post", text, height=380)
+        st.caption(f"{len(txt)} caractères · {_pr().LI_FOLD} visibles avant « voir plus » · limite {_pr().LI_MAX}")
+        com = st.text_input("Premier commentaire", li.get("premier_commentaire", ""))
+        if st.form_submit_button("Enregistrer le post", icon=":material/save:"):
+            if save(texte=txt, premier_commentaire=com):
+                st.toast("Post enregistré.", icon=":material/check_circle:")
+                st.rerun()
 
 
 @st.cache_data(show_spinner=False, max_entries=20)

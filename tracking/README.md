@@ -110,7 +110,11 @@ prendre la parole dans la presse belge, choisir une position tranchée, puis obt
    objections attendues, risque d'image, médias à viser). On en choisit une.
 4. **Communiqué** : rédaction en français, néerlandais ou anglais, selon les règles du genre (titre informatif, chapô 5W,
    pyramide inversée, une citation, « À propos », contact, ###, 350 mots maximum pour tenir sur une page A4), contrôle
-   automatique des règles, édition, téléchargement Word, PDF, page A4 (HTML) et texte.
+   automatique des règles, édition, téléchargement Word, PDF, page A4 (HTML) et texte. Le porte-parole s'exprime en son nom,
+   comme expert ; FLUGIA n'apparaît que dans sa fonction et dans « À propos », sauf si l'option « Mettre en avant FLUGIA » est activée.
+5. **LinkedIn** : une fois le communiqué validé, post personnel aux codes du réseau (accroche avant « voir plus », paragraphes
+   courts, question finale, 3 à 5 hashtags, lien en premier commentaire), 3 accroches au choix, idée de visuel, contrôle
+   automatique, bouton « Ouvrir LinkedIn » avec le texte prérempli.
 
 Réglages (Paramétrages › Relations presse) : nom du porte-parole, fonction, contact presse, « À propos », mots-clés suivis.
 Il faut la clé `ANTHROPIC_API_KEY` dans les secrets GitHub (veille de nuit) et dans ceux de l'application Streamlit
