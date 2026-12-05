@@ -734,6 +734,20 @@ st.markdown(
     .st-key-fl_pr_steps [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {{ color: var(--good) !important; }}
     .st-key-fl_pr_steps .st-key-fl_step_on [data-testid="stPageLink"] a {{ background: var(--cta) !important; border-color: var(--cta); }}
     .st-key-fl_pr_steps .st-key-fl_step_on [data-testid="stPageLink"] a * {{ color: #fff !important; }}
+    .fl-jr .who {{ display: flex; gap: 12px; align-items: center; }}
+    .fl-jr .av {{ flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--soft);
+        color: var(--cta); font-size: .8rem; font-weight: 700; }}
+    .fl-jr .who b {{ display: block; font-size: .95rem; color: var(--ink); }}
+    .fl-jr .who span {{ display: block; font-size: .8125rem; color: var(--muted); }}
+    .fl-jr .contact {{ margin-left: auto; font-size: .75rem; font-weight: 600; text-align: right; }}
+    .fl-jr .contact .ok {{ color: var(--good); }}
+    .fl-jr .contact .ko {{ color: var(--warn); background: var(--warn-bg); border-radius: 999px; padding: 3px 10px; white-space: nowrap; }}
+    .fl-jr .why {{ font-size: .8125rem; color: var(--ink-2); margin: 12px 0 4px; line-height: 1.45; }}
+    .fl-jr .art {{ font-size: .8125rem; color: var(--muted); margin: 6px 0 0; line-height: 1.45; }}
+    .fl-jr a, .fl-jr-links a {{ color: var(--cta); text-decoration: none; font-weight: 500; }}
+    .fl-jr-links {{ font-size: .875rem; color: var(--muted); padding-top: 10px; }}
+    .stMain div[data-testid="stVerticalBlock"][class*="st-key-jr_reco_"], .stMain div[data-testid="stVerticalBlock"][class*="st-key-jr_mail_"] {{
+        padding: 20px 22px 16px !important; border-radius: var(--r-card) !important; border-color: var(--line) !important; background: var(--surface); gap: 12px; }}
     iframe {{ border-radius: var(--r-card); }}
 
     /* Assistant */
@@ -795,6 +809,7 @@ def p_presse_sujets(): page_presse_sujets()
 def p_presse_positions(): page_presse_positions()
 def p_presse_communiques(): page_presse_communiques()
 def p_presse_linkedin(): page_presse_linkedin()
+def p_presse_journalistes(): page_presse_journalistes()
 
 
 PG_HOME = st.Page(p_accueil, title="Vue d'ensemble", url_path="accueil", default=True, icon=":material/home:")
@@ -814,6 +829,7 @@ MENU = [
         PG_PR_SUJETS := st.Page(p_presse_sujets, title="Sujets à traiter", url_path="presse-sujets", icon=":material/radar:"),
         PG_PR_POSITIONS := st.Page(p_presse_positions, title="Prises de position", url_path="presse-positions", icon=":material/balance:"),
         PG_PR_CP := st.Page(p_presse_communiques, title="Communiqués", url_path="presse-communiques", icon=":material/article:"),
+        PG_PR_J := st.Page(p_presse_journalistes, title="Journalistes", url_path="presse-journalistes", icon=":material/contact_mail:"),
         PG_PR_LI := st.Page(p_presse_linkedin, title="LinkedIn", url_path="presse-linkedin", icon=":material/share:"),
     ]),
 ]
@@ -859,7 +875,7 @@ GRAN = ss["f_gran"] if ss["f_gran"] != "Auto" else ("Jour" if days_n <= 31 else 
 chosen = [f for f in FAMILIES if ss.get(f"ch_{f}", True)]
 
 HEAD = st.container()  # l'en-tête de page s'affiche au-dessus de la barre de filtres
-PRESS_PAGES = {"presse-sujets", "presse-positions", "presse-communiques", "presse-linkedin"}
+PRESS_PAGES = {"presse-sujets", "presse-positions", "presse-communiques", "presse-journalistes", "presse-linkedin"}
 SHOW_FILTERS = nav.url_path not in PRESS_PAGES  # la barre période / canaux ne concerne que les pages marketing
 if SHOW_FILTERS:
     bar = st.container(key="fl_toolbar").columns([3.8, 2.2, 1.7, 2.3], gap="small", vertical_alignment="bottom")
@@ -2041,7 +2057,10 @@ def load_presse(db_url: str) -> dict:
             last = db.query("SELECT MAX(collecte_le) AS d, COUNT(*) AS n FROM ui_presse_articles")[0]
         except Exception:  # noqa: BLE001
             db.conn.rollback()
-        return {"sujets": subs, "articles": arts, "params": pr.press_params(db), "last": last}
+        from flugia_tracking import journalistes as jr
+
+        return {"sujets": subs, "articles": arts, "params": pr.press_params(db), "last": last,
+                "journalistes": jr.load(db), "contacts": jr.load_contacts(db)}
     finally:
         db.close()
 
@@ -2079,7 +2098,7 @@ def last_watch_txt(data: dict) -> str:
     return f"Veille du {brand.day(d.date(), True)} à {d:%H:%M}"
 
 
-def presse_steps(subs: list[dict]) -> list[tuple]:
+def presse_steps(subs: list[dict], contacts: list[dict] | None = None) -> list[tuple]:
     """Étapes du parcours Relations presse : (page, numéro, nom, nombre en attente, libellé du nombre)."""
     cps = lambda s: s.get("communiques") or {}  # noqa: E731
     langs = lambda s: [l for l in cps(s) if l in ("fr", "nl", "en")]  # noqa: E731
@@ -2089,20 +2108,24 @@ def presse_steps(subs: list[dict]) -> list[tuple]:
                     (s["statut"] == "communique" and not any(cps(s)[l].get("valide_le") for l in langs(s))))
     a_publier = sum(1 for s in subs for l in langs(s) if cps(s)[l].get("valide_le")
                     and not ((cps(s).get("linkedin") or {}).get(l) or {}).get("publie_le"))
+    sent = {(c["sujet_id"], c["langue"]) for c in contacts or [] if c["statut"] != "brouillon"}
+    a_envoyer = sum(1 for s in subs for l in langs(s) if cps(s)[l].get("valide_le") and (s["id"], l) not in sent)
     return [(PG_PR_SUJETS, 1, "Sujets", a_trier, "à trier"), (PG_PR_POSITIONS, 2, "Positions", a_choisir, "à choisir"),
-            (PG_PR_CP, 3, "Communiqués", a_rediger, "à rédiger ou valider"), (PG_PR_LI, 4, "LinkedIn", a_publier, "à publier")]
+            (PG_PR_CP, 3, "Communiqués", a_rediger, "à rédiger ou valider"), (PG_PR_J, 4, "Journalistes", a_envoyer, "à contacter"),
+            (PG_PR_LI, 5, "LinkedIn", a_publier, "à publier")]
 
 
 def presse_header(title: str, question: str, data: dict, current: int):
-    """En-tête + barre d'étapes cliquable (1 Sujets → 2 Positions → 3 Communiqués → 4 LinkedIn) avec le travail en attente."""
+    """En-tête + barre d'étapes cliquable (Sujets → Positions → Communiqués → Journalistes → LinkedIn) avec le travail en attente."""
     page_header(PR_STAGE, title, question, sup=last_watch_txt(data), cta="none")
-    steps = presse_steps(data["sujets"])
+    steps = presse_steps(data["sujets"], data.get("contacts") or [])
     with st.container(key="fl_pr_steps"):
         cols = st.columns(len(steps), gap="small")
         for col, (pg, n, name, count, what) in zip(cols, steps):
             with col.container(key=f"fl_step_{'on' if n == current else n}"):
-                label = f"{n}. {name} · " + (f"{count} {what}" if count else "à jour")
-                st.page_link(pg, label=label, icon=":material/check_circle:" if not count and n != current else None, width="stretch")
+                label = f"{n}. {name}" + (f" · {count}" if count else "")
+                st.page_link(pg, label=label, icon=":material/check_circle:" if not count and n != current else None, width="stretch",
+                             help=f"{count} {what}" if count else "À jour")
 
 
 def chips(items, cls="fl-tag") -> str:
@@ -2389,8 +2412,9 @@ def page_presse_communiques():
         if cp.get("valide_le"):
             when = pd.to_datetime(cp["valide_le"], utc=True).tz_convert("Europe/Brussels")
             v1.markdown(f'<div class="fl-valid ok"><b>✓ Communiqué validé</b> le {esc(brand.day(when.date(), True))} à {when:%H:%M} — '
-                        f'prêt à envoyer et à décliner sur LinkedIn.</div>', unsafe_allow_html=True)
+                        f'prêt à envoyer aux journalistes et à décliner sur LinkedIn.</div>', unsafe_allow_html=True)
             with v2:
+                st.page_link(PG_PR_J, label="Envoyer aux journalistes", icon=":material/contact_mail:", width="stretch")
                 st.page_link(PG_PR_LI, label="Créer le post LinkedIn", icon=":material/share:", width="stretch")
                 if st.button("Retirer la validation", key=f"cp_unval_{sid}_{lang}", type="tertiary", width="stretch"):
                     if presse_write(lambda db: _pr().update_subject(db, s["id"], viewer(), communiques={**cps, lang: {**cp, "valide_le": None}})):
@@ -2439,6 +2463,221 @@ def page_presse_communiques():
                 st.rerun()
     sources_expander(arts, f"cp_{s['id']}")
 
+# ---------- page : journalistes (fichier presse et envoi)
+def _jr():
+    from flugia_tracking import journalistes as jr
+
+    return jr
+
+
+def journalist_card_html(j: dict, show_reasons: bool = True) -> str:
+    art = j.get("article_proche") or ((j.get("articles") or [None])[0])
+    contact = (f'<span class="ok">✓ {esc(j["email"])}</span>' if j.get("email") else '<span class="ko">E-mail à compléter</span>')
+    reasons = " · ".join(esc(r) for r in (j.get("raisons") or [])) if show_reasons else ""
+    flag = {"BE": "Belgique", "FR": "France"}.get(j.get("pays") or "", j.get("pays") or "")
+    lang = {"fr": "FR", "nl": "NL", "en": "EN"}.get(j.get("langue") or "", "")
+    return (f'<div class="fl-jr"><div class="who"><div class="av">{esc("".join(w[0] for w in j["nom"].split()[:2]).upper())}</div>'
+            f'<div><b>{esc(j["nom"])}</b><span>{esc(j.get("media") or "Média ?")} · {esc(flag)}{" · " + lang if lang else ""}</span></div>'
+            f'<div class="contact">{contact}</div></div>'
+            + (f'<p class="why">{reasons}</p>' if reasons else "")
+            + (f'<p class="art">Dernier article : <a href="{esc(art["url"])}" target="_blank">{esc(art["titre"][:120])}</a>'
+               f'{" · " + esc(art.get("date") or "") if art.get("date") else ""}</p>' if art else "")
+            + "</div>")
+
+
+def page_presse_journalistes():
+    data = load_presse(DB_URL)
+    presse_header("Journalistes", "Les journalistes belges et français qui écrivent sur l'IA : à qui envoyer le communiqué, "
+                  "avec un e-mail personnalisé pour chacun.", data, 4)
+    p = data["params"]
+    jr = _jr()
+    journalists = data.get("journalistes") or []
+    contacts = data.get("contacts") or []
+    by_id = {j["id"]: j for j in journalists}
+    tab_send, tab_file, tab_follow = st.tabs(["Envoyer un communiqué", f"Fichier presse ({len(journalists)})", "Suivi des envois"])
+
+    # ----- 1. envoyer un communiqué validé
+    with tab_send:
+        ready = [(s, lang) for s in data["sujets"] for lang, cp in (s.get("communiques") or {}).items()
+                 if lang in _pr().LANGUES and isinstance(cp, dict) and cp.get("valide_le")]
+        if not ready:
+            empty("Aucun communiqué validé. Validez d'abord un communiqué dans « Communiqués » : vous choisirez ensuite ici à qui l'envoyer.")
+        elif not journalists:
+            empty("Le fichier presse est vide pour l'instant : il se remplit chaque nuit avec les journalistes qui écrivent sur l'IA. "
+                  "Vous pouvez aussi en ajouter dans l'onglet « Fichier presse ».")
+        else:
+            ready.sort(key=lambda x: (x[0]["communiques"][x[1]].get("valide_le") or ""), reverse=True)
+            opts = [f"{s['id']}|{lang}" for s, lang in ready]
+            label = {f"{s['id']}|{lang}": f"{s['titre']} ({_pr().LANGUES[lang]})" for s, lang in ready}
+            with st.container(key="fl_pr_toolbar"):
+                pick = st.selectbox("Communiqué validé à envoyer", opts, format_func=label.get, key="jr_pick")
+            sid, lang = pick.split("|")
+            s = next(x for x, _l in ready if x["id"] == sid)
+            cp = s["communiques"][lang]
+            mine = [c for c in contacts if c["sujet_id"] == sid and c["langue"] == lang]
+            done = {c["journaliste_id"] for c in mine}
+            section("Journalistes recommandés", "Classés selon les sujets qu'ils ont traités récemment, leur langue et les médias visés "
+                    "pour ce sujet. Cochez ceux à contacter (5 à 10 suffisent).", icon="person_search")
+            recos = [j for j in jr.recommend(s, cp, journalists, top=12) if j["id"] not in done]
+            chosen = []
+            cols = st.columns(2, gap="medium")
+            for i, j in enumerate(recos):
+                with cols[i % 2].container(border=True, key=f"jr_reco_{j['id']}"):
+                    st.markdown(journalist_card_html(j), unsafe_allow_html=True)
+                    if st.checkbox("Contacter", key=f"jr_pick_{sid}_{lang}_{j['id']}", value=i < 5):
+                        chosen.append(j)
+            key = _anthropic_key()
+            b1, b2 = st.columns([1.6, 3], vertical_alignment="center")
+            if b1.button(f"Préparer {len(chosen)} e-mail{'s' if len(chosen) > 1 else ''} personnalisé{'s' if len(chosen) > 1 else ''}",
+                         icon=":material/auto_awesome:", type="primary", width="stretch", disabled=not (key and chosen)):
+                with st.spinner("Rédaction d'un e-mail personnalisé pour chaque journaliste…"):
+                    try:
+                        mails = jr.pitches(s, cp, chosen, p, api_key=key)
+                    except Exception as e:  # noqa: BLE001
+                        st.error(f"Rédaction impossible ({type(e).__name__}). Réessayez dans un instant.")
+                        mails = []
+                if mails and presse_write(lambda db: jr.save_contacts(db, sid, lang, mails)):
+                    st.toast(f"{len(mails)} e-mail(s) prêts : relisez-les puis envoyez-les ci-dessous.", icon=":material/mail:")
+                    st.rerun()
+            b2.caption("Chaque e-mail cite un article récent du journaliste, résume l'actualité et votre avis en deux phrases, "
+                       "et propose une interview. Vous relisez et envoyez vous-même depuis votre messagerie.")
+
+            drafts = [c for c in mine if c["statut"] == "brouillon"]
+            if drafts:
+                section("E-mails à envoyer", "Ouvrez chaque e-mail dans Gmail (ou votre messagerie), joignez le communiqué en PDF, "
+                        "envoyez, puis cliquez sur « Envoyé ».", icon="outgoing_mail")
+                slug = re.sub(r"[^a-z0-9]+", "-", cp.get("titre", "communique").lower())[:50].strip("-") or "communique"
+                pdf = pdf_bytes(json.dumps(cp, ensure_ascii=False, sort_keys=True), json.dumps(p, sort_keys=True))
+                if pdf:
+                    st.download_button("Télécharger le communiqué (PDF) à joindre", pdf, f"communique-{slug}-{lang}.pdf",
+                                       icon=":material/picture_as_pdf:", mime="application/pdf")
+                else:
+                    st.download_button("Télécharger le communiqué (Word) à joindre", _pr().to_docx(cp, p), f"communique-{slug}-{lang}.docx",
+                                       icon=":material/description:",
+                                       mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+                for c in drafts:
+                    j = by_id.get(c["journaliste_id"], {"nom": "?", "id": c["journaliste_id"]})
+                    with st.container(border=True, key=f"jr_mail_{c['id']}"):
+                        st.markdown(journalist_card_html(j, show_reasons=False), unsafe_allow_html=True)
+                        e1, e2 = st.columns([2, 3])
+                        email = e1.text_input("E-mail du journaliste", j.get("email") or "", key=f"jr_email_{c['id']}",
+                                              placeholder="prenom.nom@media.be")
+                        e2.markdown(f'<div class="fl-filterlabel">Trouver ses coordonnées</div><div class="fl-jr-links">'
+                                    f'<a href="{esc(jr.linkedin_search_url(j["nom"], j.get("media")))}" target="_blank">LinkedIn</a>'
+                                    + (f' · <a href="{esc(j["page_auteur"])}" target="_blank">page auteur</a>' if j.get("page_auteur") else "")
+                                    + (f' · <a href="{esc((j.get("articles") or [{}])[0].get("url", ""))}" target="_blank">dernier article</a>'
+                                       if j.get("articles") else "") + "</div>", unsafe_allow_html=True)
+                        subj = st.text_input("Objet", c.get("objet") or "", key=f"jr_subj_{c['id']}")
+                        body = st.text_area("Message", c.get("message") or "", height=230, key=f"jr_body_{c['id']}")
+                        a1, a2, a3, a4 = st.columns([1.2, 1.2, 1, 1], vertical_alignment="center")
+                        a1.link_button("Ouvrir dans Gmail", jr.gmail_url(email, subj, body), icon=":material/mail:", width="stretch")
+                        a2.link_button("Autre messagerie", jr.mailto_url(email, subj, body), icon=":material/forward_to_inbox:", width="stretch")
+                        if a3.button("Enregistrer", key=f"jr_save_{c['id']}", type="secondary", width="stretch"):
+                            def act(db, c=c, j=j, email=email, subj=subj, body=body):
+                                jr.update_contact(db, c["id"], objet=subj, message=body)
+                                if email != (j.get("email") or "") and j.get("nom") != "?":
+                                    jr.save_journalist(db, {**j, "email": email})
+                            if presse_write(act):
+                                st.toast("Enregistré.", icon=":material/check_circle:")
+                                st.rerun()
+                        if a4.button("Envoyé", key=f"jr_sent_{c['id']}", icon=":material/check:", type="primary", width="stretch"):
+                            def act(db, c=c, j=j, email=email, subj=subj, body=body):
+                                jr.update_contact(db, c["id"], objet=subj, message=body, statut="envoye")
+                                if email and email != (j.get("email") or "") and j.get("nom") != "?":
+                                    jr.save_journalist(db, {**j, "email": email})
+                            if presse_write(act):
+                                st.rerun()
+
+    # ----- 2. fichier presse
+    with tab_file:
+        section("Fichier presse", "Repérés automatiquement chaque nuit dans les articles sur l'IA des médias belges et français. "
+                "Complétez les e-mails et téléphones : ils sont gardés pour les prochains envois.", icon="contacts")
+        if journalists:
+            df = pd.DataFrame([{"id": j["id"], "Actif": bool(j.get("actif", 1)), "Nom": j["nom"], "Média": j.get("media") or "",
+                                "Pays": j.get("pays") or "", "Langue": (j.get("langue") or "").upper(), "E-mail": j.get("email") or "",
+                                "Téléphone": j.get("telephone") or "", "LinkedIn": j.get("linkedin") or "", "Notes": j.get("notes") or "",
+                                "Articles IA (90 j)": j.get("nb_ia") or 0, "Dernier article": j.get("derniere_parution") or "",
+                                "Origine": "Automatique" if j.get("source") == "auto" else "Ajout manuel"} for j in journalists])
+            q = st.text_input("Rechercher", placeholder="Nom, média…", key="jr_search", label_visibility="collapsed")
+            if q:
+                df = df[df["Nom"].str.contains(q, case=False) | df["Média"].str.contains(q, case=False)]
+            edited = st.data_editor(df, hide_index=True, width="stretch", key="jr_editor", column_order=[c for c in df.columns if c != "id"],
+                                    disabled=["Nom", "Média", "Pays", "Langue", "Articles IA (90 j)", "Dernier article", "Origine"],
+                                    column_config={"LinkedIn": st.column_config.LinkColumn("LinkedIn"),
+                                                   "Actif": st.column_config.CheckboxColumn("Actif", help="Décochez pour ne plus le proposer")})
+            if st.button("Enregistrer les modifications du fichier", icon=":material/save:", type="primary"):
+                changes = []
+                for _i, row in edited.iterrows():
+                    j = by_id.get(row["id"])
+                    if not j:
+                        continue
+                    new = {"email": row["E-mail"], "telephone": row["Téléphone"], "linkedin": row["LinkedIn"], "notes": row["Notes"],
+                           "actif": bool(row["Actif"])}
+                    if any((j.get(k) or ("" if k != "actif" else 1)) != (v if k != "actif" else int(v)) for k, v in new.items()):
+                        changes.append({**j, **new})
+
+                def act(db):
+                    for j in changes:
+                        jr.save_journalist(db, j)
+
+                if presse_write(act):
+                    st.toast(f"{len(changes)} fiche(s) mise(s) à jour.", icon=":material/check_circle:")
+                    st.rerun()
+        else:
+            empty("Aucun journaliste pour l'instant : le fichier se remplit chaque nuit.")
+        section("Ajouter un journaliste", "Pour les médias qui ne laissent pas lire leurs articles automatiquement (L'Echo, De Tijd, "
+                "Le Soir, De Standaard…) ou un contact que vous connaissez.", icon="person_add")
+        with st.form("jr_add", border=True, clear_on_submit=True):
+            c1, c2, c3, c4 = st.columns([2, 2, 1, 1])
+            nom = c1.text_input("Prénom et nom")
+            media = c2.text_input("Média")
+            pays = c3.selectbox("Pays", ["BE", "FR", "LU", "CH", "Autre"])
+            langue = c4.selectbox("Langue", ["fr", "nl", "en"], format_func=lambda k: k.upper())
+            c5, c6, c7 = st.columns(3)
+            email = c5.text_input("E-mail")
+            tel = c6.text_input("Téléphone")
+            li = c7.text_input("Profil LinkedIn")
+            notes = st.text_input("Notes (rubrique, sujets suivis…)")
+            if st.form_submit_button("Ajouter au fichier", icon=":material/person_add:"):
+                if len(nom.split()) < 2 or not media:
+                    st.warning("Indiquez au moins le prénom, le nom et le média.")
+                elif presse_write(lambda db: jr.save_journalist(db, {"nom": nom.strip(), "media": media.strip(), "pays": pays,
+                                                                     "langue": langue, "email": email.strip(), "telephone": tel.strip(),
+                                                                     "linkedin": li.strip(), "notes": notes.strip()})):
+                    st.toast(f"{nom} ajouté au fichier presse.", icon=":material/check_circle:")
+                    st.rerun()
+
+    # ----- 3. suivi
+    with tab_follow:
+        section("Suivi des envois", "Qui a reçu quoi, et ce qui s'est passé ensuite. Mettez à jour le statut quand un journaliste répond.",
+                icon="fact_check")
+        sent = [c for c in contacts if c["statut"] != "brouillon"]
+        if not sent:
+            empty("Aucun e-mail envoyé pour l'instant.")
+        else:
+            titles = {x["id"]: x["titre"] for x in data["sujets"]}
+            labels = {k: v for k, v in jr.STATUTS.items() if k != "brouillon"}
+            df = pd.DataFrame([{"id": c["id"], "Journaliste": by_id.get(c["journaliste_id"], {}).get("nom", "?"),
+                                "Média": by_id.get(c["journaliste_id"], {}).get("media", ""), "Sujet": titles.get(c["sujet_id"], "—"),
+                                "Langue": (c.get("langue") or "").upper(), "Envoyé le": (c.get("envoye_le") or "")[:10],
+                                "Statut": labels.get(c["statut"], c["statut"])} for c in sent])
+            edited = st.data_editor(df, hide_index=True, width="stretch", key="jr_follow", column_order=[c for c in df.columns if c != "id"],
+                                    disabled=["Journaliste", "Média", "Sujet", "Langue", "Envoyé le"],
+                                    column_config={"Statut": st.column_config.SelectboxColumn("Statut", options=list(labels.values()))})
+            rev = {v: k for k, v in labels.items()}
+            changed = [(r["id"], rev[r["Statut"]]) for _i, r in edited.iterrows()
+                       if rev.get(r["Statut"]) and rev[r["Statut"]] != next(c["statut"] for c in sent if c["id"] == r["id"])]
+            if changed and st.button(f"Enregistrer {len(changed)} changement(s) de statut", icon=":material/save:", type="primary"):
+                def act(db):
+                    for cid, stt in changed:
+                        jr.update_contact(db, cid, statut=stt)
+                if presse_write(act):
+                    st.rerun()
+            n = len(sent)
+            rep = sum(1 for c in sent if c["statut"] in ("repondu", "article"))
+            st.caption(f"{n} envoi(s) · {rep} réponse(s) ou article(s) · taux de réponse {100 * rep / n:.0f} %")
+
+
 
 # ---------- page 4 : LinkedIn
 def li_preview_html(text: str, p: dict) -> str:
@@ -2462,7 +2701,7 @@ def li_preview_html(text: str, p: dict) -> str:
 def page_presse_linkedin():
     data = load_presse(DB_URL)
     presse_header("Post LinkedIn", "À partir du communiqué validé, un post personnel qui respecte les codes de LinkedIn, prêt à publier.",
-                  data, 4)
+                  data, 5)
     p = data["params"]
     ready = [(s, lang) for s in data["sujets"] for lang, cp in (s.get("communiques") or {}).items()
              if lang in _pr().LANGUES and isinstance(cp, dict) and cp.get("valide_le")]

@@ -49,7 +49,8 @@ SCHEMA = [
         origine TEXT,
         collecte_le TEXT NOT NULL,
         sujet_id TEXT,
-        mots_cles TEXT
+        mots_cles TEXT,
+        auteur TEXT
     )""",
     """CREATE TABLE IF NOT EXISTS ui_presse_sujets (
         id TEXT PRIMARY KEY,
@@ -135,6 +136,15 @@ def init(db) -> None:
         db.commit()
     except Exception:  # noqa: BLE001  (utilisateur sans droit de création : les tables existent déjà)
         db.conn.rollback()
+    try:  # colonne ajoutée après la première version (signature de l'article)
+        cols = {r.get("column_name") or r.get("name") for r in (
+            db.query("SELECT column_name FROM information_schema.columns WHERE table_name = 'ui_presse_articles'")
+            if db.kind == "postgres" else db.query("PRAGMA table_info(ui_presse_articles)"))}
+        if "auteur" not in cols:
+            db.execute("ALTER TABLE ui_presse_articles ADD COLUMN auteur TEXT")
+            db.commit()
+    except Exception:  # noqa: BLE001
+        db.conn.rollback()
 
 
 def now_iso() -> str:
@@ -173,13 +183,27 @@ def _date(value: str | None) -> str | None:
         return None
 
 
-def article(url, titre, source, langue=None, pays=None, publie_le=None, extrait=None, origine="") -> dict | None:
+def article(url, titre, source, langue=None, pays=None, publie_le=None, extrait=None, origine="", auteur=None) -> dict | None:
     titre = strip_tags(titre)
     if not url or not titre:
         return None
     return {"id": hashlib.sha1(clean_url(url).encode()).hexdigest()[:16], "url": url.strip(), "titre": titre[:400],
             "source": (source or urlsplit(url).netloc.removeprefix("www."))[:120], "langue": (langue or "")[:8],
-            "pays": (pays or "")[:40], "publie_le": _date(publie_le), "extrait": strip_tags(extrait)[:600], "origine": origine}
+            "pays": (pays or "")[:40], "publie_le": _date(publie_le), "extrait": strip_tags(extrait)[:600], "origine": origine,
+            "auteur": clean_author(auteur)}
+
+
+def clean_author(value: str | None) -> str | None:
+    """« rtbf.info@rtbf.be (Marc Sirlereau) » -> « Marc Sirlereau » ; « Par Jean Dupont » -> « Jean Dupont »."""
+    if not value:
+        return None
+    v = strip_tags(value)
+    m = re.search(r"\(([^)]+)\)", v)
+    if m and "@" in v:
+        v = m.group(1)
+    v = re.sub(r"^(par|door|by)\s+", "", v.strip(), flags=re.I)
+    v = re.sub(r"\s+", " ", v).strip(" ,;-")
+    return v[:160] or None
 
 
 # ------------------------------------------------------------------ 1. collecte
@@ -218,7 +242,8 @@ def parse_feed(xml_text, source: str = "", langue: str = "", pays: str = "", ori
         title = it.findtext("title") or ""
         if origine == "google_news" and src and title.endswith(f" - {src}"):
             title = title[: -len(src) - 3]
-        art = article(it.findtext("link"), title, src, langue, pays, it.findtext("pubDate"), it.findtext("description"), origine)
+        art = article(it.findtext("link"), title, src, langue, pays, it.findtext("pubDate"), it.findtext("description"), origine,
+                      it.findtext("{http://purl.org/dc/elements/1.1/}creator") or it.findtext("author"))
         if art:
             out.append(art)
     for it in root.iter("{http://www.w3.org/2005/Atom}entry"):
@@ -227,7 +252,8 @@ def parse_feed(xml_text, source: str = "", langue: str = "", pays: str = "", ori
             link = it.find("a:link", ns)
         art = article(link.get("href") if link is not None else None, it.findtext("a:title", "", ns), source, langue, pays,
                       it.findtext("a:published", None, ns) or it.findtext("a:updated", None, ns),
-                      it.findtext("a:summary", None, ns) or it.findtext("a:content", None, ns), origine)
+                      it.findtext("a:summary", None, ns) or it.findtext("a:content", None, ns), origine,
+                      it.findtext("a:author/a:name", None, ns))
         if art:
             out.append(art)
     return out
@@ -284,6 +310,11 @@ def collect(db, cfg: dict | None = None, log=print) -> dict:
             found += fetch_feed(s["url"], source=s["nom"], langue=s.get("langue", ""), pays=s.get("pays", ""))
         except Exception as e:  # noqa: BLE001
             errors.append(f"{s['nom']} : {type(e).__name__}")
+    for s in cfg.get("medias", []):  # médias belges et français qui signent leurs articles (fichier presse)
+        try:
+            found += fetch_feed(s["url"], source=s["nom"], langue=s.get("langue", ""), pays=s.get("pays", ""), origine="media")
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{s['nom']} : {type(e).__name__}")
 
     known_ids = {r["id"] for r in db.query("SELECT id FROM ui_presse_articles")}
     since = (datetime.now(timezone.utc) - timedelta(days=10)).isoformat()
@@ -300,10 +331,10 @@ def collect(db, cfg: dict | None = None, log=print) -> dict:
         a["mots_cles"] = ", ".join(match_terms(a, terms))
         new.append(a)
     db.executemany(
-        "INSERT INTO ui_presse_articles (id, url, titre, source, langue, pays, publie_le, extrait, origine, collecte_le, mots_cles) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO ui_presse_articles (id, url, titre, source, langue, pays, publie_le, extrait, origine, collecte_le, mots_cles, auteur) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [(a["id"], a["url"], a["titre"], a["source"], a["langue"], a["pays"], a["publie_le"], a["extrait"], a["origine"], stamp,
-          a["mots_cles"]) for a in new])
+          a["mots_cles"], a.get("auteur")) for a in new])
     db.commit()
     log(f"Veille presse : {len(found)} articles lus, {len(new)} nouveaux" + (f" ({len(errors)} source(s) en erreur)" if errors else ""))
     return {"lus": len(found), "nouveaux": len(new), "erreurs": errors}

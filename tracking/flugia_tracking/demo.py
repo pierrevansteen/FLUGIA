@@ -173,4 +173,6 @@ def seed(db: DB, days: int = 120) -> date:
             db.log_run(now, name, "ok", 0, "données de démonstration")
     from .presse import seed_demo
     seed_demo(db)  # sujets presse fictifs (section Relations presse)
+    from .journalistes import seed_demo as seed_journalists
+    seed_journalists(db)  # journalistes fictifs (fichier presse)
     return as_of

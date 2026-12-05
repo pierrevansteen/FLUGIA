@@ -133,6 +133,8 @@ def cmd_run(args):
         from . import presse
         bilan = presse.run(db)
         presse_alert = presse.alert_text(bilan["sujets"], bilan["seuil"])
+        from . import journalistes  # fichier presse : journalistes qui écrivent sur l'IA
+        journalistes.run(db)
     except Exception as e:  # noqa: BLE001  (la veille presse ne doit pas bloquer la collecte)
         db.conn.rollback()
         print(f"Veille presse indisponible : {type(e).__name__}: {e}")
