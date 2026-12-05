@@ -158,3 +158,30 @@ def test_tool_call_retries_then_reads_json():
 
     out = presse._tool_call(TextClient(), "sys", "prompt", presse.POSITIONS_TOOL)
     assert out == {"positions": [1, 2]} and len(calls) == 2
+
+
+def test_word_count_rule_and_export_name():
+    from datetime import date
+    p = dict(presse.DEFAULT_PARAMS)
+    cp = dict(presse.DEMO_CP, langue="fr")
+    base = presse.word_count(cp, p)
+    # le titre (et ce qui le précède) ne compte pas
+    assert presse.word_count(dict(cp, titre=cp["titre"] + " avec beaucoup plus de mots dans le titre"), p) == base
+    # le sous-titre, le chapô et la citation comptent
+    assert presse.word_count(dict(cp, sous_titre=cp["sous_titre"] + " deux mots"), p) == base + 2
+    name = presse.export_name({"titre": "Agents IA : la pénurie menace les PME belges ?"}, "pdf", date(2026, 12, 5))
+    assert name == "2026-12-05 - Agents IA la pénurie menace les PME belges.pdf"
+    assert presse.export_name({"titre": "AI-agents: personeelstekort"}, "docx", date(2026, 12, 5)) == "2026-12-05 - AI-agents personeelstekort.docx"
+
+
+def test_translate_and_fit_page():
+    p = dict(presse.DEFAULT_PARAMS)
+    nl = dict(presse.DEMO_CP, titre="AI-agents: het personeelstekort bedreigt Belgische kmo's meer dan AI")
+    tr = presse.translate(dict(presse.DEMO_CP, langue="fr", valide_le="x"), "nl", p, client=FakeClient(nl))
+    assert tr["langue"] == "nl" and tr["traduit_de"] == "fr" and tr["titre"].startswith("AI-agents")
+    assert presse.export_name(tr, "pdf").endswith("AI-agents het personeelstekort bedreigt Belgische kmo s meer dan AI.pdf")
+    # texte trop long : raccourci automatiquement
+    long_cp = dict(presse.DEMO_CP, langue="fr", paragraphes=[x + " mot" * 200 for x in presse.DEMO_CP["paragraphes"]])
+    fake = FakeClient(dict(presse.DEMO_CP))
+    out = presse._fit_page(fake, "s", long_cp, p)
+    assert presse.word_count(out, p) <= presse.MAX_MOTS and len(fake.calls) == 1

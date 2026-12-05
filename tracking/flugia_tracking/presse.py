@@ -590,7 +590,7 @@ def positions(sujet: dict, articles: list[dict], p: dict, client=None, api_key: 
 
 
 # ------------------------------------------------------------------ 4. communiqué de presse
-MAX_MOTS = 350  # corps (titre + chapô + paragraphes + citation) : tient sur une page A4 avec en-tête, « À propos » et contact
+MAX_MOTS = 350  # page A4 : mots comptés après le titre (sous-titre, lieu et date, chapô, paragraphes, citation), hors footer
 
 CP_TOOL = {
     "name": "rediger_communique",
@@ -610,7 +610,9 @@ CP_TOOL = {
 }
 
 CP_RULES = """Règles strictes du communiqué de presse :
-1. Une page A4 maximum : {max_mots} mots maximum pour titre + sous-titre + chapô + paragraphes + citation (l'en-tête, « À propos » et le contact sont ajoutés automatiquement).
+1. Une page A4 maximum : {max_mots} mots MAXIMUM, comptés après le titre : sous-titre + lieu et date + chapô + paragraphes + citation
+   et son attribution. Ne comptent pas : le titre et tout ce qui le précède (en-tête, date), ni le footer (contact presse,
+   « À propos »), ajoutés automatiquement. Viser 300 à 340 mots pour garder une marge.
 2. Titre informatif, au présent de l'indicatif, qui contient l'information principale ; pas de point d'exclamation, pas de question rhétorique.
 3. Chapô : l'essentiel en 2-3 phrases (règle des 5W : qui, quoi, quand, où, pourquoi). Un journaliste pressé ne lit que lui.
 4. Pyramide inversée : du plus important au moins important. Phrases courtes (20 mots en moyenne), voix active, 3e personne.
@@ -652,12 +654,54 @@ def communique(sujet: dict, position: dict, articles: list[dict], p: dict, langu
                           flugia=(FLUGIA_ON if mettre_en_avant else FLUGIA_OFF).format(**names), **names)
     )
     client = client or _client(api_key)
-    cp = _tool_call(client, "Tu es attaché de presse senior en Belgique. Tu réponds uniquement via l'outil.", prompt, CP_TOOL, max_tokens=8000)
+    system = "Tu es attaché de presse senior en Belgique. Tu réponds uniquement via l'outil."
+    cp = _tool_call(client, system, prompt, CP_TOOL, max_tokens=8000)
     cp["langue"] = langue
+    cp = _fit_page(client, system, cp, p)
     cp["position"] = position.get("etiquette")
     cp["flugia"] = mettre_en_avant
     cp["cree_le"] = now_iso()
     return cp
+
+
+def _fit_page(client, system: str, cp: dict, p: dict, tries: int = 2) -> dict:
+    """Raccourcit le texte tant qu'il dépasse MAX_MOTS (mots comptés après le titre, hors footer)."""
+    lang = cp.get("langue", "fr")
+    for _ in range(tries):
+        n = word_count(cp, p)
+        if n <= MAX_MOTS:
+            break
+        fields = {k: cp.get(k) for k in CP_TOOL["input_schema"]["required"]}
+        short = _tool_call(client, system,
+                           f"Ce communiqué compte {n} mots après le titre (sous-titre, lieu et date, chapô, paragraphes, citation). "
+                           f"Raccourcis-le à {MAX_MOTS - 30} mots au plus sans perdre d'information essentielle ni de source, "
+                           f"en gardant le titre, la structure, le ton et la langue ({LANGUES.get(lang, 'Français')}).\n\n"
+                           + json.dumps(fields, ensure_ascii=False), CP_TOOL, max_tokens=8000)
+        cp = {**cp, **{k: short[k] for k in CP_TOOL["input_schema"]["required"] if k in short}}
+    return cp
+
+
+def translate(cp: dict, langue: str, p: dict, client=None, api_key: str | None = None) -> dict:
+    """Traduit un communiqué validé dans une autre langue (néerlandais ou anglais) pour les journalistes de cette langue.
+    Même contenu, même structure ; titre traduit (il donne aussi son nom au document envoyé)."""
+    if cp.get("langue", "fr") == langue:
+        return cp
+    fields = {k: cp.get(k) for k in CP_TOOL["input_schema"]["required"]}
+    names = {"nom": p["presse.porte_parole"], "fonction": localized(p["presse.fonction"], langue)}
+    prompt = (f"Traduis fidèlement ce communiqué de presse du {LANGUES.get(cp.get('langue', 'fr'), 'français').lower()} vers le "
+              f"{LANGUES.get(langue, 'Anglais').lower()}, pour des journalistes belges et européens.\n"
+              "Règles : même contenu, même structure (mêmes champs, même nombre de paragraphes, même place de la citation) ; "
+              "rien d'ajouté ni de retiré ; chiffres, dates et sources identiques ; style journalistique naturel dans la langue "
+              "cible (pas de calque) ; typographie de la langue cible ; noms propres et noms d'institutions inchangés sauf "
+              f"traduction officielle ; le porte-parole reste « {names['nom']}, {names['fonction']} » ; "
+              f"{MAX_MOTS} mots maximum après le titre (titre et footer non comptés). Traduis aussi a_verifier.\n\n"
+              + json.dumps(fields, ensure_ascii=False))
+    client = client or _client(api_key)
+    system = "Tu es traducteur de presse professionnel (français, néerlandais, anglais). Tu réponds uniquement via l'outil."
+    out = _tool_call(client, system, prompt, CP_TOOL, max_tokens=8000)
+    tr = {**cp, **{k: out[k] for k in CP_TOOL["input_schema"]["required"] if k in out}, "langue": langue,
+          "traduit_de": cp.get("langue", "fr"), "cree_le": now_iso()}
+    return _fit_page(client, system, tr, p)
 
 
 # ------------------------------------------------------------------ 5. publication LinkedIn
@@ -775,9 +819,29 @@ def flugia_mentions(cp: dict) -> int:
     return len(re.findall(r"flugia", text, re.I))
 
 
-def word_count(cp: dict) -> int:
-    text = " ".join([cp.get("titre", ""), cp.get("sous_titre", ""), cp.get("chapo", ""), cp.get("citation", ""), *cp.get("paragraphes", [])])
-    return len(re.findall(r"\w+(?:[-'’]\w+)*", text))
+WORD_RE = re.compile(r"\w+(?:[-'’]\w+)*")
+
+
+def word_count(cp: dict, p: dict | None = None, d: date | None = None) -> int:
+    """Mots de la page A4 comptés pour la limite MAX_MOTS : tout ce qui suit le titre (sous-titre, lieu et date, chapô,
+    paragraphes, citation et son attribution), sans le titre ni ce qui le précède, ni le footer (contact, « À propos »)."""
+    if p:
+        lang = cp.get("langue", "fr")
+        parts = [cp.get("sous_titre", ""), dateline(lang, p.get("presse.ville", "Bruxelles"), d), cp.get("chapo", ""),
+                 *cp.get("paragraphes", []), quote_sentence(cp, p)]
+    else:  # sans paramètres : lieu et date (« Bruxelles, le 5 décembre 2026 ») et attribution estimés
+        parts = [cp.get("sous_titre", ""), cp.get("chapo", ""), *cp.get("paragraphes", []), cp.get("citation", ""), "x " * 11]
+    return sum(len(WORD_RE.findall(t or "")) for t in parts)
+
+
+def export_name(cp: dict, ext: str, d: date | None = None) -> str:
+    """Nom du document envoyé : date du jour + titre du communiqué dans sa langue (« 2026-12-05 - Titre.pdf »).
+    Uniquement lettres, chiffres, espaces et . _ - pour que le nom reste lisible partout."""
+    d = d or date.today()
+    title = re.sub(r"[’']", " ", cp.get("titre") or "Communiqué de presse")
+    title = re.sub(r"[^\w .\-]+", " ", title)
+    title = re.sub(r"\s+", " ", title).strip(" .-")[:120].rstrip(" .-")
+    return f"{d.isoformat()} - {title}.{ext.lstrip('.')}"
 
 
 MOIS = {"fr": ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"],
@@ -926,19 +990,19 @@ def to_html(cp: dict, p: dict, d: date | None = None) -> str:
     contact = '<span class="sep">·</span>'.join(f'<a href="{e(l)}">{e(t)}</a>' if l else e(t) for t, l in contact_items(p, lang))
     about_h, about_t = about_block(cp, p)
     svg = re.sub(r"<svg", '<svg class="logo"', logo_svg(), count=1)
-    return f"""<!DOCTYPE html><html lang="{lang}"><head><meta charset="utf-8"><title>{e(cp.get('titre', ''))}</title>
+    return f"""<!DOCTYPE html><html lang="{lang}"><head><meta charset="utf-8"><title>{e(export_name(cp, 'pdf')[:-4])}</title>
 <style>
 @page {{ size: A4; margin: 0; }}
 * {{ box-sizing: border-box; }}
 body {{ margin: 0; background: #f5f5f7; color: #1d1d1f;
   font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; }}
-.page {{ width: 210mm; min-height: 297mm; margin: 0 auto; background: #fff; padding: 16mm 20mm 13mm; position: relative; }}
+.page {{ width: 210mm; min-height: 297mm; margin: 0 auto; background: #fff; padding: 13mm 20mm 11mm; position: relative; }}
 header {{ display: flex; justify-content: space-between; align-items: flex-end; padding-bottom: 5mm; border-bottom: 0.6pt solid #d2d2d7; }}
 .logo {{ height: 20px; width: auto; display: block; }}
 .kind {{ text-align: right; font-size: 7.5pt; line-height: 1.5; color: #6e6e73; letter-spacing: .06em; text-transform: uppercase; }}
-.date {{ margin: 8mm 0 2.5mm; font-size: 8.5pt; color: #6e6e73; }}
+.date {{ margin: 6mm 0 2.5mm; font-size: 8.5pt; color: #6e6e73; }}
 h1 {{ font-size: 21pt; line-height: 1.17; letter-spacing: -0.012em; font-weight: 700; margin: 0 0 3mm; }}
-h2 {{ font-size: 11.5pt; line-height: 1.42; font-weight: 400; color: #6e6e73; margin: 0 0 7mm; }}
+h2 {{ font-size: 11.5pt; line-height: 1.42; font-weight: 400; color: #6e6e73; margin: 0 0 5mm; }}
 p {{ font-size: 10pt; line-height: 1.58; margin: 0 0 3.4mm; text-align: left; }}
 .dl {{ font-weight: 700; }}
 .quote {{ background: #f5f5f7; border-radius: 2.5mm; padding: 4.5mm 6mm; margin: 1.5mm 0 4.5mm; }}
