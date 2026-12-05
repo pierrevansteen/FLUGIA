@@ -92,8 +92,10 @@ def test_positions_and_press_release(db):
     cp = presse.communique(sujet, presse.DEMO_POSITIONS[0], [], p, "fr", client=FakeClient(dict(presse.DEMO_CP)))
     assert cp["langue"] == "fr" and presse.word_count(cp) <= presse.MAX_MOTS
     page = presse.to_html(cp, p)
-    for must in ("Communiqué de presse", "Pour diffusion immédiate", "Bruxelles, le", "###", "À propos de FLUGIA", "Alex Martin", "presse@exemple.be"):
+    for must in ("Communiqué de presse", "Pour diffusion immédiate", "Bruxelles, le", "###", "À propos de Alex Martin",
+                 'href="mailto:presse@exemple.be"', 'href="https://flugia.com"'):
         assert must in page
+    assert "À propos de FLUGIA" in presse.to_html(dict(cp, flugia=True), p)  # option « Mettre en avant FLUGIA »
     txt = presse.to_text(dict(cp, langue="nl"), p)
     assert txt.startswith("PERSBERICHT") and "Brussel," in txt and "zegt Alex Martin" in txt
     assert presse.to_docx(cp, p)[:2] == b"PK"  # fichier Word (zip)

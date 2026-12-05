@@ -2305,7 +2305,7 @@ def cp_checks(cp: dict, p: dict) -> list[tuple[bool, str]]:
                                                                          else " (mise en avant activée : rester sobre)")),
         (not p["presse.porte_parole"].startswith("["), "Nom du porte-parole renseigné (Paramétrages › Relations presse)"),
         (bool(p.get("presse.contact_email") or p.get("presse.contact_tel")), "Contact presse renseigné (e-mail ou téléphone)"),
-        (True, "Date, lieu, « Pour diffusion immédiate », fin (###), contact presse puis « À propos » ajoutés automatiquement"),
+        (True, "Date, lieu, « Pour diffusion immédiate », fin (###), coordonnées cliquables puis « À propos » ajoutés automatiquement"),
     ]
 
 
@@ -2331,8 +2331,9 @@ def page_presse_communiques():
         go = c3.button("Régénérer" if exists else "Rédiger le communiqué", icon=":material/refresh:" if exists else ":material/edit_note:",
                        type="secondary" if exists else "primary", width="stretch", disabled=not key)
         promo = st.toggle("Mettre en avant FLUGIA dans le contenu", value=bool(cps.get(lang, {}).get("flugia", False)), key=f"cp_promo_{sid}_{lang}",
-                          help="Désactivé (recommandé) : vous parlez en votre nom d'expert, FLUGIA n'apparaît que dans votre fonction et "
-                               "dans « À propos ». Activé : une ou deux phrases sobres sur l'approche de FLUGIA, en fin de texte.")
+                          help="Désactivé (recommandé) : vous parlez en votre nom d'expert, FLUGIA n'apparaît que dans votre fonction et le bas "
+                               "de page présente votre parcours. Activé : une ou deux phrases sobres sur l'approche de FLUGIA en fin de texte, "
+                               "et « À propos de FLUGIA » en bas de page.")
     pos = s["positions"][s["position_choisie"]]
     arts = data["articles"].get(s["id"], [])
     if go:
@@ -2539,7 +2540,7 @@ def presse_settings():
     p = data["params"]
     from flugia_tracking import presse as pr
 
-    section("Porte-parole et contact presse", "Utilisés dans chaque communiqué : citation, « À propos » et contact.", icon="badge")
+    section("Porte-parole et contact presse", "Utilisés dans chaque communiqué : citation, coordonnées (cliquables) et « À propos ».", icon="badge")
     with st.form("presse_params", border=True):
         c1, c2, c3 = st.columns(3)
         name = c1.text_input("Nom du porte-parole", "" if p["presse.porte_parole"].startswith("[") else p["presse.porte_parole"],
@@ -2553,17 +2554,22 @@ def presse_settings():
         cf = c5.text_input("Fonction ", p.get("presse.contact_fonction", ""))
         ce = c6.text_input("E-mail", p.get("presse.contact_email", ""))
         ct = c7.text_input("Téléphone", p.get("presse.contact_tel", ""))
-        about = st.text_area("À propos de FLUGIA — français", p["presse.a_propos"], height=120)
-        with st.expander("À propos en néerlandais et en anglais (communiqués NL / EN)"):
-            about_nl = st.text_area("Over FLUGIA — néerlandais", p.get("presse.a_propos_nl", ""), height=120)
-            about_en = st.text_area("About FLUGIA — anglais", p.get("presse.a_propos_en", ""), height=120)
+        bio = st.text_area("À propos du porte-parole — français (bas de communiqué par défaut)", p["presse.bio"], height=100)
+        about = st.text_area("À propos de FLUGIA — français (remplace le précédent quand « Mettre en avant FLUGIA » est activé)",
+                             p["presse.a_propos"], height=100)
+        with st.expander("Versions néerlandaise et anglaise (communiqués NL / EN)"):
+            bio_nl = st.text_area("Over de woordvoerder — néerlandais", p.get("presse.bio_nl", ""), height=100)
+            bio_en = st.text_area("About the spokesperson — anglais", p.get("presse.bio_en", ""), height=100)
+            about_nl = st.text_area("Over FLUGIA — néerlandais", p.get("presse.a_propos_nl", ""), height=100)
+            about_en = st.text_area("About FLUGIA — anglais", p.get("presse.a_propos_en", ""), height=100)
         cfg = pr.config()
         kw = st.text_input("Mots-clés suivis (séparés par des virgules)", ", ".join(pr.watched_terms_from(p, cfg)),
                            help="Un article qui contient l'un de ces mots donne un bonus de 5 points au sujet et le signale.")
         if st.form_submit_button("Enregistrer", icon=":material/save:"):
             vals = {"presse.porte_parole": name, "presse.fonction": role, "presse.ville": city, "presse.contact_nom": cn,
                     "presse.contact_fonction": cf, "presse.contact_email": ce, "presse.contact_tel": ct, "presse.a_propos": about,
-                    "presse.a_propos_nl": about_nl, "presse.a_propos_en": about_en, "presse.mots_cles": kw}
+                    "presse.a_propos_nl": about_nl, "presse.a_propos_en": about_en, "presse.bio": bio, "presse.bio_nl": bio_nl,
+                    "presse.bio_en": bio_en, "presse.mots_cles": kw}
 
             def action(db):
                 for k_, v_ in vals.items():

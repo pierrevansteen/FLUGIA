@@ -87,28 +87,38 @@ DEFAULT_PARAMS = {
     "presse.contact_email": os.environ.get("PRESSE_CONTACT_EMAIL", ""),
     "presse.contact_tel": os.environ.get("PRESSE_CONTACT_TEL", ""),
     "presse.ville": "Bruxelles",
+    # Bas de communiqué par défaut : biographie du porte-parole (FLUGIA n'est pas mise en avant)
+    "presse.bio": (
+        "Passionné par les nouvelles technologies et expert de l'intelligence artificielle, Pierre van Steenberghe a pour "
+        "objectif de redynamiser l'économie européenne en rendant chaque entreprise plus efficiente, plus performante et plus "
+        "compétitive. Il est le CEO de FLUGIA, entreprise technologique européenne basée à Bruxelles. flugia.com"
+    ),
+    "presse.bio_nl": (
+        "Pierre van Steenberghe is gepassioneerd door nieuwe technologieën en expert in artificiële intelligentie. Zijn doel: "
+        "de Europese economie nieuw leven inblazen door elk bedrijf efficiënter, performanter en competitiever te maken. Hij is "
+        "CEO van FLUGIA, een Europees technologiebedrijf gevestigd in Brussel. flugia.com"
+    ),
+    "presse.bio_en": (
+        "Passionate about new technologies and an expert in artificial intelligence, Pierre van Steenberghe aims to re-energise "
+        "the European economy by making every business more efficient, more productive and more competitive. He is the CEO of "
+        "FLUGIA, a European technology company based in Brussels. flugia.com"
+    ),
+    # Quand l'option « Mettre en avant FLUGIA » est activée
     "presse.a_propos": (
-        "Fondée en Belgique, FLUGIA est une entreprise technologique européenne qui réinvente la façon dont les entreprises "
-        "travaillent avec l'intelligence artificielle. Sa plateforme unique permet à chaque organisation, quelle que soit sa "
-        "taille, d'activer l'IA au cœur de ses activités grâce à des « AI Co-Workers » : des collaborateurs IA qui prennent en "
-        "charge le marketing, le service client, les ventes, les ressources humaines, la finance ou le juridique, sous contrôle "
-        "humain et dans le respect du RGPD et de l'AI Act. Sa vision : redynamiser l'économie européenne en rendant chaque "
-        "entreprise plus efficiente, plus performante et plus compétitive. flugia.com"
+        "FLUGIA est une entreprise technologique européenne (Bruxelles) qui réinvente la façon dont les entreprises travaillent "
+        "avec l'intelligence artificielle. Sa plateforme unique permet à chaque organisation, quelle que soit sa taille, "
+        "d'activer l'IA dans tous ses départements grâce à des collaborateurs IA prêts à l'emploi, sous contrôle humain et "
+        "conformes au RGPD et à l'AI Act. flugia.com"
     ),
     "presse.a_propos_nl": (
-        "FLUGIA, opgericht in België, is een Europees technologiebedrijf dat de manier waarop bedrijven met artificiële "
-        "intelligentie werken opnieuw uitvindt. Met zijn unieke platform kan elke organisatie, ongeacht haar omvang, AI in het "
-        "hart van haar activiteiten inzetten dankzij ‘AI Co-Workers’: AI-medewerkers die marketing, klantenservice, verkoop, HR, "
-        "financiën of juridische taken op zich nemen, onder menselijk toezicht en in overeenstemming met de AVG en de AI Act. "
-        "De visie van FLUGIA: de Europese economie nieuw leven inblazen door elk bedrijf efficiënter, performanter en "
-        "competitiever te maken. flugia.com"
+        "FLUGIA is een Europees technologiebedrijf (Brussel) dat de manier waarop bedrijven met artificiële intelligentie werken "
+        "opnieuw uitvindt. Met zijn uniek platform kan elke organisatie, ongeacht haar omvang, AI inzetten in al haar afdelingen "
+        "dankzij kant-en-klare AI-medewerkers, onder menselijk toezicht en conform de AVG en de AI Act. flugia.com"
     ),
     "presse.a_propos_en": (
-        "Founded in Belgium, FLUGIA is a European technology company reinventing the way businesses work with artificial "
-        "intelligence. Its unique platform enables every organisation, whatever its size, to put AI at the heart of its "
-        "operations through ‘AI Co-Workers’: AI teammates that take on marketing, customer service, sales, HR, finance and "
-        "legal work, under human oversight and in line with the GDPR and the EU AI Act. FLUGIA’s vision is to re-energise the "
-        "European economy by making every business more efficient, more productive and more competitive. flugia.com"
+        "FLUGIA is a European technology company (Brussels) reinventing the way businesses work with artificial intelligence. "
+        "Its unique platform enables every organisation, whatever its size, to activate AI across all its departments with "
+        "ready-to-use AI co-workers, under human oversight and compliant with the GDPR and the EU AI Act. flugia.com"
     ),
 }
 
@@ -762,6 +772,43 @@ def about_text(p: dict, lang: str) -> str:
     return (p.get(f"presse.a_propos_{lang}") if lang != "fr" else None) or p.get("presse.a_propos", "")
 
 
+def bio_text(p: dict, lang: str) -> str:
+    return (p.get(f"presse.bio_{lang}") if lang != "fr" else None) or p.get("presse.bio", "")
+
+
+ABOUT_PERSON = {"fr": "À propos de {nom}", "nl": "Over {nom}", "en": "About {nom}"}
+
+
+def about_block(cp: dict, p: dict) -> tuple[str, str]:
+    """Bas de communiqué : biographie du porte-parole par défaut ; présentation de FLUGIA si l'option
+    « Mettre en avant FLUGIA » est activée pour ce communiqué."""
+    lang = cp.get("langue", "fr")
+    if cp.get("flugia"):
+        return LABELS.get(lang, LABELS["fr"])["about"], about_text(p, lang)
+    return ABOUT_PERSON.get(lang, ABOUT_PERSON["fr"]).format(nom=p["presse.porte_parole"]), bio_text(p, lang)
+
+
+def contact_items(p: dict, lang: str = "fr") -> list[tuple[str, str | None]]:
+    """Coordonnées (texte, lien) : e-mail et téléphone cliquables."""
+    out = []
+    for key in ("presse.contact_nom", "presse.contact_fonction", "presse.contact_email", "presse.contact_tel"):
+        v = p.get(key)
+        if not v:
+            continue
+        v = localized(v, lang) if key == "presse.contact_fonction" else v
+        link = f"mailto:{v}" if key.endswith("email") else ("tel:" + re.sub(r"[^\d+]", "", v) if key.endswith("tel") else None)
+        out.append((v, link))
+    return out or [("[Contact presse à renseigner dans Paramétrages › Relations presse]", None)]
+
+
+SITE_RE = re.compile(r"\b((?:https?://)?(?:www\.)?flugia\.com)\b")
+
+
+def linkify_html(text: str) -> str:
+    """Texte échappé avec flugia.com cliquable."""
+    return SITE_RE.sub(lambda m: f'<a href="https://flugia.com">{m.group(1)}</a>', html.escape(text))
+
+
 def logo_svg() -> str:
     try:
         return (ROOT / "assets" / "logo-flugia.svg").read_text(encoding="utf-8")
@@ -778,7 +825,8 @@ def to_html(cp: dict, p: dict, d: date | None = None) -> str:
     city_date = dateline(lang, p.get("presse.ville", "Bruxelles"), d)
     first = f'<p><span class="dl">{e(city_date)} —</span> {e(cp.get("chapo", ""))}</p>'
     body = first + "".join(f"<p>{e(x)}</p>" for x in before) + f'<p>{e(quote_sentence(cp, p))}</p>' + "".join(f"<p>{e(x)}</p>" for x in after)
-    contact = "<br>".join(e(x) for x in contact_lines(p, lang))
+    contact = '<span class="sep">·</span>'.join(f'<a href="{e(l)}">{e(t)}</a>' if l else e(t) for t, l in contact_items(p, lang))
+    about_h, about_t = about_block(cp, p)
     svg = re.sub(r"<svg", '<svg class="logo"', logo_svg(), count=1)
     return f"""<!DOCTYPE html><html lang="{lang}"><head><meta charset="utf-8"><title>{e(cp.get('titre', ''))}</title>
 <style>
@@ -796,9 +844,13 @@ h2 {{ font-size: 11.5pt; line-height: 1.42; font-weight: 400; color: #6e6e73; ma
 p {{ font-size: 10pt; line-height: 1.58; margin: 0 0 3.4mm; text-align: left; }}
 .dl {{ font-weight: 700; }}
 .end {{ text-align: center; color: #86868b; font-size: 9pt; letter-spacing: .25em; margin: 4mm 0 6mm; }}
-footer {{ border-top: 0.6pt solid #d2d2d7; padding-top: 4.5mm; display: grid; grid-template-columns: 52mm 1fr; gap: 9mm; }}
-footer h3 {{ font-size: 7.5pt; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #1d1d1f; margin: 0 0 1.8mm; }}
-footer p {{ font-size: 8.2pt; line-height: 1.5; color: #424245; margin: 0; }}
+footer {{ border-top: 0.6pt solid #d2d2d7; padding-top: 3.5mm; }}
+footer h3 {{ display: inline; font-size: 7.5pt; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #1d1d1f; margin: 0 2.5mm 0 0; }}
+footer p, footer .contact {{ font-size: 8.2pt; line-height: 1.5; color: #424245; margin: 0; }}
+footer .contact {{ margin-bottom: 2.6mm; white-space: nowrap; }}
+footer .about h3 {{ display: block; margin: 0 0 1mm; }}
+footer .sep {{ color: #c7c7cc; margin: 0 2mm; }}
+footer a {{ color: #0066cc; text-decoration: none; }}
 @media print {{ body {{ background: #fff; }} .page {{ margin: 0; }} }}
 </style></head><body><div class="page">
 <header>{svg}<div class="kind">{lb['cp']}<br>{lb['diff']}</div></header>
@@ -807,8 +859,8 @@ footer p {{ font-size: 8.2pt; line-height: 1.5; color: #424245; margin: 0; }}
 <h2>{e(cp.get('sous_titre', ''))}</h2>
 {body}
 <div class="end">###</div>
-<footer><div><h3>{lb['contact']}</h3><p>{contact}</p></div>
-<div><h3>{lb['about']}</h3><p>{e(about_text(p, lang))}</p></div></footer>
+<footer><div class="contact"><h3>{lb['contact']}</h3><span>{contact}</span></div>
+<div class="about"><h3>{e(about_h)}</h3><p>{linkify_html(about_t)}</p></div></footer>
 </div></body></html>"""
 
 
@@ -820,7 +872,8 @@ def to_text(cp: dict, p: dict, d: date | None = None) -> str:
     parts = [f"{lb['cp'].upper()} — {lb['diff']}", "", cp.get("titre", ""), cp.get("sous_titre", ""), "",
              f"{dateline(lang, p.get('presse.ville', 'Bruxelles'), d)} — {cp.get('chapo', '')}", "",
              *[x + "\n" for x in before], quote_sentence(cp, p) + "\n", *[x + "\n" for x in after], "###", "",
-             lb["contact"].upper(), *contact_lines(p, lang), "", lb["about"].upper(), about_text(p, lang)]
+             f"{lb['contact'].upper()} : " + " · ".join(t for t, _l in contact_items(p, lang)), "",
+             about_block(cp, p)[0].upper(), about_block(cp, p)[1]]
     return "\n".join(parts).strip() + "\n"
 
 
@@ -829,7 +882,7 @@ def to_docx(cp: dict, p: dict, d: date | None = None) -> bytes:
     from io import BytesIO
 
     from docx import Document
-    from docx.enum.table import WD_TABLE_ALIGNMENT
+    from docx.opc.constants import RELATIONSHIP_TYPE as RT
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
     from docx.shared import Mm, Pt, RGBColor
@@ -886,21 +939,48 @@ def to_docx(cp: dict, p: dict, d: date | None = None) -> bytes:
     end = para("###", 9, color=grey, after=14)
     end.alignment = 1
     rule(end)
-    table = doc.add_table(rows=1, cols=2)
-    table.alignment = WD_TABLE_ALIGNMENT.LEFT
-    table.autofit = False
-    left, right = table.rows[0].cells
-    for col, cell, w in ((table.columns[0], left, Mm(52)), (table.columns[1], right, Mm(118))):
-        col.width = cell.width = w
-    left.paragraphs[0].text = ""
-    para(lb["contact"], 7.5, True, after=3, caps=True, target=left)
-    for line_ in contact_lines(p, lang):
-        para(line_, 8.2, color=grey2, after=0, target=left)
-    para(lb["about"], 7.5, True, after=3, caps=True, target=right)
-    para(about_text(p, lang), 8.2, color=grey2, after=0, line=1.2, target=right)
-    for cell in (left, right):
-        if not cell.paragraphs[0].text:
-            cell.paragraphs[0]._p.getparent().remove(cell.paragraphs[0]._p)
+    blue = "0066CC"
+
+    def link(par, url, text, size):
+        r_id = par.part.relate_to(url, RT.HYPERLINK, is_external=True)
+        hl = OxmlElement("w:hyperlink")
+        hl.set(qn("r:id"), r_id)
+        run = OxmlElement("w:r")
+        rpr = OxmlElement("w:rPr")
+        for tag, val in (("w:color", blue), ("w:sz", str(int(size * 2)))):
+            el = OxmlElement(tag)
+            el.set(qn("w:val"), val)
+            rpr.append(el)
+        run.append(rpr)
+        t = OxmlElement("w:t")
+        t.text = text
+        t.set(qn("xml:space"), "preserve")
+        run.append(t)
+        hl.append(run)
+        par._p.append(hl)
+
+    def plain(par, text, size, bold=False, color=grey2):
+        r_ = par.add_run(text)
+        r_.font.size, r_.bold, r_.font.color.rgb = Pt(size), bold, color
+        return r_
+
+    cl = doc.add_paragraph()
+    cl.paragraph_format.space_after = Pt(6)
+    plain(cl, lb["contact"].upper() + "   ", 7.5, True, ink)
+    for i_, (t_, l_) in enumerate(contact_items(p, lang)):
+        if i_:
+            plain(cl, "  ·  ", 8.2, color=RGBColor(0xC7, 0xC7, 0xCC))
+        link(cl, l_, t_, 8.2) if l_ else plain(cl, t_, 8.2)
+    about_h, about_t = about_block(cp, p)
+    para(about_h, 7.5, True, after=2, caps=True)
+    ab = doc.add_paragraph()
+    ab.paragraph_format.line_spacing = 1.2
+    pos_ = 0
+    for m in SITE_RE.finditer(about_t):
+        plain(ab, about_t[pos_:m.start()], 8.2)
+        link(ab, "https://flugia.com", m.group(1), 8.2)
+        pos_ = m.end()
+    plain(ab, about_t[pos_:], 8.2)
     buf = BytesIO()
     doc.save(buf)
     return buf.getvalue()
