@@ -1146,6 +1146,20 @@ def _anthropic_key() -> str | None:
     return os.environ.get("ANTHROPIC_API_KEY")
 
 
+def _secret(name: str) -> str | None:
+    try:
+        if name in st.secrets:
+            return str(st.secrets[name])
+    except Exception:  # noqa: BLE001
+        pass
+    return os.environ.get(name)
+
+
+def _smtp() -> dict | None:
+    """Réglages d'envoi direct (secrets SMTP_USER / SMTP_PASSWORD) ; None si non configuré."""
+    return _jr().smtp_config(_secret)
+
+
 CHAT_SUGGESTIONS = [
     "Pourquoi le nombre de visites du site a-t-il évolué sur la période ?",
     "Quel canal apporte les inscriptions au meilleur coût ?",
@@ -2666,6 +2680,16 @@ def page_presse_journalistes():
                     st.markdown(journalist_card_html(j), unsafe_allow_html=True)
                     if st.checkbox("Contacter", key=f"jr_pick_{sid}_{lang}_{j['id']}", value=i < 5):
                         chosen.append(j)
+            reco_ids = {j["id"] for j in recos}
+            others = sorted([j for j in journalists if j.get("actif", 1) and j["id"] not in reco_ids and j["id"] not in done],
+                            key=lambda j: (j.get("media") or "", j["nom"]))
+            extra_ids = st.multiselect(
+                "Ajouter d'autres journalistes du fichier presse", [j["id"] for j in others], key=f"jr_extra_{sid}_{lang}",
+                format_func=lambda i: next((f"{j['nom']} · {j.get('media') or '?'} ({(j.get('langue') or '?').upper()})"
+                                            + ("" if j.get("email") else " · sans e-mail") for j in others if j["id"] == i), i),
+                placeholder="Rechercher un nom ou un média…",
+                help="Tous les journalistes actifs du fichier presse, en plus des recommandations ci-dessus.")
+            chosen += [j for j in others if j["id"] in extra_ids]
             key = _anthropic_key()
             b1, b2 = st.columns([1.6, 3], vertical_alignment="center")
             if b1.button(f"Préparer {len(chosen)} e-mail{'s' if len(chosen) > 1 else ''} personnalisé{'s' if len(chosen) > 1 else ''}",
@@ -2711,8 +2735,10 @@ def page_presse_journalistes():
 
             drafts = [c for c in mine if c["statut"] == "brouillon"]
             if drafts:
-                section("E-mails à envoyer", "Ouvrez chaque e-mail dans Gmail (ou votre messagerie), joignez le communiqué en PDF, "
-                        "envoyez, puis cliquez sur « Envoyé ».", icon="outgoing_mail")
+                section("E-mails à envoyer", ("Relisez chaque e-mail puis cliquez sur « Envoyer avec le PDF » : il part de votre adresse "
+                                              "avec le communiqué en pièce jointe, dans la langue du journaliste.") if _smtp() else
+                        ("Ouvrez chaque e-mail dans Gmail (ou votre messagerie), joignez le communiqué en PDF, envoyez, puis cliquez "
+                         "sur « Envoyé »."), icon="outgoing_mail")
                 cps_all = s.get("communiques") or {}
                 draft_langs = sorted({c.get("langue") or lang for c in drafts}, key=lambda x: (x != lang, x))
                 dl_cols = st.columns(max(1, len(draft_langs)))
@@ -2732,7 +2758,7 @@ def page_presse_journalistes():
                     with st.container(border=True, key=f"jr_mail_{c['id']}"):
                         st.markdown(journalist_card_html(j, show_reasons=False), unsafe_allow_html=True)
                         if (c.get("langue") or lang) != lang:
-                            st.caption(f"E-mail et communiqué en {_pr().LANGUES.get(c['langue'], c['langue']).lower()} : joindre le PDF "
+                            st.caption(f"E-mail et communiqué en {_pr().LANGUES.get(c['langue'], c['langue']).lower()} : "
                                        f"« {_pr().export_name(cps_all.get(c['langue']) or cp, 'pdf')} ».")
                         e1, e2 = st.columns([2, 3])
                         email = e1.text_input("E-mail du journaliste", j.get("email") or "", key=f"jr_email_{c['id']}",
@@ -2744,24 +2770,56 @@ def page_presse_journalistes():
                                        if j.get("articles") else "") + "</div>", unsafe_allow_html=True)
                         subj = st.text_input("Objet", c.get("objet") or "", key=f"jr_subj_{c['id']}")
                         body = st.text_area("Message", c.get("message") or "", height=230, key=f"jr_body_{c['id']}")
-                        a1, a2, a3, a4 = st.columns([1.2, 1.2, 1, 1], vertical_alignment="center")
-                        a1.link_button("Ouvrir dans Gmail", jr.gmail_url(email, subj, body), icon=":material/mail:", width="stretch")
-                        a2.link_button("Autre messagerie", jr.mailto_url(email, subj, body), icon=":material/forward_to_inbox:", width="stretch")
-                        if a3.button("Enregistrer", key=f"jr_save_{c['id']}", type="secondary", width="stretch"):
-                            def act(db, c=c, j=j, email=email, subj=subj, body=body):
-                                jr.update_contact(db, c["id"], objet=subj, message=body)
-                                if email != (j.get("email") or "") and j.get("nom") != "?":
-                                    jr.save_journalist(db, {**j, "email": email})
-                            if presse_write(act):
-                                st.toast("Enregistré.", icon=":material/check_circle:")
-                                st.rerun()
-                        if a4.button("Envoyé", key=f"jr_sent_{c['id']}", icon=":material/check:", type="primary", width="stretch"):
-                            def act(db, c=c, j=j, email=email, subj=subj, body=body):
-                                jr.update_contact(db, c["id"], objet=subj, message=body, statut="envoye")
-                                if email and email != (j.get("email") or "") and j.get("nom") != "?":
-                                    jr.save_journalist(db, {**j, "email": email})
-                            if presse_write(act):
-                                st.rerun()
+                        cp_c = cps_all.get(c.get("langue")) if isinstance(cps_all.get(c.get("langue")), dict) else cp
+                        smtp = _smtp()
+
+                        def save_fields(db, c=c, j=j, email=email, subj=subj, body=body, **extra):
+                            jr.update_contact(db, c["id"], objet=subj, message=body, **extra)
+                            if email and email != (j.get("email") or "") and j.get("nom") != "?":
+                                jr.save_journalist(db, {**j, "email": email})
+
+                        if smtp:
+                            a1, a2, a3 = st.columns([1.6, 1, 1.1], vertical_alignment="center")
+                            fname = _pr().export_name(cp_c, "pdf")
+                            if a1.button("Envoyer avec le PDF", key=f"jr_send_{c['id']}", icon=":material/send:", type="primary",
+                                         width="stretch", disabled=not email, help=f"Envoyé depuis {smtp['user']} avec « {fname} » en pièce jointe."):
+                                with st.spinner("Préparation du PDF et envoi…"):
+                                    att = pdf_bytes(json.dumps(cp_c, ensure_ascii=False, sort_keys=True), json.dumps(p, sort_keys=True))
+                                    mime = "application/pdf"
+                                    if not att:  # Chromium indisponible : le Word plutôt que rien
+                                        att, fname = _pr().to_docx(cp_c, p), _pr().export_name(cp_c, "docx")
+                                        mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                    try:
+                                        jr.send_email(smtp, email.strip(), subj, body, att, fname, mime)
+                                        ok = True
+                                    except Exception as e:  # noqa: BLE001
+                                        ok = False
+                                        st.error(f"Envoi impossible : {e}. Vérifiez l'adresse et les réglages d'envoi (Paramétrages › Relations presse).",
+                                                 icon=":material/error:")
+                                if ok and presse_write(lambda db: save_fields(db, statut="envoye")):
+                                    st.session_state["jr_flash"] = f"E-mail envoyé à {j.get('nom')} avec « {fname} » en pièce jointe."
+                                    st.rerun()
+                            if a2.button("Enregistrer", key=f"jr_save_{c['id']}", type="secondary", width="stretch"):
+                                if presse_write(save_fields):
+                                    st.toast("Enregistré.", icon=":material/check_circle:")
+                                    st.rerun()
+                            a3.link_button("Ouvrir dans Gmail", jr.gmail_url(email, subj, body), icon=":material/mail:", width="stretch",
+                                           help="Sans pièce jointe : Gmail ne permet pas de joindre un fichier depuis un lien.")
+                        else:
+                            st.info("Pour envoyer l'e-mail avec le PDF en pièce jointe directement d'ici, configurez l'envoi dans "
+                                    "Paramétrages › Relations presse (une seule fois). En attendant, ouvrez l'e-mail dans Gmail et "
+                                    "joignez le PDF téléchargé ci-dessus : Gmail ne permet pas de le joindre automatiquement.",
+                                    icon=":material/info:")
+                            a1, a2, a3, a4 = st.columns([1.2, 1.2, 1, 1], vertical_alignment="center")
+                            a1.link_button("Ouvrir dans Gmail", jr.gmail_url(email, subj, body), icon=":material/mail:", width="stretch")
+                            a2.link_button("Autre messagerie", jr.mailto_url(email, subj, body), icon=":material/forward_to_inbox:", width="stretch")
+                            if a3.button("Enregistrer", key=f"jr_save_{c['id']}", type="secondary", width="stretch"):
+                                if presse_write(save_fields):
+                                    st.toast("Enregistré.", icon=":material/check_circle:")
+                                    st.rerun()
+                            if a4.button("Envoyé", key=f"jr_sent_{c['id']}", icon=":material/check:", type="primary", width="stretch"):
+                                if presse_write(lambda db: save_fields(db, statut="envoye")):
+                                    st.rerun()
 
     # ----- 2. fichier presse
     with tab_file:
@@ -3002,6 +3060,42 @@ def presse_settings():
             if presse_write(action):
                 st.toast("Réglages relations presse enregistrés.", icon=":material/check_circle:")
                 st.rerun()
+    section("Envoi des e-mails aux journalistes", "Pour envoyer depuis la plateforme avec le communiqué en vraie pièce jointe "
+            "(Gmail ne permet pas de joindre un fichier depuis un lien).", icon="send")
+    smtp = _smtp()
+    if smtp:
+        st.success(f"Envoi direct activé depuis {smtp['user']} ({smtp['host']}). Les e-mails envoyés apparaissent aussi dans "
+                   "« Messages envoyés » de cette boîte.", icon=":material/check_circle:")
+        if st.button("M'envoyer un e-mail de test avec un PDF", icon=":material/outgoing_mail:", key="smtp_test"):
+            data_t = load_presse(DB_URL)
+            cp_t = next((cp for x in data_t["sujets"] for lg, cp in (x.get("communiques") or {}).items()
+                         if lg in pr.LANGUES and isinstance(cp, dict) and cp.get("titre")), dict(pr.DEMO_CP, langue="fr"))
+            att = pdf_bytes(json.dumps(cp_t, ensure_ascii=False, sort_keys=True), json.dumps(p, sort_keys=True))
+            try:
+                if att:
+                    _jr().send_email(smtp, smtp["user"], "Test FLUGIA Pilotage : communiqué en pièce jointe",
+                                     "Ceci est un e-mail de test envoyé depuis la plateforme. Le communiqué est en pièce jointe.",
+                                     att, pr.export_name(cp_t, "pdf"))
+                else:
+                    _jr().send_email(smtp, smtp["user"], "Test FLUGIA Pilotage : communiqué en pièce jointe (Word)",
+                                     "Le PDF n'a pas pu être généré sur le serveur : le communiqué est joint en Word.",
+                                     pr.to_docx(cp_t, p), pr.export_name(cp_t, "docx"),
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+                st.success(f"E-mail de test envoyé à {smtp['user']} " + ("avec le PDF." if att else "avec le Word (PDF indisponible sur le serveur)."),
+                           icon=":material/mark_email_read:")
+            except Exception as e:  # noqa: BLE001
+                st.error(f"Envoi impossible : {e}", icon=":material/error:")
+    else:
+        st.markdown(
+            '<div class="fl-checks"><ul>'
+            '<li class="ko"><span>1</span>Créez un mot de passe d\'application Google pour pierre@flugia.com : '
+            '<a href="https://myaccount.google.com/apppasswords" target="_blank">myaccount.google.com/apppasswords</a> '
+            '(la validation en deux étapes doit être activée). Nom : « FLUGIA Pilotage ».</li>'
+            '<li class="ko"><span>2</span>Dans Streamlit (share.streamlit.io › votre app › Settings › Secrets), ajoutez :<br>'
+            '<code>SMTP_USER = "pierre@flugia.com"</code><br><code>SMTP_PASSWORD = "le mot de passe de 16 lettres"</code><br>'
+            '<code>SMTP_FROM_NAME = "Pierre van Steenberghe"</code></li>'
+            '<li class="ko"><span>3</span>Enregistrez : l\'application redémarre et le bouton « Envoyer avec le PDF » apparaît '
+            'sur chaque e-mail préparé.</li></ul></div>', unsafe_allow_html=True)
     section("Sources lues", "Modifiables dans tracking/config/presse.yaml (sans toucher au code).", icon="rss_feed")
     cfg = pr.config()
     st.markdown(

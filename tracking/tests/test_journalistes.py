@@ -90,3 +90,25 @@ def test_fiche_edit_delete(db):
     db.execute("UPDATE ui_presse_journalistes SET source = 'auto' WHERE id = ?", (key,))
     db.commit()
     assert all(x["id"] != key for x in jr.load(db))
+
+
+def test_smtp_send_with_attachment():
+    cfg = jr.smtp_config({"SMTP_USER": "pierre@flugia.com", "SMTP_PASSWORD": "abcd efgh ijkl mnop", "SMTP_FROM_NAME": "Pierre"}.get)
+    assert cfg["host"] == "smtp.gmail.com" and cfg["port"] == 465 and cfg["password"] == "abcdefghijklmnop"
+    assert jr.smtp_config({}.get) is None
+    sent = {}
+
+    class FakeSMTP:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def login(self, u, p): sent["login"] = (u, p)
+        def send_message(self, m): sent["msg"] = m
+
+    jr.send_email(cfg, "anne@lecho.be", "Objet", "Bonjour", b"%PDF-1.4 test", "2026-12-05 - Titre.pdf", smtp_factory=lambda c: FakeSMTP())
+    msg = sent["msg"]
+    att = [part for part in msg.iter_attachments()]
+    assert sent["login"][0] == "pierre@flugia.com" and msg["To"] == "anne@lecho.be"
+    assert len(att) == 1 and att[0].get_filename() == "2026-12-05 - Titre.pdf" and att[0].get_content_type() == "application/pdf"
+    assert att[0].get_content() == b"%PDF-1.4 test"
+    with pytest.raises(ValueError):
+        jr.send_email(cfg, "pas-une-adresse", "o", "m", smtp_factory=lambda c: FakeSMTP())
