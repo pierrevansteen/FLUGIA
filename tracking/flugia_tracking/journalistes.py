@@ -293,7 +293,7 @@ def recommend(sujet: dict, cp: dict, journalists: list[dict], top: int = 10) -> 
                 overlap, best = n, a
         score = 3 * overlap + min(j.get("nb_ia") or 0, 8) * 0.6
         score += 4 if norm(j.get("media") or "") and any(norm(j["media"]) in m or m in norm(j["media"]) for m in medias) else 0
-        score += 2 if (j.get("langue") or "") == lang else (-3 if lang in ("fr", "nl") and j.get("langue") in ("fr", "nl") else 0)
+        score += 1 if (j.get("langue") or "") == lang else 0  # communiqué traduit automatiquement pour les autres langues
         score += 1.5 if j.get("pays") == "BE" else 0
         try:
             age = (datetime.now(timezone.utc) - datetime.fromisoformat((j.get("derniere_parution") or "")[:10]).replace(tzinfo=timezone.utc)).days
@@ -307,8 +307,16 @@ def recommend(sujet: dict, cp: dict, journalists: list[dict], top: int = 10) -> 
             reasons.append(f"{j['nb_ia']} article(s) sur l'IA en 90 jours")
         if medias and any(norm(j.get("media") or "") in m or m in norm(j.get("media") or "x") for m in medias):
             reasons.append("média visé pour ce sujet")
+        if target_lang(j) != lang:
+            reasons.append(f"recevra le communiqué traduit en {LANG_NAMES.get(target_lang(j), 'anglais')}")
         out.append({**j, "score": round(score, 1), "raisons": reasons, "article_proche": best})
     return sorted(out, key=lambda x: -x["score"])[:top]
+
+
+def target_lang(j: dict) -> str:
+    """Langue dans laquelle envoyer le communiqué à ce journaliste (fr, nl ou en ; anglais par défaut pour les autres)."""
+    lang = (j.get("langue") or "fr").lower()
+    return lang if lang in ("fr", "nl", "en") else "en"
 
 
 # ------------------------------------------------------------------ 4. e-mails personnalisés

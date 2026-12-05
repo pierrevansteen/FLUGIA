@@ -2365,11 +2365,11 @@ def STATUS_LABEL(s: dict) -> str:  # noqa: N802
 # ---------- page 3 : communiqués
 def cp_checks(cp: dict, p: dict) -> list[tuple[bool, str]]:
     pr = _pr()
-    wc = pr.word_count(cp)
+    wc = pr.word_count(cp, p)
     words = lambda t: len(re.findall(r"\w+(?:[-'’]\w+)*", t or ""))  # noqa: E731
     chapo_w, title_w = words(cp.get("chapo")), words(cp.get("titre"))
     return [
-        (wc <= pr.MAX_MOTS, f"Une page A4 : {wc} mots sur {pr.MAX_MOTS} maximum"),
+        (wc <= pr.MAX_MOTS, f"Une page A4 : {wc} mots sur {pr.MAX_MOTS} maximum (après le titre, sans le footer)"),
         (title_w <= 14 and not (cp.get("titre") or "").rstrip().endswith(("!", "?")), f"Titre informatif de {title_w} mots (14 maximum), sans « ! » ni « ? »"),
         (35 <= chapo_w <= 80, f"Chapô de {chapo_w} mots (50 à 70 conseillés) avec qui, quoi, quand, où, pourquoi"),
         (len(cp.get("paragraphes") or []) in (2, 3), f"Corps en pyramide inversée : {len(cp.get('paragraphes') or [])} paragraphes"),
@@ -2461,17 +2461,17 @@ def page_presse_communiques():
         st.markdown(f'<div class="fl-checks"><ul>{rows}</ul>' + (f'<div class="lbl">À vérifier avant envoi</div><ul class="todo">{todo}</ul>' if todo else "")
                     + "</div>", unsafe_allow_html=True)
         section("Télécharger", "Word pour retoucher, PDF ou page web pour joindre, texte pour le corps de l'e-mail.", icon="download")
-        slug = re.sub(r"[^a-z0-9]+", "-", cp.get("titre", "communique").lower())[:50].strip("-") or "communique"
+        name = lambda ext: _pr().export_name(cp, ext)  # noqa: E731  date du jour + titre (dans la langue du communiqué)
         d1, d2 = st.columns(2)
-        d1.download_button("Word (.docx)", _pr().to_docx(cp, p), f"communique-{slug}-{lang}.docx", icon=":material/description:", width="stretch",
+        d1.download_button("Word (.docx)", _pr().to_docx(cp, p), name("docx"), icon=":material/description:", width="stretch",
                            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-        d2.download_button("Page A4 (.html)", _pr().to_html(cp, p), f"communique-{slug}-{lang}.html", icon=":material/web:", width="stretch",
+        d2.download_button("Page A4 (.html)", _pr().to_html(cp, p), name("html"), icon=":material/web:", width="stretch",
                            mime="text/html", help="Ouvrir dans le navigateur puis Imprimer › Enregistrer en PDF.")
         d3, d4 = st.columns(2)
-        d3.download_button("Texte (.txt)", _pr().to_text(cp, p), f"communique-{slug}-{lang}.txt", icon=":material/notes:", width="stretch")
+        d3.download_button("Texte (.txt)", _pr().to_text(cp, p), name("txt"), icon=":material/notes:", width="stretch")
         pdf = pdf_bytes(json.dumps(cp, ensure_ascii=False, sort_keys=True), json.dumps(p, sort_keys=True))
         if pdf:
-            d4.download_button("PDF", pdf, f"communique-{slug}-{lang}.pdf", icon=":material/picture_as_pdf:", width="stretch", mime="application/pdf")
+            d4.download_button("PDF", pdf, name("pdf"), icon=":material/picture_as_pdf:", width="stretch", mime="application/pdf")
     section("Ajuster le texte", "Modifiez directement le communiqué : l'aperçu, le contrôle et les fichiers sont mis à jour à l'enregistrement.", icon="edit")
     with st.form(key=f"cp_edit_{s['id']}_{lang}", border=True):
         t = st.text_input("Titre", cp.get("titre", ""))
@@ -2639,7 +2639,7 @@ def page_presse_journalistes():
     # ----- 1. envoyer un communiqué validé
     with tab_send:
         ready = [(s, lang) for s in data["sujets"] for lang, cp in (s.get("communiques") or {}).items()
-                 if lang in _pr().LANGUES and isinstance(cp, dict) and cp.get("valide_le")]
+                 if lang in _pr().LANGUES and isinstance(cp, dict) and cp.get("valide_le") and not cp.get("traduit_de")]
         if not ready:
             empty("Aucun communiqué validé. Validez d'abord un communiqué dans « Communiqués » : vous choisirez ensuite ici à qui l'envoyer.")
         elif not journalists:
@@ -2654,7 +2654,7 @@ def page_presse_journalistes():
             sid, lang = pick.split("|")
             s = next(x for x, _l in ready if x["id"] == sid)
             cp = s["communiques"][lang]
-            mine = [c for c in contacts if c["sujet_id"] == sid and c["langue"] == lang]
+            mine = [c for c in contacts if c["sujet_id"] == sid]  # toutes langues : le communiqué est traduit si besoin
             done = {c["journaliste_id"] for c in mine}
             section("Journalistes recommandés", "Classés selon les sujets qu'ils ont traités récemment, leur langue et les médias visés "
                     "pour ce sujet. Cochez ceux à contacter (5 à 10 suffisent).", icon="person_search")
@@ -2670,14 +2670,41 @@ def page_presse_journalistes():
             b1, b2 = st.columns([1.6, 3], vertical_alignment="center")
             if b1.button(f"Préparer {len(chosen)} e-mail{'s' if len(chosen) > 1 else ''} personnalisé{'s' if len(chosen) > 1 else ''}",
                          icon=":material/auto_awesome:", type="primary", width="stretch", disabled=not (key and chosen)):
-                with st.spinner("Rédaction d'un e-mail personnalisé pour chaque journaliste…"):
+                langs_needed = sorted({jr.target_lang(j) for j in chosen})
+                others = [x for x in langs_needed if x != lang]
+                msg = ("Traduction du communiqué (" + ", ".join(_pr().LANGUES[x].lower() for x in others) + ") et rédaction des e-mails…"
+                       if others else "Rédaction d'un e-mail personnalisé pour chaque journaliste…")
+                with st.spinner(msg):
                     try:
-                        mails = jr.pitches(s, cp, chosen, p, api_key=key)
+                        cps_all = dict(s.get("communiques") or {})
+                        batches = []
+                        for tl in langs_needed:
+                            group = [j for j in chosen if jr.target_lang(j) == tl]
+                            cp_tl = cp
+                            if tl != lang:
+                                have = cps_all.get(tl)
+                                if isinstance(have, dict) and have.get("traduit_de") == lang and have.get("source_valide_le") == cp.get("valide_le"):
+                                    cp_tl = have
+                                else:
+                                    cp_tl = {**_pr().translate(cp, tl, p, api_key=key), "valide_le": cp.get("valide_le"),
+                                             "source_valide_le": cp.get("valide_le")}
+                                    cps_all[tl] = cp_tl
+                            batches.append((tl, jr.pitches(s, cp_tl, group, p, api_key=key)))
                     except Exception as e:  # noqa: BLE001
-                        st.error(f"Rédaction impossible ({type(e).__name__}). Réessayez dans un instant.")
-                        mails = []
-                if mails and presse_write(lambda db: jr.save_contacts(db, sid, lang, mails)):
-                    st.toast(f"{len(mails)} e-mail(s) prêts : relisez-les puis envoyez-les ci-dessous.", icon=":material/mail:")
+                        st.error(f"Traduction ou rédaction impossible ({type(e).__name__}). Réessayez dans un instant.")
+                        batches = []
+
+                def act(db, batches=batches, cps_all=cps_all if batches else None):
+                    if cps_all != (s.get("communiques") or {}):
+                        _pr().update_subject(db, sid, viewer(), communiques=cps_all)
+                    for tl, mails in batches:
+                        jr.save_contacts(db, sid, tl, mails)
+
+                n_mails = sum(len(m) for _tl, m in batches)
+                if n_mails and presse_write(act):
+                    st.toast(f"{n_mails} e-mail(s) prêts" + (" (communiqué traduit en " + ", ".join(_pr().LANGUES[x].lower() for x in others) + ")"
+                                                             if others else "") + " : relisez-les puis envoyez-les ci-dessous.",
+                             icon=":material/mail:")
                     st.rerun()
             b2.caption("Chaque e-mail cite un article récent du journaliste, résume l'actualité et votre avis en deux phrases, "
                        "et propose une interview. Vous relisez et envoyez vous-même depuis votre messagerie.")
@@ -2686,19 +2713,27 @@ def page_presse_journalistes():
             if drafts:
                 section("E-mails à envoyer", "Ouvrez chaque e-mail dans Gmail (ou votre messagerie), joignez le communiqué en PDF, "
                         "envoyez, puis cliquez sur « Envoyé ».", icon="outgoing_mail")
-                slug = re.sub(r"[^a-z0-9]+", "-", cp.get("titre", "communique").lower())[:50].strip("-") or "communique"
-                pdf = pdf_bytes(json.dumps(cp, ensure_ascii=False, sort_keys=True), json.dumps(p, sort_keys=True))
-                if pdf:
-                    st.download_button("Télécharger le communiqué (PDF) à joindre", pdf, f"communique-{slug}-{lang}.pdf",
-                                       icon=":material/picture_as_pdf:", mime="application/pdf")
-                else:
-                    st.download_button("Télécharger le communiqué (Word) à joindre", _pr().to_docx(cp, p), f"communique-{slug}-{lang}.docx",
-                                       icon=":material/description:",
-                                       mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+                cps_all = s.get("communiques") or {}
+                draft_langs = sorted({c.get("langue") or lang for c in drafts}, key=lambda x: (x != lang, x))
+                dl_cols = st.columns(max(1, len(draft_langs)))
+                for col, dl in zip(dl_cols, draft_langs):
+                    cp_dl = cps_all.get(dl) if isinstance(cps_all.get(dl), dict) else cp
+                    label = "Télécharger le communiqué" + (f" en {_pr().LANGUES[dl].lower()}" if len(draft_langs) > 1 or dl != lang else "")
+                    pdf = pdf_bytes(json.dumps(cp_dl, ensure_ascii=False, sort_keys=True), json.dumps(p, sort_keys=True))
+                    if pdf:
+                        col.download_button(f"{label} (PDF)", pdf, _pr().export_name(cp_dl, "pdf"), icon=":material/picture_as_pdf:",
+                                            mime="application/pdf", key=f"jr_dl_{sid}_{dl}", width="stretch")
+                    else:
+                        col.download_button(f"{label} (Word)", _pr().to_docx(cp_dl, p), _pr().export_name(cp_dl, "docx"),
+                                            icon=":material/description:", key=f"jr_dl_{sid}_{dl}", width="stretch",
+                                            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
                 for c in drafts:
                     j = by_id.get(c["journaliste_id"], {"nom": "?", "id": c["journaliste_id"]})
                     with st.container(border=True, key=f"jr_mail_{c['id']}"):
                         st.markdown(journalist_card_html(j, show_reasons=False), unsafe_allow_html=True)
+                        if (c.get("langue") or lang) != lang:
+                            st.caption(f"E-mail et communiqué en {_pr().LANGUES.get(c['langue'], c['langue']).lower()} : joindre le PDF "
+                                       f"« {_pr().export_name(cps_all.get(c['langue']) or cp, 'pdf')} ».")
                         e1, e2 = st.columns([2, 3])
                         email = e1.text_input("E-mail du journaliste", j.get("email") or "", key=f"jr_email_{c['id']}",
                                               placeholder="prenom.nom@media.be")
