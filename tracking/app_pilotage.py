@@ -424,6 +424,12 @@ st.markdown(
     .stApp p, .stApp li {{ line-height: 1.5; }}
     .block-container {{ padding: 2.5rem 3rem 4rem; max-width: 1320px; }}
     .stApp [data-testid="stVerticalBlock"] {{ gap: 16px; }}
+    /* Streamlit place une marge négative (-16 px) sous chaque bloc de texte : elle annule l'espacement entre les blocs
+       et colle les titres de section, légendes et cadres à ce qui suit. On la neutralise partout. */
+    .stMain [data-testid="stMarkdownContainer"], .stMain [data-testid="stCaptionContainer"] {{ margin-bottom: 0 !important; }}
+    .stMain [data-testid="stMarkdownContainer"] > :last-child, .stMain [data-testid="stMarkdownContainer"] p:last-child {{ margin-bottom: 0; }}
+    /* Boutons en pilule (sélecteurs « Afficher », « Langue », filtres) : un vrai écart entre chaque choix */
+    .stMain [data-testid="stButtonGroup"] div:has(> button) {{ gap: 8px !important; flex-wrap: wrap; }}
     [data-testid="stCaptionContainer"], .stCaption {{ color: var(--muted) !important; font-size: .8125rem; }}
 
     /* Barre supérieure : invisible (le menu latéral porte la navigation) */
@@ -564,7 +570,7 @@ st.markdown(
     .fl-dot.bad {{ background: var(--bad); }}
 
     /* ---------- Sections ---------- */
-    .fl-section {{ display: flex; gap: 12px; align-items: center; margin: 32px 0 4px; }}
+    .fl-section {{ display: flex; gap: 12px; align-items: center; margin: 24px 0 2px; }}
     .fl-section.first {{ margin-top: 8px; }}
     .fl-section .ico {{ flex: none; width: 36px; height: 36px; border-radius: var(--r-sm); display: inline-flex; align-items: center; justify-content: center;
         font-size: 20px; color: var(--cta); background: var(--surface); border: 1px solid var(--line); }}
@@ -630,7 +636,7 @@ st.markdown(
     .fl-alert-detail {{ color: var(--muted); font-size: .875rem; line-height: 1.5; margin-bottom: 14px; }}
     .fl-alert-act {{ font-size: .875rem; color: var(--ink-2); background: var(--softer); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 14px 16px; line-height: 1.5; }}
     .fl-alert-act b {{ color: var(--cta); font-weight: 600; }}
-    [class*="st-key-done_"] {{ margin-top: 8px; }}
+    [class*="st-key-done_"] {{ margin-top: 4px; }}
     [class*="st-key-done_"] button[kind] {{ min-height: 40px !important; border-radius: 999px !important; font-weight: 600 !important;
         color: var(--ink) !important; background: var(--surface) !important; border: 1px solid var(--line) !important; box-shadow: none !important; }}
     [class*="st-key-done_"] button[kind]:hover {{ border-color: var(--cta) !important; color: var(--cta) !important; }}
