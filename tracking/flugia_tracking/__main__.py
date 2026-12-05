@@ -3,6 +3,7 @@
   status       quelles sources sont configurées
   collect      collecte les données (par défaut les 7 derniers jours, re-collectés chaque nuit)
   run          collecte + KPIs + alertes + notification + tableau de bord (ce que lance GitHub Actions)
+  presse       veille de 18h : actualité IA et sujets presse, fichier presse, veille X (lancée par GitHub Actions)
   dashboard    régénère le tableau de bord sans collecter
   test-notify  envoie un exemple d'alertes et de rapport PDF (données fictives) sur Slack / e-mail
   demo         remplit une base de démonstration et génère le tableau de bord (données fictives)
@@ -128,16 +129,6 @@ def cmd_run(args):
     except Exception as e:  # noqa: BLE001  (le site injoignable ne doit pas bloquer la collecte)
         db.conn.rollback()
         print(f"Veille du site indisponible : {e}")
-    presse_alert = None
-    try:  # relations presse : veille de l'actualité IA et sujets notés pour la presse belge
-        from . import presse
-        bilan = presse.run(db)
-        presse_alert = presse.alert_text(bilan["sujets"], bilan["seuil"])
-        from . import journalistes  # fichier presse : journalistes qui écrivent sur l'IA
-        journalistes.run(db)
-    except Exception as e:  # noqa: BLE001  (la veille presse ne doit pas bloquer la collecte)
-        db.conn.rollback()
-        print(f"Veille presse indisponible : {type(e).__name__}: {e}")
     snap = kpis.compute(db)
     all_alerts = alerts_mod.evaluate(snap, objectives_mod.load(db), db)
     weekly = args.weekly or date.today().weekday() == 0
@@ -160,7 +151,32 @@ def cmd_run(args):
     else:
         sent = notify.send_alerts(new_alerts, snap)
     print("Diffusion : " + (", ".join(sent) if sent else "rien à envoyer"))
-    if presse_alert:
+
+
+def cmd_presse(args):
+    """Veille de 18h : actualité IA et sujets pour la presse, fichier presse, veille X des grands comptes de l'IA."""
+    db = DB()
+    presse_alert = None
+    try:  # relations presse : veille de l'actualité IA et sujets notés pour la presse belge
+        from . import presse
+        bilan = presse.run(db)
+        presse_alert = presse.alert_text(bilan["sujets"], bilan["seuil"])
+    except Exception as e:  # noqa: BLE001  (une étape en panne ne doit pas bloquer les suivantes)
+        db.conn.rollback()
+        print(f"Veille presse indisponible : {type(e).__name__}: {e}")
+    try:  # fichier presse : journalistes qui écrivent sur l'IA
+        from . import journalistes
+        journalistes.run(db)
+    except Exception as e:  # noqa: BLE001
+        db.conn.rollback()
+        print(f"Fichier presse indisponible : {type(e).__name__}: {e}")
+    try:  # veille X : posts des grands comptes de l'IA
+        from . import xwatch
+        xwatch.run(db, os.environ.get("X_BEARER_TOKEN"))
+    except Exception as e:  # noqa: BLE001
+        db.conn.rollback()
+        print(f"Veille X indisponible : {type(e).__name__}: {e}")
+    if presse_alert and not args.no_notify:
         sent = notify.send("Relations presse : nouveaux sujets à saisir", presse_alert)
         print("Sujets presse : " + (", ".join(sent) if sent else "affichés dans la console"))
 
@@ -195,6 +211,9 @@ def main(argv=None):
             sp.add_argument("--no-notify", action="store_true")
             sp.add_argument("--no-ai", action="store_true", help="ne pas appeler Claude pour la synthèse")
         sp.set_defaults(func=func)
+    sp = sub.add_parser("presse")
+    sp.add_argument("--no-notify", action="store_true")
+    sp.set_defaults(func=cmd_presse)
     sub.add_parser("dashboard").set_defaults(func=cmd_dashboard)
     sub.add_parser("test-notify").set_defaults(func=cmd_test_notify)
     sp = sub.add_parser("demo")

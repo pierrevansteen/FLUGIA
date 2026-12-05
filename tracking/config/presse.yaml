@@ -1,4 +1,4 @@
-# Veille presse IA : sources lues chaque nuit (et à la demande depuis l'interface, page « Sujets à traiter »).
+# Veille presse IA : sources lues chaque jour à 18h (et à la demande depuis l'interface, page « Sujets à traiter »).
 # Ajoutez / retirez librement. Aucune clé n'est nécessaire pour ces sources ; seule la notation utilise Claude.
 
 # GDELT : base mondiale d'actualités (plus de 100 langues, mise à jour toutes les 15 minutes), gratuite.
@@ -68,12 +68,12 @@ expertise:
 # (modifiables aussi dans Paramétrages > Relations presse)
 mots_cles: ["FLUGIA", "Belgique", "België", "PME", "kmo", "AI Act", "agents IA"]
 
-# Note minimale pour qu'un nouveau sujet soit envoyé en alerte (Slack / e-mail) après la veille de nuit.
+# Note minimale pour qu'un nouveau sujet soit envoyé en alerte (Slack / e-mail) après la veille de 18h.
 seuil_alerte: 70
 
 # ---------------------------------------------------------------------------------------------------------
 # Fichier presse automatique : flux de médias belges et français qui signent leurs articles.
-# Chaque nuit, les journalistes qui écrivent sur l'IA y sont repérés (nom, média, articles récents).
+# Chaque jour à 18h, les journalistes qui écrivent sur l'IA y sont repérés (nom, média, articles récents).
 # Les médias qui bloquent la lecture automatique (L'Echo, De Tijd, Le Soir, De Standaard…) : ajout manuel
 # dans Relations presse › Journalistes.
 medias:

@@ -37,7 +37,7 @@ Le tableau de bord est écrit dans `site/index.html`, avec les chiffres bruts da
 
 ## Mise en production (GitHub Actions, gratuit)
 
-Le workflow `.github/workflows/tracking.yml` tourne chaque nuit vers 6h20 (heure de Bruxelles). On peut aussi le lancer à la main depuis l'onglet **Actions** (bouton « Run workflow », avec `days = 90` la première fois).
+Le workflow `.github/workflows/tracking.yml` tourne chaque matin vers 6h20 (heure de Bruxelles) pour le marketing, et chaque jour à 18h pour la veille presse, le fichier presse et la veille X. Au lancement manuel, choisissez « marketing », « presse » ou « les deux ». On peut aussi le lancer à la main depuis l'onglet **Actions** (bouton « Run workflow », avec `days = 90` la première fois).
 
 Dans **Settings → Secrets and variables → Actions** :
 - **Secrets** : les jetons et mots de passe (`GOOGLE_SERVICE_ACCOUNT_JSON`, `META_ACCESS_TOKEN`, `LINKEDIN_ACCESS_TOKEN`, `GOOGLE_ADS_*`, `ANTHROPIC_API_KEY`, `SLACK_WEBHOOK_URL`, `DATABASE_URL`…).
@@ -100,7 +100,7 @@ Les tests simulent les réponses de chaque API : ils tournent sans aucun accès.
 Section « Relations presse » du Pilotage : repérer dans l'actualité mondiale de l'IA les sujets sur lesquels le CEO peut
 prendre la parole dans la presse belge, choisir une position tranchée, puis obtenir un communiqué de presse d'une page A4.
 
-1. **Veille** (chaque nuit, ou bouton « Lancer la veille maintenant ») : GDELT (presse mondiale, plus de 100 langues),
+1. **Veille** (chaque jour à 18h, ou bouton « Lancer la veille maintenant ») : GDELT (presse mondiale, plus de 100 langues),
    Google Actualités (Belgique FR/NL, France, Europe, États-Unis, ce que publie déjà la presse belge) et flux RSS de médias.
    Les sources se règlent dans `config/presse.yaml`. Aucune clé n'est nécessaire pour la lecture.
 2. **Notation** : Claude regroupe les articles en sujets et les note sur 100 (actualité, intérêt pour la Belgique,
@@ -115,11 +115,17 @@ prendre la parole dans la presse belge, choisir une position tranchée, puis obt
 5. **LinkedIn** : une fois le communiqué validé, post personnel aux codes du réseau (accroche avant « voir plus », paragraphes
    courts, question finale, 3 à 5 hashtags, lien en premier commentaire), 3 accroches au choix, idée de visuel, contrôle
    automatique, bouton « Ouvrir LinkedIn » avec le texte prérempli.
+6. **Veille X** (chaque jour à 18h) : posts des grands comptes X de l'IA (OpenAI, Anthropic, Google DeepMind, Meta AI,
+   Mistral AI, NVIDIA…, liste dans `config/x.yaml`). Page « Veille X » : posts les plus engageants, formats qui marchent,
+   comparatif des comptes et, à la demande, enseignements et idées de posts pour FLUGIA (Claude). L'API X est payante à
+   l'usage (crédits prépayés sur console.x.com, environ 10 à 20 $ par mois avec les réglages par défaut) : secret GitHub
+   `X_BEARER_TOKEN`. Sans jeton, l'étape est simplement ignorée.
 
 Réglages (Paramétrages › Relations presse) : nom du porte-parole, fonction, contact presse, « À propos », mots-clés suivis.
-Il faut la clé `ANTHROPIC_API_KEY` dans les secrets GitHub (veille de nuit) et dans ceux de l'application Streamlit
+Il faut la clé `ANTHROPIC_API_KEY` dans les secrets GitHub (veille de 18h) et dans ceux de l'application Streamlit
 (boutons de l'interface). Avec Postgres et un utilisateur restreint pour l'interface :
-`GRANT SELECT, INSERT, UPDATE, DELETE ON ui_presse_articles, ui_presse_sujets TO <utilisateur_interface>;`
+`GRANT SELECT, INSERT, UPDATE, DELETE ON ui_presse_articles, ui_presse_sujets TO <utilisateur_interface>;` (la veille X
+n'a besoin que de la lecture : `GRANT SELECT ON ui_x_comptes, ui_x_posts TO <utilisateur_interface>;`)
 
 ## Interface de pilotage (consultation à la demande)
 

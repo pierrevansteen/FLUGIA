@@ -1,0 +1,32 @@
+# Veille X (Twitter) : comptes des grandes entreprises de l'IA, suivis pour voir quels contenus fonctionnent.
+# Ajoutez / retirez librement des comptes (nom d'utilisateur sans @). Les comptes introuvables sont signalés.
+#
+# L'API X est payante à l'usage depuis février 2026 (environ 0,005 $ par post lu, 0,010 $ par profil lu, sans abonnement).
+# Avec les réglages ci-dessous : environ 10 à 20 $ par mois. Les lectures sont limitées :
+#   - chaque jour, seuls les nouveaux posts sont lus (pas les réponses ni les reposts) ;
+#   - le lundi, les chiffres (vues, j'aime, reposts) des posts de la semaine sont relus une fois.
+# Jeton : secret GitHub X_BEARER_TOKEN (console.x.com › votre app › Bearer token, avec des crédits prépayés).
+
+max_posts_par_compte: 10      # au plus, par compte et par passage
+relecture_hebdomadaire: true  # le lundi : chiffres à jour des posts des 7 derniers jours
+
+comptes:
+  # Laboratoires et assistants
+  - {compte: OpenAI, categorie: Laboratoire}
+  - {compte: AnthropicAI, categorie: Laboratoire}
+  - {compte: claudeai, categorie: Assistant}
+  - {compte: GoogleDeepMind, categorie: Laboratoire}
+  - {compte: GeminiApp, categorie: Assistant}
+  - {compte: AIatMeta, categorie: Laboratoire}
+  - {compte: MistralAI, categorie: Laboratoire}
+  - {compte: xai, categorie: Laboratoire}
+  - {compte: deepseek_ai, categorie: Laboratoire}
+  - {compte: perplexity_ai, categorie: Assistant}
+  - {compte: cohere, categorie: Laboratoire}
+  # Plateformes, infrastructure et outils
+  - {compte: nvidia, categorie: Infrastructure}
+  - {compte: huggingface, categorie: Plateforme}
+  - {compte: MicrosoftAI, categorie: Plateforme}
+  - {compte: runwayml, categorie: Outil}
+  - {compte: elevenlabsio, categorie: Outil}
+  - {compte: midjourney, categorie: Outil}

@@ -2,9 +2,16 @@ name: Tracking marketing & commercial
 
 on:
   schedule:
-    - cron: "23 5 * * *"   # chaque nuit vers 6h20 (heure de Bruxelles)
+    - cron: "23 5 * * *"    # marketing : chaque matin vers 6h20 (heure de Bruxelles)
+    - cron: "7 16 * * *"    # veille presse et X à 18h (heure d'été de Bruxelles)
+    - cron: "7 17 * * *"    # veille presse et X à 18h (heure d'hiver de Bruxelles)
   workflow_dispatch:
     inputs:
+      veille:
+        description: "Que lancer ?"
+        type: choice
+        options: [marketing, presse, les deux]
+        default: marketing
       days:
         description: "Nombre de jours à (re)collecter (90 pour un historique)"
         default: "7"
@@ -66,6 +73,8 @@ jobs:
       LINKEDIN_ORGANIZATION_ID: ${{ vars.LINKEDIN_ORGANIZATION_ID || secrets.LINKEDIN_ORGANIZATION_ID }}
       # Microsoft Clarity : comportement des visiteurs (un appel par jour)
       CLARITY_API_TOKEN: ${{ secrets.CLARITY_API_TOKEN }}
+      # Veille X des grands comptes de l'IA (API X payante à l'usage, crédits sur console.x.com)
+      X_BEARER_TOKEN: ${{ secrets.X_BEARER_TOKEN }}
       # IA : mesure GEO + synthèse hebdomadaire
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       # Plus tard : base de l'app et facturation
@@ -83,30 +92,57 @@ jobs:
       ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
       DASHBOARD_URL: ${{ vars.DASHBOARD_URL || secrets.DASHBOARD_URL }}
     steps:
+      - name: Choisir la veille à lancer
+        id: mode
+        working-directory: ${{ github.workspace }}   # avant le checkout, le dossier tracking n'existe pas encore
+        run: |
+          EVENT="${{ github.event_name }}"; CRON="${{ github.event.schedule }}"; CHOIX="${{ github.event.inputs.veille }}"
+          MARKETING=false; PRESSE=false
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            case "$CHOIX" in presse) PRESSE=true ;; "les deux") MARKETING=true; PRESSE=true ;; *) MARKETING=true ;; esac
+          elif [ "$CRON" = "23 5 * * *" ]; then
+            MARKETING=true
+          else
+            # deux horaires UTC pour tomber à 18h à Bruxelles toute l'année : on garde celui qui correspond à l'heure du jour
+            OFFSET=$(TZ=Europe/Brussels date +%z)
+            if { [ "$OFFSET" = "+0200" ] && [ "$CRON" = "7 16 * * *" ]; } || { [ "$OFFSET" = "+0100" ] && [ "$CRON" = "7 17 * * *" ]; }; then
+              PRESSE=true
+            fi
+          fi
+          echo "marketing=$MARKETING" >> "$GITHUB_OUTPUT"
+          echo "presse=$PRESSE" >> "$GITHUB_OUTPUT"
+          echo "Marketing : $MARKETING, veille presse et X : $PRESSE"
+
       - uses: actions/checkout@v4
+        if: steps.mode.outputs.marketing == 'true' || steps.mode.outputs.presse == 'true'
 
       - name: Connexion Google (sans clé)
+        if: steps.mode.outputs.marketing == 'true'
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: projects/1059369323896/locations/global/workloadIdentityPools/github/providers/github-provider
           service_account: tracking@flugia-tracking.iam.gserviceaccount.com
 
       - name: Transmettre les identifiants Google aux collecteurs
+        if: steps.mode.outputs.marketing == 'true'
         run: echo "GOOGLE_SERVICE_ACCOUNT_JSON=$GOOGLE_APPLICATION_CREDENTIALS" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v5
+        if: steps.mode.outputs.marketing == 'true' || steps.mode.outputs.presse == 'true'
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: tracking/requirements.txt
 
       - run: pip install -r requirements.txt
+        if: steps.mode.outputs.marketing == 'true' || steps.mode.outputs.presse == 'true'
 
       - name: Navigateur pour le rapport PDF
+        if: steps.mode.outputs.marketing == 'true'
         run: python -m playwright install --with-deps chromium
 
       - name: Restaurer la base SQLite (si pas de DATABASE_URL)
-        if: env.DATABASE_URL == ''
+        if: env.DATABASE_URL == '' && (steps.mode.outputs.marketing == 'true' || steps.mode.outputs.presse == 'true')
         uses: actions/cache/restore@v4
         with:
           path: tracking/data/tracking.db
@@ -114,6 +150,7 @@ jobs:
           restore-keys: tracking-db-
 
       - name: Collecte, alertes, tableau de bord
+        if: steps.mode.outputs.marketing == 'true'
         run: |
           ARGS="--days ${{ github.event.inputs.days || '7' }}"
           if [ "${{ github.event.inputs.weekly }}" = "true" ]; then ARGS="$ARGS --weekly"; fi
@@ -121,14 +158,19 @@ jobs:
           if [ "${{ github.event.inputs.test_notification }}" = "true" ]; then python -m flugia_tracking test-notify; fi
           python -m flugia_tracking run $ARGS
 
+      - name: Veille de 18h (actualité IA, sujets presse, fichier presse, veille X)
+        if: steps.mode.outputs.presse == 'true'
+        run: python -m flugia_tracking presse
+
       - name: Sauvegarder la base SQLite
-        if: always() && env.DATABASE_URL == ''
+        if: always() && env.DATABASE_URL == '' && (steps.mode.outputs.marketing == 'true' || steps.mode.outputs.presse == 'true')
         uses: actions/cache/save@v4
         with:
           path: tracking/data/tracking.db
           key: tracking-db-${{ github.run_id }}
 
       - name: Publier le tableau de bord et le rapport PDF (artefact téléchargeable)
+        if: steps.mode.outputs.marketing == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: tableau-de-bord

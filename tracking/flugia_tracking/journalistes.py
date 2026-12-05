@@ -257,7 +257,7 @@ def save_journalist(db, j: dict) -> str:
 
 
 def delete_journalist(db, key: str) -> None:
-    """Retire la fiche du fichier presse. Elle reste marquée supprimée pour que la collecte de nuit ne la recrée pas ;
+    """Retire la fiche du fichier presse. Elle reste marquée supprimée pour que la veille de 18h ne la recrée pas ;
     les e-mails pas encore envoyés sont effacés, l'historique des envois est gardé."""
     init(db)
     db.execute("UPDATE ui_presse_journalistes SET supprime = 1, actif = 0, maj_le = ? WHERE id = ?", (presse.now_iso(), key))
