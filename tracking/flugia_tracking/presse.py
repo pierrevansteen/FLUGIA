@@ -83,14 +83,32 @@ DEFAULT_PARAMS = {
     "presse.porte_parole": "Pierre van Steenberghe",
     "presse.fonction": "CEO de FLUGIA",
     "presse.contact_nom": "Pierre van Steenberghe",
-    "presse.contact_email": "",
-    "presse.contact_tel": "",
+    "presse.contact_fonction": "CEO de FLUGIA",
+    "presse.contact_email": os.environ.get("PRESSE_CONTACT_EMAIL", ""),
+    "presse.contact_tel": os.environ.get("PRESSE_CONTACT_TEL", ""),
     "presse.ville": "Bruxelles",
     "presse.a_propos": (
-        "FLUGIA est une entreprise belge, basée à Bruxelles, qui développe des « AI Co-Workers » : des collaborateurs IA "
-        "connectés aux outils des PME, commerces et indépendants pour prendre en charge les tâches récurrentes (marketing, "
-        "service client, ventes, RH, finance, juridique), toujours sous contrôle humain. Conçue en Europe, la plateforme "
-        "respecte le RGPD et les principes de l'AI Act. Sélectionnée par l'accélérateur Start it @cbc. Plus d'informations : flugia.com"
+        "Fondée en Belgique, FLUGIA est une entreprise technologique européenne qui réinvente la façon dont les entreprises "
+        "travaillent avec l'intelligence artificielle. Sa plateforme unique permet à chaque organisation, quelle que soit sa "
+        "taille, d'activer l'IA au cœur de ses activités grâce à des « AI Co-Workers » : des collaborateurs IA qui prennent en "
+        "charge le marketing, le service client, les ventes, les ressources humaines, la finance ou le juridique, sous contrôle "
+        "humain et dans le respect du RGPD et de l'AI Act. Sa vision : redynamiser l'économie européenne en rendant chaque "
+        "entreprise plus efficiente, plus performante et plus compétitive. flugia.com"
+    ),
+    "presse.a_propos_nl": (
+        "FLUGIA, opgericht in België, is een Europees technologiebedrijf dat de manier waarop bedrijven met artificiële "
+        "intelligentie werken opnieuw uitvindt. Met zijn unieke platform kan elke organisatie, ongeacht haar omvang, AI in het "
+        "hart van haar activiteiten inzetten dankzij ‘AI Co-Workers’: AI-medewerkers die marketing, klantenservice, verkoop, HR, "
+        "financiën of juridische taken op zich nemen, onder menselijk toezicht en in overeenstemming met de AVG en de AI Act. "
+        "De visie van FLUGIA: de Europese economie nieuw leven inblazen door elk bedrijf efficiënter, performanter en "
+        "competitiever te maken. flugia.com"
+    ),
+    "presse.a_propos_en": (
+        "Founded in Belgium, FLUGIA is a European technology company reinventing the way businesses work with artificial "
+        "intelligence. Its unique platform enables every organisation, whatever its size, to put AI at the heart of its "
+        "operations through ‘AI Co-Workers’: AI teammates that take on marketing, customer service, sales, HR, finance and "
+        "legal work, under human oversight and in line with the GDPR and the EU AI Act. FLUGIA’s vision is to re-energise the "
+        "European economy by making every business more efficient, more productive and more competitive. flugia.com"
     ),
 }
 
@@ -666,7 +684,7 @@ LABELS = {
     "nl": {"cp": "Persbericht", "diff": "Voor onmiddellijke publicatie", "about": "Over FLUGIA", "contact": "Perscontact",
            "says": "zegt", "city": {"Bruxelles": "Brussel"}},
     "en": {"cp": "Press release", "diff": "For immediate release", "about": "About FLUGIA", "contact": "Media contact",
-           "says": "says", "city": {"Bruxelles": "Brussels"}},
+           "says": "said", "city": {"Bruxelles": "Brussels"}},
 }
 
 
@@ -679,6 +697,13 @@ def dateline(langue: str, ville: str, d: date | None = None) -> str:
     if langue == "nl":
         return f"{city}, {d.day} {MOIS['nl'][d.month - 1]} {d.year}"
     return f"{city}, le {d.day}{'er' if d.day == 1 else ''} {MOIS['fr'][d.month - 1]} {d.year}"
+
+
+def date_only(langue: str, d: date | None = None) -> str:
+    d = d or date.today()
+    if langue == "en":
+        return f"{MOIS['en'][d.month - 1]} {d.day}, {d.year}"
+    return f"{d.day}{'er' if d.day == 1 and langue == 'fr' else ''} {MOIS.get(langue, MOIS['fr'])[d.month - 1]} {d.year}"
 
 
 def quote_marks(langue: str) -> tuple[str, str]:
@@ -699,9 +724,42 @@ def _split(cp: dict) -> tuple[list[str], list[str]]:
     return paras[:at], paras[at:]
 
 
+def quote_sentence(cp: dict, p: dict) -> str:
+    """Citation intégrée au texte, à la manière des communiqués des grandes entreprises :
+    « … », déclare Prénom Nom, fonction."""
+    lang = cp.get("langue", "fr")
+    o, c = quote_marks(lang)
+    q = _quote(cp)
+    if q.endswith("."):  # « … contrôle humain », déclare … / “… control,” said …
+        q = q[:-1] + ("," if lang == "en" else "")
+    if lang == "en":
+        return f"{o}{q}{c} {LABELS['en']['says']} {p['presse.porte_parole']}, {localized(p['presse.fonction'], lang)}."
+    return f"{o}{q}{c}, {LABELS.get(lang, LABELS['fr'])['says']} {p['presse.porte_parole']}, {localized(p['presse.fonction'], lang)}."
+
+
+FONCTION_TR = {"nl": (("CEO de FLUGIA", "CEO van FLUGIA"),), "en": (("CEO de FLUGIA", "CEO of FLUGIA"),)}
+
+
+def localized(text: str | None, lang: str) -> str:
+    """« CEO de FLUGIA » -> « CEO van FLUGIA » / « CEO of FLUGIA » dans les communiqués NL et EN."""
+    for fr, other in FONCTION_TR.get(lang, ()):
+        if text == fr:
+            return other
+    return text or ""
+
+
+def contact_lines(p: dict, lang: str = "fr") -> list[str]:
+    lines = [p.get("presse.contact_nom"), localized(p.get("presse.contact_fonction"), lang), p.get("presse.contact_email"), p.get("presse.contact_tel")]
+    lines = [x for x in lines if x]
+    return lines or ["[Contact presse à renseigner dans Paramétrages › Relations presse]"]
+
+
 def contact_line(p: dict) -> str:
-    return " · ".join(x for x in (p.get("presse.contact_nom"), p.get("presse.contact_email"), p.get("presse.contact_tel")) if x) \
-        or "[Contact presse à renseigner dans Paramétrages]"
+    return " · ".join(contact_lines(p))
+
+
+def about_text(p: dict, lang: str) -> str:
+    return (p.get(f"presse.a_propos_{lang}") if lang != "fr" else None) or p.get("presse.a_propos", "")
 
 
 def logo_svg() -> str:
@@ -712,51 +770,45 @@ def logo_svg() -> str:
 
 
 def to_html(cp: dict, p: dict, d: date | None = None) -> str:
-    """Communiqué mis en page sur une feuille A4 (imprimable / « Enregistrer en PDF » depuis le navigateur)."""
+    """Communiqué sur une feuille A4, mise en page sobre et corporate (imprimable / « Enregistrer en PDF »)."""
     lang = cp.get("langue", "fr")
     lb = LABELS.get(lang, LABELS["fr"])
-    o, c = quote_marks(lang)
     e = html.escape
     before, after = _split(cp)
-    quote = (f'<blockquote><p>{o}{e(_quote(cp))}{c}</p>'
-             f'<cite>— {e(p["presse.porte_parole"])}, {e(p["presse.fonction"])}</cite></blockquote>')
-    body = "".join(f"<p>{e(x)}</p>" for x in before) + quote + "".join(f"<p>{e(x)}</p>" for x in after)
+    city_date = dateline(lang, p.get("presse.ville", "Bruxelles"), d)
+    first = f'<p><span class="dl">{e(city_date)} —</span> {e(cp.get("chapo", ""))}</p>'
+    body = first + "".join(f"<p>{e(x)}</p>" for x in before) + f'<p>{e(quote_sentence(cp, p))}</p>' + "".join(f"<p>{e(x)}</p>" for x in after)
+    contact = "<br>".join(e(x) for x in contact_lines(p, lang))
     svg = re.sub(r"<svg", '<svg class="logo"', logo_svg(), count=1)
     return f"""<!DOCTYPE html><html lang="{lang}"><head><meta charset="utf-8"><title>{e(cp.get('titre', ''))}</title>
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 @page {{ size: A4; margin: 0; }}
 * {{ box-sizing: border-box; }}
-body {{ margin: 0; background: #eef2f7; font-family: Inter, Arial, Helvetica, sans-serif; color: #0f0f0f; }}
-.page {{ width: 210mm; min-height: 297mm; margin: 0 auto; background: #fff; padding: 16mm 18mm 14mm; position: relative; overflow: hidden; }}
-.page::before {{ content: ""; position: absolute; inset: 0 0 auto 0; height: 5px; background: linear-gradient(90deg, #4361ee, #4cc9f0); }}
-.top {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 9mm; }}
-.logo {{ height: 26px; width: auto; }}
-.kind {{ text-align: right; }}
-.kind b {{ display: block; font-size: 10.5pt; letter-spacing: .12em; text-transform: uppercase; color: #4361ee; }}
-.kind span {{ font-size: 8.5pt; color: #6b7280; }}
-h1 {{ font-size: 19pt; line-height: 1.18; letter-spacing: -0.02em; margin: 0 0 3mm; font-weight: 800; }}
-h2 {{ font-size: 11.5pt; line-height: 1.4; font-weight: 500; color: #3f3f3f; margin: 0 0 6mm; }}
-p {{ font-size: 10.5pt; line-height: 1.5; margin: 0 0 3.2mm; text-align: justify; hyphens: auto; }}
-.chapo {{ font-weight: 600; }}
-.chapo .dl {{ color: #4361ee; }}
-blockquote {{ margin: 4mm 0 4.5mm; padding: 3.5mm 5mm 3.5mm 6mm; border-left: 3px solid #4361ee; background: #f6f8fb; border-radius: 0 6px 6px 0; }}
-blockquote p {{ font-size: 11pt; font-style: italic; text-align: left; margin: 0 0 1.5mm; }}
-cite {{ font-size: 9pt; font-style: normal; font-weight: 600; color: #3f3f3f; }}
-.end {{ text-align: center; color: #6b7280; letter-spacing: .3em; margin: 4mm 0 5mm; font-size: 10pt; }}
-.box {{ border-top: 1px solid #dfe6ef; padding-top: 3.5mm; margin-top: 2mm; }}
-.box h3 {{ font-size: 8.5pt; letter-spacing: .1em; text-transform: uppercase; color: #6b7280; margin: 0 0 1.5mm; }}
-.box p {{ font-size: 8.8pt; line-height: 1.45; color: #3f3f3f; margin: 0 0 3mm; text-align: left; }}
+body {{ margin: 0; background: #f5f5f7; color: #1d1d1f;
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; }}
+.page {{ width: 210mm; min-height: 297mm; margin: 0 auto; background: #fff; padding: 16mm 20mm 13mm; position: relative; }}
+header {{ display: flex; justify-content: space-between; align-items: flex-end; padding-bottom: 5mm; border-bottom: 0.6pt solid #d2d2d7; }}
+.logo {{ height: 20px; width: auto; display: block; }}
+.kind {{ text-align: right; font-size: 7.5pt; line-height: 1.5; color: #6e6e73; letter-spacing: .06em; text-transform: uppercase; }}
+.date {{ margin: 8mm 0 2.5mm; font-size: 8.5pt; color: #6e6e73; }}
+h1 {{ font-size: 21pt; line-height: 1.17; letter-spacing: -0.012em; font-weight: 700; margin: 0 0 3mm; }}
+h2 {{ font-size: 11.5pt; line-height: 1.42; font-weight: 400; color: #6e6e73; margin: 0 0 7mm; }}
+p {{ font-size: 10pt; line-height: 1.58; margin: 0 0 3.4mm; text-align: left; }}
+.dl {{ font-weight: 700; }}
+.end {{ text-align: center; color: #86868b; font-size: 9pt; letter-spacing: .25em; margin: 4mm 0 6mm; }}
+footer {{ border-top: 0.6pt solid #d2d2d7; padding-top: 4.5mm; display: grid; grid-template-columns: 52mm 1fr; gap: 9mm; }}
+footer h3 {{ font-size: 7.5pt; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #1d1d1f; margin: 0 0 1.8mm; }}
+footer p {{ font-size: 8.2pt; line-height: 1.5; color: #424245; margin: 0; }}
 @media print {{ body {{ background: #fff; }} .page {{ margin: 0; }} }}
 </style></head><body><div class="page">
-<div class="top">{svg}<div class="kind"><b>{lb['cp']}</b><span>{lb['diff']}</span></div></div>
+<header>{svg}<div class="kind">{lb['cp']}<br>{lb['diff']}</div></header>
+<div class="date">{e(date_only(lang, d))}</div>
 <h1>{e(cp.get('titre', ''))}</h1>
 <h2>{e(cp.get('sous_titre', ''))}</h2>
-<p class="chapo"><span class="dl">{e(dateline(lang, p.get('presse.ville', 'Bruxelles'), d))} –</span> {e(cp.get('chapo', ''))}</p>
 {body}
 <div class="end">###</div>
-<div class="box"><h3>{lb['about']}</h3><p>{e(p.get('presse.a_propos', ''))}</p>
-<h3>{lb['contact']}</h3><p>{e(contact_line(p))}</p></div>
+<footer><div><h3>{lb['contact']}</h3><p>{contact}</p></div>
+<div><h3>{lb['about']}</h3><p>{e(about_text(p, lang))}</p></div></footer>
 </div></body></html>"""
 
 
@@ -764,70 +816,91 @@ def to_text(cp: dict, p: dict, d: date | None = None) -> str:
     """Version texte (corps d'e-mail aux journalistes)."""
     lang = cp.get("langue", "fr")
     lb = LABELS.get(lang, LABELS["fr"])
-    o, c = quote_marks(lang)
     before, after = _split(cp)
-    quote = f"{o}{_quote(cp)}{c}, {lb['says']} {p['presse.porte_parole']}, {p['presse.fonction']}."
     parts = [f"{lb['cp'].upper()} — {lb['diff']}", "", cp.get("titre", ""), cp.get("sous_titre", ""), "",
-             f"{dateline(lang, p.get('presse.ville', 'Bruxelles'), d)} – {cp.get('chapo', '')}", "",
-             *[x + "\n" for x in before], quote + "\n", *[x + "\n" for x in after], "###", "",
-             lb["about"].upper(), p.get("presse.a_propos", ""), "", lb["contact"].upper(), contact_line(p)]
+             f"{dateline(lang, p.get('presse.ville', 'Bruxelles'), d)} — {cp.get('chapo', '')}", "",
+             *[x + "\n" for x in before], quote_sentence(cp, p) + "\n", *[x + "\n" for x in after], "###", "",
+             lb["contact"].upper(), *contact_lines(p, lang), "", lb["about"].upper(), about_text(p, lang)]
     return "\n".join(parts).strip() + "\n"
 
 
 def to_docx(cp: dict, p: dict, d: date | None = None) -> bytes:
-    """Version Word (A4), pour retouches ou envoi en pièce jointe."""
+    """Version Word (A4), même mise en page sobre, pour retouches ou envoi en pièce jointe."""
     from io import BytesIO
 
     from docx import Document
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.enum.table import WD_TABLE_ALIGNMENT
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
     from docx.shared import Mm, Pt, RGBColor
 
     lang = cp.get("langue", "fr")
     lb = LABELS.get(lang, LABELS["fr"])
-    o, c = quote_marks(lang)
-    blue, grey, ink2 = RGBColor(0x43, 0x61, 0xEE), RGBColor(0x6B, 0x72, 0x80), RGBColor(0x3F, 0x3F, 0x3F)
+    ink, grey, grey2 = RGBColor(0x1D, 0x1D, 0x1F), RGBColor(0x6E, 0x6E, 0x73), RGBColor(0x42, 0x42, 0x45)
     doc = Document()
     sec = doc.sections[0]
     sec.page_width, sec.page_height = Mm(210), Mm(297)
-    sec.left_margin = sec.right_margin = Mm(18)
-    sec.top_margin, sec.bottom_margin = Mm(15), Mm(14)
-    doc.styles["Normal"].font.name = "Arial"
-    doc.styles["Normal"].font.size = Pt(10.5)
+    sec.left_margin = sec.right_margin = Mm(20)
+    sec.top_margin, sec.bottom_margin = Mm(18), Mm(16)
+    normal = doc.styles["Normal"]
+    normal.font.name, normal.font.size, normal.font.color.rgb = "Helvetica Neue", Pt(10), ink
+    normal.element.rPr.rFonts.set(qn("w:ascii"), "Helvetica Neue")
+    normal.element.rPr.rFonts.set(qn("w:hAnsi"), "Helvetica Neue")
 
-    def para(text="", size=10.5, bold=False, italic=False, color=None, align=None, after=4, indent=None):
-        par = doc.add_paragraph()
-        run = par.add_run(text)
-        run.font.size, run.bold, run.italic = Pt(size), bold, italic
-        if color:
-            run.font.color.rgb = color
-        if align is not None:
-            par.alignment = align
+    def rule(par):
+        p_pr = par._p.get_or_add_pPr()
+        bdr = OxmlElement("w:pBdr")
+        b = OxmlElement("w:bottom")
+        b.set(qn("w:val"), "single"), b.set(qn("w:sz"), "4"), b.set(qn("w:space"), "6"), b.set(qn("w:color"), "D2D2D7")
+        bdr.append(b)
+        p_pr.append(bdr)
+
+    def para(text="", size=10.0, bold=False, color=None, after=5, line=1.25, caps=False, target=None):
+        par = (target or doc).add_paragraph()
+        run = par.add_run(text.upper() if caps else text)
+        run.font.size, run.bold = Pt(size), bold
+        run.font.color.rgb = color or ink
         par.paragraph_format.space_after = Pt(after)
-        if indent:
-            par.paragraph_format.left_indent = indent
+        par.paragraph_format.line_spacing = line
         return par
 
-    para("FLUGIA", 16, True, color=blue, after=0)
-    para(f"{lb['cp'].upper()} — {lb['diff']}", 8.5, True, color=grey, after=12)
-    para(cp.get("titre", ""), 18, True, after=4)
-    para(cp.get("sous_titre", ""), 11.5, color=ink2, after=10)
+    head = doc.add_paragraph()
+    r = head.add_run("FLUGIA")
+    r.bold, r.font.size, r.font.color.rgb = True, Pt(15), ink
+    r2 = head.add_run(f"\t{lb['cp'].upper()} · {lb['diff'].upper()}")
+    r2.font.size, r2.font.color.rgb = Pt(7.5), grey
+    head.paragraph_format.tab_stops.add_tab_stop(Mm(170), 2)  # 2 = alignement à droite
+    rule(head)
+    head.paragraph_format.space_after = Pt(22)
+    para(date_only(lang, d), 8.5, color=grey, after=6)
+    para(cp.get("titre", ""), 20, True, after=6, line=1.1)
+    para(cp.get("sous_titre", ""), 11.5, color=grey, after=16, line=1.2)
     ch = doc.add_paragraph()
-    r = ch.add_run(dateline(lang, p.get("presse.ville", "Bruxelles"), d) + " – ")
-    r.bold, r.font.color.rgb = True, blue
-    ch.add_run(cp.get("chapo", "")).bold = True
-    ch.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    a = ch.add_run(dateline(lang, p.get("presse.ville", "Bruxelles"), d) + " — ")
+    a.bold = True
+    ch.add_run(cp.get("chapo", ""))
+    ch.paragraph_format.space_after, ch.paragraph_format.line_spacing = Pt(7), 1.3
     before, after = _split(cp)
-    for x in before:
-        para(x, align=WD_ALIGN_PARAGRAPH.JUSTIFY)
-    para(f"{o}{_quote(cp)}{c}", 11, italic=True, after=1, indent=Mm(6))
-    para(f"— {p['presse.porte_parole']}, {p['presse.fonction']}", 9, True, color=ink2, after=8, indent=Mm(6))
-    for x in after:
-        para(x, align=WD_ALIGN_PARAGRAPH.JUSTIFY)
-    para("###", 10, color=grey, align=WD_ALIGN_PARAGRAPH.CENTER, after=8)
-    para(lb["about"].upper(), 8.5, True, color=grey, after=2)
-    para(p.get("presse.a_propos", ""), 8.8, color=ink2, after=6)
-    para(lb["contact"].upper(), 8.5, True, color=grey, after=2)
-    para(contact_line(p), 8.8, color=ink2)
+    for x in [*before, quote_sentence(cp, p), *after]:
+        para(x, after=7, line=1.3)
+    end = para("###", 9, color=grey, after=14)
+    end.alignment = 1
+    rule(end)
+    table = doc.add_table(rows=1, cols=2)
+    table.alignment = WD_TABLE_ALIGNMENT.LEFT
+    table.autofit = False
+    left, right = table.rows[0].cells
+    for col, cell, w in ((table.columns[0], left, Mm(52)), (table.columns[1], right, Mm(118))):
+        col.width = cell.width = w
+    left.paragraphs[0].text = ""
+    para(lb["contact"], 7.5, True, after=3, caps=True, target=left)
+    for line_ in contact_lines(p, lang):
+        para(line_, 8.2, color=grey2, after=0, target=left)
+    para(lb["about"], 7.5, True, after=3, caps=True, target=right)
+    para(about_text(p, lang), 8.2, color=grey2, after=0, line=1.2, target=right)
+    for cell in (left, right):
+        if not cell.paragraphs[0].text:
+            cell.paragraphs[0]._p.getparent().remove(cell.paragraphs[0]._p)
     buf = BytesIO()
     doc.save(buf)
     return buf.getvalue()

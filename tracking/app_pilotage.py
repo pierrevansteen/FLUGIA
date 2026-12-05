@@ -2305,7 +2305,7 @@ def cp_checks(cp: dict, p: dict) -> list[tuple[bool, str]]:
                                                                          else " (mise en avant activée : rester sobre)")),
         (not p["presse.porte_parole"].startswith("["), "Nom du porte-parole renseigné (Paramétrages › Relations presse)"),
         (bool(p.get("presse.contact_email") or p.get("presse.contact_tel")), "Contact presse renseigné (e-mail ou téléphone)"),
-        (True, "Lieu et date, mention « Pour diffusion immédiate », « À propos » et fin (###) ajoutés automatiquement"),
+        (True, "Date, lieu, « Pour diffusion immédiate », fin (###), contact presse puis « À propos » ajoutés automatiquement"),
     ]
 
 
@@ -2374,7 +2374,7 @@ def page_presse_communiques():
     left, right = st.columns([1.35, 1], gap="large")
     with left:
         section("Aperçu A4", "Mise en page prête à imprimer ou à enregistrer en PDF.", icon="description")
-        preview = _pr().to_html(cp, p).replace("</style>", " body{padding:14px 0;} .page{zoom:.74; box-shadow:0 10px 30px -18px rgba(15,15,15,.35); border-radius:6px;}</style>", 1)
+        preview = _pr().to_html(cp, p).replace("</style>", " body{padding:14px 0;} .page{zoom:.74; box-shadow:0 1px 3px rgba(0,0,0,.08), 0 12px 32px -16px rgba(0,0,0,.18);}</style>", 1)
         components.html(preview, height=900, scrolling=True)
     with right:
         section("Contrôle des règles", "Vérifications automatiques avant envoi.", icon="fact_check")
@@ -2546,17 +2546,24 @@ def presse_settings():
                              placeholder="Prénom Nom")
         role = c2.text_input("Fonction", p["presse.fonction"])
         city = c3.text_input("Ville (lieu du communiqué)", p["presse.ville"])
-        c4, c5, c6 = st.columns(3)
-        cn = c4.text_input("Contact presse : nom", p.get("presse.contact_nom", ""))
-        ce = c5.text_input("Contact presse : e-mail", p.get("presse.contact_email", ""))
-        ct = c6.text_input("Contact presse : téléphone", p.get("presse.contact_tel", ""))
-        about = st.text_area("À propos de FLUGIA (bas de communiqué, 3 à 4 lignes)", p["presse.a_propos"], height=110)
+        st.markdown('<div class="fl-filterlabel" style="margin-top:8px">Contact presse (affiché en premier en bas du communiqué)</div>',
+                    unsafe_allow_html=True)
+        c4, c5, c6, c7 = st.columns(4)
+        cn = c4.text_input("Prénom et nom", p.get("presse.contact_nom", ""))
+        cf = c5.text_input("Fonction ", p.get("presse.contact_fonction", ""))
+        ce = c6.text_input("E-mail", p.get("presse.contact_email", ""))
+        ct = c7.text_input("Téléphone", p.get("presse.contact_tel", ""))
+        about = st.text_area("À propos de FLUGIA — français", p["presse.a_propos"], height=120)
+        with st.expander("À propos en néerlandais et en anglais (communiqués NL / EN)"):
+            about_nl = st.text_area("Over FLUGIA — néerlandais", p.get("presse.a_propos_nl", ""), height=120)
+            about_en = st.text_area("About FLUGIA — anglais", p.get("presse.a_propos_en", ""), height=120)
         cfg = pr.config()
         kw = st.text_input("Mots-clés suivis (séparés par des virgules)", ", ".join(pr.watched_terms_from(p, cfg)),
                            help="Un article qui contient l'un de ces mots donne un bonus de 5 points au sujet et le signale.")
         if st.form_submit_button("Enregistrer", icon=":material/save:"):
             vals = {"presse.porte_parole": name, "presse.fonction": role, "presse.ville": city, "presse.contact_nom": cn,
-                    "presse.contact_email": ce, "presse.contact_tel": ct, "presse.a_propos": about, "presse.mots_cles": kw}
+                    "presse.contact_fonction": cf, "presse.contact_email": ce, "presse.contact_tel": ct, "presse.a_propos": about,
+                    "presse.a_propos_nl": about_nl, "presse.a_propos_en": about_en, "presse.mots_cles": kw}
 
             def action(db):
                 for k_, v_ in vals.items():
