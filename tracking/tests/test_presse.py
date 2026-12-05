@@ -79,7 +79,7 @@ def test_score_creates_subject_and_marks_articles(db):
     assert subs[0]["titre"] == "Report de l'AI Act" and subs[0]["details"]["mots_cles"] == ["AI Act"]
     states = {r["id"]: r["sujet_id"] for r in db.query("SELECT id, sujet_id FROM ui_presse_articles")}
     assert states["a0"] == states["a1"] == subs[0]["id"] and states["a2"] == "-"
-    assert client.calls[0]["tool_choice"]["name"] == "enregistrer_sujets"
+    assert client.calls[0]["tools"][0]["name"] == "enregistrer_sujets" and client.calls[0]["tool_choice"] == {"type": "auto"}
     # second passage : plus rien à analyser
     assert presse.score(db, client=client, cfg={}, log=lambda *_: None) == []
 
@@ -141,3 +141,20 @@ def test_unsourced_references_are_flagged():
     assert not presse.unsourced_refs("Volgens een studie van de KU Leuven groeit AI.")
     assert not presse.cp_unsourced(presse.DEMO_CP)
     assert "TOUJOURS sa source nommée" in presse.CP_RULES
+
+
+def test_tool_call_retries_then_reads_json():
+    """Sans appel d'outil, une relance est faite ; un JSON renvoyé en texte est accepté."""
+    calls = []
+
+    class TextClient:
+        def __init__(self):
+            self.messages = SimpleNamespace(create=self._create)
+
+        def _create(self, **kw):
+            calls.append(kw)
+            text = "Voici ma réponse." if len(calls) == 1 else 'Réponse : ```json\n{"positions": [1, 2]}\n```'
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text=text)])
+
+    out = presse._tool_call(TextClient(), "sys", "prompt", presse.POSITIONS_TOOL)
+    assert out == {"positions": [1, 2]} and len(calls) == 2

@@ -317,14 +317,42 @@ def _client(api_key: str | None = None):
 
 
 def _tool_call(client, system: str, prompt: str, tool: dict, max_tokens: int = 16000) -> dict:
-    """Réponse structurée : Claude doit remplir l'outil `tool` (schéma JSON)."""
-    resp = client.messages.create(model=MODEL, max_tokens=max_tokens, system=system, tools=[tool],
-                                  tool_choice={"type": "tool", "name": tool["name"]},
-                                  messages=[{"role": "user", "content": prompt}])
-    for block in resp.content:
-        if getattr(block, "type", "") == "tool_use":
-            return block.input
+    """Réponse structurée : Claude remplit l'outil `tool` (schéma JSON).
+
+    Les modèles récents n'acceptent pas toujours un outil imposé (tool_choice « tool »/« any ») : on laisse le choix
+    automatique avec une consigne explicite, on relance une fois si besoin, puis on lit un éventuel JSON dans le texte."""
+    system = f"{system}\nTu dois répondre en appelant l'outil « {tool['name']} » (et rien d'autre)."
+    messages = [{"role": "user", "content": prompt}]
+    for attempt in range(2):
+        resp = client.messages.create(model=MODEL, max_tokens=max_tokens, system=system, tools=[tool],
+                                      tool_choice={"type": "auto"}, messages=messages)
+        text = ""
+        for block in resp.content:
+            if getattr(block, "type", "") == "tool_use" and getattr(block, "name", tool["name"]) == tool["name"]:
+                return block.input
+            if getattr(block, "type", "") == "text":
+                text += block.text
+        found = _json_in(text)
+        if found is not None:
+            return found
+        if attempt == 0:  # relance : on rappelle d'utiliser l'outil
+            messages = messages + [{"role": "assistant", "content": text or "…"},
+                                   {"role": "user", "content": f"Appelle maintenant l'outil « {tool['name']} » avec ta réponse complète."}]
     raise RuntimeError("Réponse de l'IA inattendue (aucune donnée structurée).")
+
+
+def _json_in(text: str) -> dict | None:
+    """Objet JSON contenu dans une réponse texte (bloc ```json``` ou accolades), sinon None."""
+    if not text:
+        return None
+    m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S) or re.search(r"(\{.*\})", text, re.S)
+    if not m:
+        return None
+    try:
+        data = json.loads(m.group(1))
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
 
 
 FLUGIA = ("FLUGIA est une entreprise belge (Bruxelles) qui développe des « AI Co-Workers » : des collaborateurs IA connectés aux "
