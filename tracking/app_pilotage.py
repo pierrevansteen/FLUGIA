@@ -2305,7 +2305,7 @@ def cp_checks(cp: dict, p: dict) -> list[tuple[bool, str]]:
                                                                          else " (mise en avant activée : rester sobre)")),
         (not p["presse.porte_parole"].startswith("["), "Nom du porte-parole renseigné (Paramétrages › Relations presse)"),
         (bool(p.get("presse.contact_email") or p.get("presse.contact_tel")), "Contact presse renseigné (e-mail ou téléphone)"),
-        (True, "Date, lieu, « Pour diffusion immédiate », fin (###), coordonnées cliquables puis « À propos » ajoutés automatiquement"),
+        (True, "Date, lieu, « Pour diffusion immédiate », citation mise en évidence, coordonnées cliquables puis « À propos » ajoutés automatiquement"),
     ]
 
 
@@ -2453,7 +2453,7 @@ def page_presse_linkedin():
         lis = cps.get("linkedin") or {}
         li = lis.get(lang)
         promo = st.toggle("Mettre en avant FLUGIA dans le post", value=bool((li or {}).get("flugia", False)), key=f"li_promo_{sid}_{lang}",
-                          help="Désactivé (recommandé) : le post parle du sujet et de votre avis ; votre titre de CEO de FLUGIA s'affiche "
+                          help="Désactivé (recommandé) : le post parle du sujet et de votre avis ; votre titre de CEO FLUGIA s'affiche "
                                "déjà sous votre nom. Activé : une mention naturelle de votre expérience chez FLUGIA.")
         go = c2.button("Régénérer le post" if li else "Créer le post LinkedIn", icon=":material/refresh:" if li else ":material/auto_awesome:",
                        type="secondary" if li else "primary", width="stretch", disabled=not key)

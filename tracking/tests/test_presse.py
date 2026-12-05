@@ -92,7 +92,7 @@ def test_positions_and_press_release(db):
     cp = presse.communique(sujet, presse.DEMO_POSITIONS[0], [], p, "fr", client=FakeClient(dict(presse.DEMO_CP)))
     assert cp["langue"] == "fr" and presse.word_count(cp) <= presse.MAX_MOTS
     page = presse.to_html(cp, p)
-    for must in ("Communiqué de presse", "Pour diffusion immédiate", "Bruxelles, le", "###", "À propos de Alex Martin",
+    for must in ("Communiqué de presse", "Pour diffusion immédiate", "Bruxelles, le", 'class="quote"', "À propos de Alex Martin",
                  'href="mailto:presse@exemple.be"', 'href="https://flugia.com"'):
         assert must in page
     assert "À propos de FLUGIA" in presse.to_html(dict(cp, flugia=True), p)  # option « Mettre en avant FLUGIA »
@@ -115,7 +115,7 @@ def test_press_release_not_promotional_by_default():
     client = FakeClient(dict(presse.DEMO_CP))
     cp = presse.communique(sujet, presse.DEMO_POSITIONS[0], [], p, "fr", client=client)
     prompt = client.calls[0]["messages"][0]["content"]
-    assert "Ne pas faire la promotion de FLUGIA" in prompt and "Pierre van Steenberghe, CEO de FLUGIA" in prompt
+    assert "Ne pas faire la promotion de FLUGIA" in prompt and "Pierre van Steenberghe, CEO FLUGIA" in prompt
     assert cp["flugia"] is False and presse.flugia_mentions(presse.DEMO_CP) <= 1
     client_on = FakeClient(dict(presse.DEMO_CP))
     presse.communique(sujet, presse.DEMO_POSITIONS[0], [], p, "fr", client=client_on, mettre_en_avant=True)

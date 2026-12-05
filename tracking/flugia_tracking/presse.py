@@ -81,9 +81,9 @@ LANGUES = {"fr": "Français", "nl": "Néerlandais", "en": "Anglais"}
 # Valeurs par défaut ; le nom du porte-parole et le contact presse se saisissent dans Paramétrages.
 DEFAULT_PARAMS = {
     "presse.porte_parole": "Pierre van Steenberghe",
-    "presse.fonction": "CEO de FLUGIA",
+    "presse.fonction": "CEO FLUGIA",
     "presse.contact_nom": "Pierre van Steenberghe",
-    "presse.contact_fonction": "CEO de FLUGIA",
+    "presse.contact_fonction": "CEO FLUGIA",
     "presse.contact_email": os.environ.get("PRESSE_CONTACT_EMAIL", ""),
     "presse.contact_tel": os.environ.get("PRESSE_CONTACT_TEL", ""),
     "presse.ville": "Bruxelles",
@@ -91,16 +91,16 @@ DEFAULT_PARAMS = {
     "presse.bio": (
         "Passionné par les nouvelles technologies et expert de l'intelligence artificielle, Pierre van Steenberghe a pour "
         "objectif de redynamiser l'économie européenne en rendant chaque entreprise plus efficiente, plus performante et plus "
-        "compétitive. Il est le CEO de FLUGIA, entreprise technologique européenne basée à Bruxelles. flugia.com"
+        "compétitive. Il dirige FLUGIA, entreprise technologique européenne basée à Bruxelles. flugia.com"
     ),
     "presse.bio_nl": (
         "Pierre van Steenberghe is gepassioneerd door nieuwe technologieën en expert in artificiële intelligentie. Zijn doel: "
         "de Europese economie nieuw leven inblazen door elk bedrijf efficiënter, performanter en competitiever te maken. Hij is "
-        "CEO van FLUGIA, een Europees technologiebedrijf gevestigd in Brussel. flugia.com"
+        "Hij leidt FLUGIA, een Europees technologiebedrijf gevestigd in Brussel. flugia.com"
     ),
     "presse.bio_en": (
         "Passionate about new technologies and an expert in artificial intelligence, Pierre van Steenberghe aims to re-energise "
-        "the European economy by making every business more efficient, more productive and more competitive. He is the CEO of "
+        "the European economy by making every business more efficient, more productive and more competitive. He leads "
         "FLUGIA, a European technology company based in Brussels. flugia.com"
     ),
     # Quand l'option « Mettre en avant FLUGIA » est activée
@@ -747,11 +747,11 @@ def quote_sentence(cp: dict, p: dict) -> str:
     return f"{o}{q}{c}, {LABELS.get(lang, LABELS['fr'])['says']} {p['presse.porte_parole']}, {localized(p['presse.fonction'], lang)}."
 
 
-FONCTION_TR = {"nl": (("CEO de FLUGIA", "CEO van FLUGIA"),), "en": (("CEO de FLUGIA", "CEO of FLUGIA"),)}
+FONCTION_TR = {"nl": (("CEO de FLUGIA", "CEO FLUGIA"),), "en": (("CEO de FLUGIA", "CEO FLUGIA"),)}
 
 
 def localized(text: str | None, lang: str) -> str:
-    """« CEO de FLUGIA » -> « CEO van FLUGIA » / « CEO of FLUGIA » dans les communiqués NL et EN."""
+    """Ancienne forme « CEO de FLUGIA » (réglage déjà enregistré) -> « CEO FLUGIA » dans les communiqués NL et EN."""
     for fr, other in FONCTION_TR.get(lang, ()):
         if text == fr:
             return other
@@ -824,7 +824,10 @@ def to_html(cp: dict, p: dict, d: date | None = None) -> str:
     before, after = _split(cp)
     city_date = dateline(lang, p.get("presse.ville", "Bruxelles"), d)
     first = f'<p><span class="dl">{e(city_date)} —</span> {e(cp.get("chapo", ""))}</p>'
-    body = first + "".join(f"<p>{e(x)}</p>" for x in before) + f'<p>{e(quote_sentence(cp, p))}</p>' + "".join(f"<p>{e(x)}</p>" for x in after)
+    o, c = quote_marks(lang)
+    quote = (f'<div class="quote"><p>{o}{e(_quote(cp))}{c}</p>'
+             f'<cite><b>{e(p["presse.porte_parole"])}</b>, {e(localized(p["presse.fonction"], lang))}</cite></div>')
+    body = first + "".join(f"<p>{e(x)}</p>" for x in before) + quote + "".join(f"<p>{e(x)}</p>" for x in after)
     contact = '<span class="sep">·</span>'.join(f'<a href="{e(l)}">{e(t)}</a>' if l else e(t) for t, l in contact_items(p, lang))
     about_h, about_t = about_block(cp, p)
     svg = re.sub(r"<svg", '<svg class="logo"', logo_svg(), count=1)
@@ -843,7 +846,11 @@ h1 {{ font-size: 21pt; line-height: 1.17; letter-spacing: -0.012em; font-weight:
 h2 {{ font-size: 11.5pt; line-height: 1.42; font-weight: 400; color: #6e6e73; margin: 0 0 7mm; }}
 p {{ font-size: 10pt; line-height: 1.58; margin: 0 0 3.4mm; text-align: left; }}
 .dl {{ font-weight: 700; }}
-.end {{ text-align: center; color: #86868b; font-size: 9pt; letter-spacing: .25em; margin: 4mm 0 6mm; }}
+.quote {{ background: #f5f5f7; border-radius: 2.5mm; padding: 4.5mm 6mm; margin: 1.5mm 0 4.5mm; }}
+.quote p {{ font-size: 10.5pt; line-height: 1.55; margin: 0 0 1.8mm; color: #1d1d1f; }}
+.quote cite {{ display: block; font-style: normal; font-size: 8.5pt; color: #6e6e73; }}
+.quote cite b {{ color: #1d1d1f; font-weight: 600; }}
+footer {{ margin-top: 6mm; }}
 footer {{ border-top: 0.6pt solid #d2d2d7; padding-top: 3.5mm; }}
 footer h3 {{ display: inline; font-size: 7.5pt; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #1d1d1f; margin: 0 2.5mm 0 0; }}
 footer p, footer .contact {{ font-size: 8.2pt; line-height: 1.5; color: #424245; margin: 0; }}
@@ -858,7 +865,6 @@ footer a {{ color: #0066cc; text-decoration: none; }}
 <h1>{e(cp.get('titre', ''))}</h1>
 <h2>{e(cp.get('sous_titre', ''))}</h2>
 {body}
-<div class="end">###</div>
 <footer><div class="contact"><h3>{lb['contact']}</h3><span>{contact}</span></div>
 <div class="about"><h3>{e(about_h)}</h3><p>{linkify_html(about_t)}</p></div></footer>
 </div></body></html>"""
@@ -871,7 +877,7 @@ def to_text(cp: dict, p: dict, d: date | None = None) -> str:
     before, after = _split(cp)
     parts = [f"{lb['cp'].upper()} — {lb['diff']}", "", cp.get("titre", ""), cp.get("sous_titre", ""), "",
              f"{dateline(lang, p.get('presse.ville', 'Bruxelles'), d)} — {cp.get('chapo', '')}", "",
-             *[x + "\n" for x in before], quote_sentence(cp, p) + "\n", *[x + "\n" for x in after], "###", "",
+             *[x + "\n" for x in before], quote_sentence(cp, p) + "\n", *[x + "\n" for x in after], "—", "",
              f"{lb['contact'].upper()} : " + " · ".join(t for t, _l in contact_items(p, lang)), "",
              about_block(cp, p)[0].upper(), about_block(cp, p)[1]]
     return "\n".join(parts).strip() + "\n"
@@ -934,10 +940,30 @@ def to_docx(cp: dict, p: dict, d: date | None = None) -> bytes:
     ch.add_run(cp.get("chapo", ""))
     ch.paragraph_format.space_after, ch.paragraph_format.line_spacing = Pt(7), 1.3
     before, after = _split(cp)
-    for x in [*before, quote_sentence(cp, p), *after]:
+    o, c = quote_marks(lang)
+
+    def shade(par):
+        p_pr = par._p.get_or_add_pPr()
+        shd = OxmlElement("w:shd")
+        shd.set(qn("w:val"), "clear"), shd.set(qn("w:color"), "auto"), shd.set(qn("w:fill"), "F5F5F7")
+        p_pr.append(shd)
+        par.paragraph_format.left_indent = par.paragraph_format.right_indent = Mm(2)
+
+    for x in before:
         para(x, after=7, line=1.3)
-    end = para("###", 9, color=grey, after=14)
-    end.alignment = 1
+    q = para(f"{o}{_quote(cp)}{c}", 10.5, after=0, line=1.3)
+    shade(q)
+    q.paragraph_format.space_before = Pt(2)
+    who = doc.add_paragraph()
+    r_ = who.add_run(p["presse.porte_parole"])
+    r_.bold, r_.font.size = True, Pt(8.5)
+    r_ = who.add_run(", " + localized(p["presse.fonction"], lang))
+    r_.font.size, r_.font.color.rgb = Pt(8.5), grey
+    shade(who)
+    who.paragraph_format.space_after = Pt(9)
+    for x in after:
+        para(x, after=7, line=1.3)
+    end = para("", 4, after=10)
     rule(end)
     blue = "0066CC"
 
@@ -1101,7 +1127,7 @@ DEMO_POSITIONS = [
 DEMO_CP = {
     "titre": "Agents IA : la pénurie de personnel menace davantage les PME belges que l'IA",
     "sous_titre": "Pour Pierre van Steenberghe, l'étude annonçant la transformation d'un emploi de bureau sur quatre doit être lue à la lumière du manque de bras dans les petites entreprises.",
-    "chapo": "Une étude publiée cette semaine estime qu'un emploi de bureau sur quatre sera transformé par les agents IA d'ici 2028 en Europe. Pierre van Steenberghe, CEO de FLUGIA, y voit d'abord une réponse au manque de personnel qui freine les PME belges, à condition que l'humain garde le contrôle.",
+    "chapo": "Une étude publiée cette semaine estime qu'un emploi de bureau sur quatre sera transformé par les agents IA d'ici 2028 en Europe. Pierre van Steenberghe, CEO FLUGIA, y voit d'abord une réponse au manque de personnel qui freine les PME belges, à condition que l'humain garde le contrôle.",
     "paragraphes": [
         "Selon le rapport, les fonctions administratives, la comptabilité et le service client seront les plus concernées. Les agents IA prendraient en charge des tâches répétitives comme la saisie, les relances ou les réponses aux demandes simples, plutôt que des métiers entiers.",
         "En Belgique, de nombreuses PME peinent à pourvoir leurs postes administratifs. Pour Pierre van Steenberghe, l'enjeu n'est donc pas de remplacer des salariés, mais de permettre à des équipes réduites de faire face à la charge de travail, à condition que chaque action de l'IA reste validée par une personne.",
