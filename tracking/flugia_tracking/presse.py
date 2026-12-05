@@ -1177,7 +1177,15 @@ def to_pdf(cp: dict, p: dict) -> bytes | None:
         from playwright.sync_api import sync_playwright
 
         with sync_playwright() as pw:
-            browser = pw.chromium.launch()
+            try:
+                browser = pw.chromium.launch()
+            except Exception:  # noqa: BLE001  (Streamlit Cloud : Chromium du système, installé via packages.txt)
+                import shutil
+
+                exe = shutil.which("chromium") or shutil.which("chromium-browser") or shutil.which("google-chrome")
+                if not exe:
+                    raise
+                browser = pw.chromium.launch(executable_path=exe, args=["--no-sandbox", "--disable-dev-shm-usage"])
             page = browser.new_page()
             page.set_content(to_html(cp, p), wait_until="networkidle")
             data = page.pdf(format="A4", print_background=True, margin={"top": "0", "bottom": "0", "left": "0", "right": "0"})

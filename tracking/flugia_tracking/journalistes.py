@@ -391,6 +391,57 @@ def update_contact(db, contact_id: str, **fields) -> None:
     db.commit()
 
 
+SMTP_KEYS = ("SMTP_USER", "SMTP_PASSWORD", "SMTP_HOST", "SMTP_PORT", "SMTP_FROM_NAME")
+
+
+def smtp_config(get) -> dict | None:
+    """Envoi direct depuis la plateforme (pièce jointe réelle). get(nom) lit un secret ou une variable d'environnement.
+    Par défaut : Gmail / Google Workspace (smtp.gmail.com, port 465) avec un mot de passe d'application."""
+    user, pwd = (get("SMTP_USER") or "").strip(), (get("SMTP_PASSWORD") or "").replace(" ", "")
+    if not (user and pwd):
+        return None
+    return {"user": user, "password": pwd, "host": (get("SMTP_HOST") or "smtp.gmail.com").strip(),
+            "port": int(get("SMTP_PORT") or 465), "from_name": (get("SMTP_FROM_NAME") or "").strip()}
+
+
+def build_message(cfg: dict, to: str, subject: str, body: str, attachment: bytes | None = None, filename: str | None = None,
+                  mime: str = "application/pdf"):
+    from email.message import EmailMessage
+    from email.utils import formataddr, make_msgid
+
+    msg = EmailMessage()
+    msg["From"] = formataddr((cfg.get("from_name") or "", cfg["user"])) if cfg.get("from_name") else cfg["user"]
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg["Message-ID"] = make_msgid(domain=cfg["user"].split("@")[-1])
+    msg.set_content(body)
+    if attachment:
+        maintype, subtype = mime.split("/", 1)
+        msg.add_attachment(attachment, maintype=maintype, subtype=subtype, filename=filename or "communique.pdf")
+    return msg
+
+
+def send_email(cfg: dict, to: str, subject: str, body: str, attachment: bytes | None = None, filename: str | None = None,
+               mime: str = "application/pdf", smtp_factory=None) -> None:
+    """Envoie l'e-mail avec la pièce jointe. Gmail le range aussi dans « Messages envoyés »."""
+    import smtplib
+    import ssl
+
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[a-z]{2,}$", to or "", re.I):
+        raise ValueError("adresse e-mail du destinataire invalide")
+    msg = build_message(cfg, to, subject, body, attachment, filename, mime)
+    if smtp_factory:
+        server = smtp_factory(cfg)
+    elif int(cfg["port"]) == 465:
+        server = smtplib.SMTP_SSL(cfg["host"], 465, context=ssl.create_default_context(), timeout=30)
+    else:
+        server = smtplib.SMTP(cfg["host"], int(cfg["port"]), timeout=30)
+        server.starttls(context=ssl.create_default_context())
+    with server:
+        server.login(cfg["user"], cfg["password"])
+        server.send_message(msg)
+
+
 def gmail_url(to: str | None, subject: str, body: str) -> str:
     """Fenêtre de rédaction Gmail préremplie (le communiqué PDF est à joindre)."""
     return ("https://mail.google.com/mail/?view=cm&fs=1" + (f"&to={quote(to)}" if to else "")
