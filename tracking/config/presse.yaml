@@ -70,3 +70,32 @@ mots_cles: ["FLUGIA", "Belgique", "België", "PME", "kmo", "AI Act", "agents IA"
 
 # Note minimale pour qu'un nouveau sujet soit envoyé en alerte (Slack / e-mail) après la veille de nuit.
 seuil_alerte: 70
+
+# ---------------------------------------------------------------------------------------------------------
+# Fichier presse automatique : flux de médias belges et français qui signent leurs articles.
+# Chaque nuit, les journalistes qui écrivent sur l'IA y sont repérés (nom, média, articles récents).
+# Les médias qui bloquent la lecture automatique (L'Echo, De Tijd, Le Soir, De Standaard…) : ajout manuel
+# dans Relations presse › Journalistes.
+medias:
+  - {nom: "La Libre Belgique", url: "https://www.lalibre.be/arc/outboundfeeds/rss/?outputType=xml", pays: BE, langue: fr}
+  - {nom: "RTBF", url: "https://rss.rtbf.be/article/rss/highlight_rtbf_info.xml", pays: BE, langue: fr}
+  - {nom: "Le Vif", url: "https://www.levif.be/feed/", pays: BE, langue: fr}
+  - {nom: "Trends-Tendances", url: "https://trends.levif.be/feed/", pays: BE, langue: fr}
+  - {nom: "Data News (FR)", url: "https://datanews.levif.be/feed/", pays: BE, langue: fr}
+  - {nom: "Knack", url: "https://www.knack.be/feed/", pays: BE, langue: nl}
+  - {nom: "Data News (NL)", url: "https://datanews.knack.be/feed/", pays: BE, langue: nl}
+  - {nom: "HLN", url: "https://www.hln.be/home/rss.xml", pays: BE, langue: nl}
+  - {nom: "VRT NWS", url: "https://www.vrt.be/vrtnws/nl.rss.articles.xml", pays: BE, langue: nl}
+  - {nom: "Bruzz", url: "https://www.bruzz.be/rss.xml", pays: BE, langue: nl}
+  - {nom: "01net", url: "https://www.01net.com/actualites/feed/", pays: FR, langue: fr}
+  - {nom: "Numerama", url: "https://www.numerama.com/feed/", pays: FR, langue: fr}
+  - {nom: "Maddyness", url: "https://www.maddyness.com/feed/", pays: FR, langue: fr}
+  - {nom: "Journal du Net", url: "https://www.journaldunet.com/rss/", pays: FR, langue: fr}
+  - {nom: "Siècle Digital", url: "https://siecledigital.fr/feed/", pays: FR, langue: fr}
+  - {nom: "Le Figaro (high-tech)", url: "https://www.lefigaro.fr/rss/figaro_secteur_high-tech.xml", pays: FR, langue: fr}
+
+# Signatures ignorées (rédactions, agences, noms de médias)
+signatures_generiques: ["redactie", "rédaction", "la rédaction", "belga", "afp", "reuters", "sp", "anp", "ap", "dpa",
+  "trends tendances", "le vif", "knack", "abm financial news", "vrt nws", "hln", "rtbf", "la libre", "la libre belgique",
+  "data news", "bruzz", "01net", "numerama", "maddyness", "jdn", "journal du net", "siècle digital", "le figaro",
+  "partner content", "brand studio", "redaction", "red.", "news", "admin", "communiqué", "advertorial"]
