@@ -742,6 +742,29 @@ st.markdown(
     .fl-jr .contact {{ margin-left: auto; font-size: .75rem; font-weight: 600; text-align: right; }}
     .fl-jr .contact .ok {{ color: var(--good); }}
     .fl-jr .contact .ko {{ color: var(--warn); background: var(--warn-bg); border-radius: 999px; padding: 3px 10px; white-space: nowrap; }}
+    .fl-jr .contact .chk {{ color: var(--warn); font-weight: 500; }}
+    .fl-fiche {{ display: flex; flex-direction: column; gap: 18px; }}
+    .fl-fiche .head {{ display: flex; gap: 14px; align-items: center; }}
+    .fl-fiche .av {{ flex: none; width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: var(--soft);
+        color: var(--cta); font-size: 1rem; font-weight: 700; }}
+    .fl-fiche .head b {{ display: block; font-size: 1.15rem; color: var(--ink); }}
+    .fl-fiche .head span {{ display: block; font-size: .875rem; color: var(--muted); margin-top: 2px; }}
+    .fl-fiche .tags {{ margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }}
+    .fl-fiche .tag {{ font-size: .75rem; font-weight: 600; border-radius: 999px; padding: 3px 10px; background: var(--softer); color: var(--ink-2); }}
+    .fl-fiche .tag.on {{ background: var(--good-bg, #E7F6EE); color: var(--good); }}
+    .fl-fiche .tag.off {{ background: var(--warn-bg); color: var(--warn); }}
+    .fl-fiche dl {{ display: grid; grid-template-columns: 150px 1fr; gap: 10px 16px; margin: 0; font-size: .9rem; }}
+    .fl-fiche dt {{ color: var(--muted); font-weight: 500; }}
+    .fl-fiche dd {{ margin: 0; color: var(--ink); word-break: break-word; }}
+    .fl-fiche dd a {{ color: var(--cta); text-decoration: none; font-weight: 500; }}
+    .fl-fiche dd .src {{ font-size: .75rem; color: var(--muted); margin-left: 8px; }}
+    .fl-fiche dd .src.chk {{ color: var(--warn); }}
+    .fl-fiche h4 {{ font-size: .6875rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: 0 0 8px; }}
+    .fl-fiche ul {{ margin: 0; padding-left: 18px; font-size: .875rem; line-height: 1.6; color: var(--ink-2); }}
+    .fl-fiche ul a {{ color: var(--cta); text-decoration: none; }}
+    .fl-fiche .none {{ font-size: .875rem; color: var(--muted); }}
+    .stMain div[data-testid="stVerticalBlock"].st-key-jr_fiche {{ padding: 24px 26px 20px !important; border-radius: var(--r-card) !important;
+        border-color: var(--line) !important; background: var(--surface); gap: 16px; }}
     .fl-jr .why {{ font-size: .8125rem; color: var(--ink-2); margin: 12px 0 4px; line-height: 1.45; }}
     .fl-jr .art {{ font-size: .8125rem; color: var(--muted); margin: 6px 0 0; line-height: 1.45; }}
     .fl-jr a, .fl-jr-links a {{ color: var(--cta); text-decoration: none; font-weight: 500; }}
@@ -2472,7 +2495,12 @@ def _jr():
 
 def journalist_card_html(j: dict, show_reasons: bool = True) -> str:
     art = j.get("article_proche") or ((j.get("articles") or [None])[0])
-    contact = (f'<span class="ok">✓ {esc(j["email"])}</span>' if j.get("email") else '<span class="ko">E-mail à compléter</span>')
+    if not j.get("email"):
+        contact = '<span class="ko">E-mail à compléter</span>'
+    elif j.get("email_source") == "format":
+        contact = f'<span class="ok">✓ {esc(j["email"])}</span><br><span class="chk">format du média, à vérifier</span>'
+    else:
+        contact = f'<span class="ok">✓ {esc(j["email"])}</span>'
     reasons = " · ".join(esc(r) for r in (j.get("raisons") or [])) if show_reasons else ""
     flag = {"BE": "Belgique", "FR": "France"}.get(j.get("pays") or "", j.get("pays") or "")
     lang = {"fr": "FR", "nl": "NL", "en": "EN"}.get(j.get("langue") or "", "")
@@ -2485,6 +2513,116 @@ def journalist_card_html(j: dict, show_reasons: bool = True) -> str:
             + "</div>")
 
 
+JR_PAYS = ["BE", "FR", "LU", "CH", "NL", "Autre"]
+
+
+@st.dialog("Fiche journaliste", width="large")
+def journalist_dialog(j: dict | None):
+    """Ajout (j=None) ou modification d'une fiche."""
+    jr = _jr()
+    j = j or {}
+    pays_opts = JR_PAYS if (j.get("pays") or "BE") in JR_PAYS else [j["pays"], *JR_PAYS]
+    src_keys = ["", *jr.EMAIL_SOURCES]
+    with st.form("jr_dialog_form", border=False):
+        c1, c2 = st.columns(2)
+        nom = c1.text_input("Prénom et nom *", j.get("nom") or "")
+        media = c2.text_input("Média *", j.get("media") or "")
+        c3, c4, c5 = st.columns([1, 1, 1.4])
+        pays = c3.selectbox("Pays", pays_opts, index=pays_opts.index(j.get("pays") or "BE"))
+        langue = c4.selectbox("Langue", ["fr", "nl", "en"], index=["fr", "nl", "en"].index(j.get("langue") or "fr")
+                              if (j.get("langue") or "fr") in ("fr", "nl", "en") else 0, format_func=str.upper)
+        actif = c5.toggle("Actif (proposé pour les envois)", value=bool(j.get("actif", 1)))
+        c6, c7 = st.columns([1.6, 1])
+        email = c6.text_input("E-mail", j.get("email") or "", placeholder="prenom.nom@media.be")
+        cur = j.get("email_source") or ""
+        email_source = c7.selectbox("Fiabilité de l'e-mail", src_keys, index=src_keys.index(cur) if cur in src_keys else 0,
+                                    format_func=lambda k: jr.EMAIL_SOURCES.get(k, "—"))
+        c8, c9 = st.columns(2)
+        tel = c8.text_input("Téléphone", j.get("telephone") or "")
+        li = c9.text_input("Profil LinkedIn", j.get("linkedin") or "", placeholder="https://www.linkedin.com/in/…")
+        page = st.text_input("Page auteur ou profil", j.get("page_auteur") or "", placeholder="https://…")
+        notes = st.text_area("Notes (rubrique, sujets suivis, source de l'e-mail…)", j.get("notes") or "", height=90)
+        ok = st.form_submit_button("Enregistrer la fiche" if j else "Ajouter au fichier", type="primary", width="stretch",
+                                   icon=":material/check:")
+    if ok:
+        if len(nom.split()) < 2 or not media.strip():
+            st.warning("Indiquez au moins le prénom, le nom et le média.")
+            return
+        if email.strip() and not re.match(r"^[^@\s]+@[^@\s]+\.[a-z]{2,}$", email.strip(), re.I):
+            st.warning("Cette adresse e-mail ne semble pas valide.")
+            return
+        fiche = {**j, "nom": nom, "media": media, "pays": pays, "langue": langue, "actif": actif, "email": email,
+                 "email_source": email_source or None, "telephone": tel, "linkedin": li, "page_auteur": page, "notes": notes}
+        if presse_write(lambda db: jr.save_journalist(db, fiche)):
+            st.session_state["jr_flash"] = f"Fiche de {nom.strip()} enregistrée."
+            st.rerun()
+
+
+@st.dialog("Supprimer ce journaliste ?")
+def journalist_delete_dialog(j: dict):
+    st.markdown(f"**{esc(j['nom'])}** ({esc(j.get('media') or '')}) sera retiré du fichier presse. "
+                "Les e-mails pas encore envoyés seront effacés ; l'historique des envois est gardé. "
+                "La collecte de nuit ne le rajoutera pas.")
+    st.caption("Pour ne plus le proposer sans perdre sa fiche, désactivez-le plutôt.")
+    b1, b2 = st.columns(2)
+    if b1.button("Annuler", width="stretch", key="jr_del_no"):
+        st.rerun()
+    if b2.button("Supprimer", type="primary", width="stretch", icon=":material/delete:", key="jr_del_yes"):
+        if presse_write(lambda db: _jr().delete_journalist(db, j["id"])):
+            st.session_state.pop("jr_table", None)
+            st.session_state["jr_flash"] = f"{j['nom']} a été retiré du fichier presse."
+            st.rerun()
+
+
+def journalist_fiche(j: dict, history: list[dict], titles: dict):
+    jr = _jr()
+    flag = {"BE": "Belgique", "FR": "France"}.get(j.get("pays") or "", j.get("pays") or "")
+    lang = (j.get("langue") or "").upper()
+    initials = esc("".join(w[0] for w in j["nom"].split()[:2]).upper())
+    tags = (f'<span class="tag {"on" if j.get("actif", 1) else "off"}">{"Actif" if j.get("actif", 1) else "Inactif"}</span>'
+            f'<span class="tag">{"Repéré automatiquement" if j.get("source") == "auto" else "Ajout manuel"}</span>')
+
+    def link(url):
+        return f'<a href="{esc(url)}" target="_blank">{esc(re.sub(r"^https?://(www\.)?", "", url)[:60])}</a>'
+
+    if j.get("email"):
+        s = j.get("email_source") or ""
+        email = (f'<a href="mailto:{esc(j["email"])}">{esc(j["email"])}</a>'
+                 + (f'<span class="src{" chk" if s == "format" else ""}">{esc(jr.EMAIL_SOURCES.get(s, ""))}</span>' if s else ""))
+    else:
+        email = (f'<span class="none">À compléter</span> · <a href="{esc(jr.linkedin_search_url(j["nom"], j.get("media")))}" '
+                 'target="_blank">chercher sur LinkedIn</a>')
+    dl = [("E-mail", email), ("Téléphone", esc(j.get("telephone") or "") or '<span class="none">—</span>'),
+          ("LinkedIn", link(j["linkedin"]) if j.get("linkedin") else '<span class="none">—</span>'),
+          ("Page auteur", link(j["page_auteur"]) if j.get("page_auteur") else '<span class="none">—</span>'),
+          ("Articles IA (90 j)", f'{j.get("nb_ia") or 0}' + (f' · dernier le {esc(j["derniere_parution"])}' if j.get("derniere_parution") else "")),
+          ("Notes", esc(j.get("notes") or "") or '<span class="none">—</span>')]
+    arts = j.get("articles") or []
+    arts_html = ("<ul>" + "".join(f'<li><a href="{esc(a["url"])}" target="_blank">{esc(a["titre"][:140])}</a>'
+                                   f'{" · " + esc(a["date"]) if a.get("date") else ""}</li>' for a in arts[:6]) + "</ul>"
+                 if arts else '<div class="none">Aucun article repéré pour l\'instant.</div>')
+    hist_html = ("<ul>" + "".join(f'<li>{esc(titles.get(c["sujet_id"], "Communiqué"))} ({esc((c.get("langue") or "").upper())}) · '
+                                   f'{esc(jr.STATUTS.get(c["statut"], c["statut"]))}'
+                                   f'{" le " + esc(c["envoye_le"][:10]) if c.get("envoye_le") else ""}</li>' for c in history) + "</ul>"
+                 if history else '<div class="none">Aucun e-mail préparé ou envoyé.</div>')
+    with st.container(border=True, key="jr_fiche"):
+        st.markdown(f'<div class="fl-fiche"><div class="head"><div class="av">{initials}</div><div><b>{esc(j["nom"])}</b>'
+                    f'<span>{esc(j.get("media") or "Média ?")} · {esc(flag)}{" · " + lang if lang else ""}</span></div>'
+                    f'<div class="tags">{tags}</div></div>'
+                    f'<dl>{"".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in dl)}</dl>'
+                    f'<div><h4>Articles récents</h4>{arts_html}</div><div><h4>Envois</h4>{hist_html}</div></div>',
+                    unsafe_allow_html=True)
+        b1, b2, b3, _ = st.columns([1.1, 1.2, 1.1, 2], vertical_alignment="center")
+        if b1.button("Modifier", icon=":material/edit:", type="primary", width="stretch", key=f"jr_edit_{j['id']}"):
+            journalist_dialog(j)
+        if b2.button("Désactiver" if j.get("actif", 1) else "Réactiver", width="stretch", key=f"jr_toggle_{j['id']}",
+                     icon=":material/block:" if j.get("actif", 1) else ":material/check_circle:"):
+            if presse_write(lambda db: jr.save_journalist(db, {**j, "actif": not j.get("actif", 1)})):
+                st.rerun()
+        if b3.button("Supprimer", icon=":material/delete:", width="stretch", key=f"jr_del_{j['id']}"):
+            journalist_delete_dialog(j)
+
+
 def page_presse_journalistes():
     data = load_presse(DB_URL)
     presse_header("Journalistes", "Les journalistes belges et français qui écrivent sur l'IA : à qui envoyer le communiqué, "
@@ -2494,6 +2632,8 @@ def page_presse_journalistes():
     journalists = data.get("journalistes") or []
     contacts = data.get("contacts") or []
     by_id = {j["id"]: j for j in journalists}
+    if st.session_state.get("jr_flash"):
+        st.toast(st.session_state.pop("jr_flash"), icon=":material/check_circle:")
     tab_send, tab_file, tab_follow = st.tabs(["Envoyer un communiqué", f"Fichier presse ({len(journalists)})", "Suivi des envois"])
 
     # ----- 1. envoyer un communiqué validé
@@ -2590,62 +2730,39 @@ def page_presse_journalistes():
 
     # ----- 2. fichier presse
     with tab_file:
-        section("Fichier presse", "Repérés automatiquement chaque nuit dans les articles sur l'IA des médias belges et français. "
-                "Complétez les e-mails et téléphones : ils sont gardés pour les prochains envois.", icon="contacts")
-        if journalists:
-            df = pd.DataFrame([{"id": j["id"], "Actif": bool(j.get("actif", 1)), "Nom": j["nom"], "Média": j.get("media") or "",
-                                "Pays": j.get("pays") or "", "Langue": (j.get("langue") or "").upper(), "E-mail": j.get("email") or "",
-                                "Téléphone": j.get("telephone") or "", "LinkedIn": j.get("linkedin") or "", "Notes": j.get("notes") or "",
-                                "Articles IA (90 j)": j.get("nb_ia") or 0, "Dernier article": j.get("derniere_parution") or "",
-                                "Origine": "Automatique" if j.get("source") == "auto" else "Ajout manuel"} for j in journalists])
-            q = st.text_input("Rechercher", placeholder="Nom, média…", key="jr_search", label_visibility="collapsed")
-            if q:
-                df = df[df["Nom"].str.contains(q, case=False) | df["Média"].str.contains(q, case=False)]
-            edited = st.data_editor(df, hide_index=True, width="stretch", key="jr_editor", column_order=[c for c in df.columns if c != "id"],
-                                    disabled=["Nom", "Média", "Pays", "Langue", "Articles IA (90 j)", "Dernier article", "Origine"],
-                                    column_config={"LinkedIn": st.column_config.LinkColumn("LinkedIn"),
-                                                   "Actif": st.column_config.CheckboxColumn("Actif", help="Décochez pour ne plus le proposer")})
-            if st.button("Enregistrer les modifications du fichier", icon=":material/save:", type="primary"):
-                changes = []
-                for _i, row in edited.iterrows():
-                    j = by_id.get(row["id"])
-                    if not j:
-                        continue
-                    new = {"email": row["E-mail"], "telephone": row["Téléphone"], "linkedin": row["LinkedIn"], "notes": row["Notes"],
-                           "actif": bool(row["Actif"])}
-                    if any((j.get(k) or ("" if k != "actif" else 1)) != (v if k != "actif" else int(v)) for k, v in new.items()):
-                        changes.append({**j, **new})
-
-                def act(db):
-                    for j in changes:
-                        jr.save_journalist(db, j)
-
-                if presse_write(act):
-                    st.toast(f"{len(changes)} fiche(s) mise(s) à jour.", icon=":material/check_circle:")
-                    st.rerun()
+        section("Fichier presse", "Repérés chaque nuit dans les articles sur l'IA des médias belges et français, complétés à la main. "
+                "Cliquez sur un journaliste pour ouvrir sa fiche : la modifier, le désactiver ou le supprimer.", icon="contacts")
+        t1, t2, t3 = st.columns([2.6, 2.4, 1.3], vertical_alignment="center")
+        q = t1.text_input("Rechercher", placeholder="Rechercher un nom, un média…", key="jr_search", label_visibility="collapsed")
+        flt = t2.pills("Afficher", ["Tous", "Actifs", "Sans e-mail", "Belgique"], default="Tous", key="jr_flt",
+                       label_visibility="collapsed") or "Tous"
+        if t3.button("Nouveau journaliste", icon=":material/person_add:", type="primary", width="stretch", key="jr_new"):
+            journalist_dialog(None)
+        rows = journalists
+        if q:
+            ql = q.lower()
+            rows = [j for j in rows if ql in j["nom"].lower() or ql in (j.get("media") or "").lower()]
+        rows = {"Actifs": [j for j in rows if j.get("actif", 1)], "Sans e-mail": [j for j in rows if not j.get("email")],
+                "Belgique": [j for j in rows if j.get("pays") == "BE"]}.get(flt, rows)
+        if not journalists:
+            empty("Aucun journaliste pour l'instant : le fichier se remplit chaque nuit. Ajoutez-en avec « Nouveau journaliste ».")
+        elif not rows:
+            empty("Aucun journaliste ne correspond à cette recherche.")
         else:
-            empty("Aucun journaliste pour l'instant : le fichier se remplit chaque nuit.")
-        section("Ajouter un journaliste", "Pour les médias qui ne laissent pas lire leurs articles automatiquement (L'Echo, De Tijd, "
-                "Le Soir, De Standaard…) ou un contact que vous connaissez.", icon="person_add")
-        with st.form("jr_add", border=True, clear_on_submit=True):
-            c1, c2, c3, c4 = st.columns([2, 2, 1, 1])
-            nom = c1.text_input("Prénom et nom")
-            media = c2.text_input("Média")
-            pays = c3.selectbox("Pays", ["BE", "FR", "LU", "CH", "Autre"])
-            langue = c4.selectbox("Langue", ["fr", "nl", "en"], format_func=lambda k: k.upper())
-            c5, c6, c7 = st.columns(3)
-            email = c5.text_input("E-mail")
-            tel = c6.text_input("Téléphone")
-            li = c7.text_input("Profil LinkedIn")
-            notes = st.text_input("Notes (rubrique, sujets suivis…)")
-            if st.form_submit_button("Ajouter au fichier", icon=":material/person_add:"):
-                if len(nom.split()) < 2 or not media:
-                    st.warning("Indiquez au moins le prénom, le nom et le média.")
-                elif presse_write(lambda db: jr.save_journalist(db, {"nom": nom.strip(), "media": media.strip(), "pays": pays,
-                                                                     "langue": langue, "email": email.strip(), "telephone": tel.strip(),
-                                                                     "linkedin": li.strip(), "notes": notes.strip()})):
-                    st.toast(f"{nom} ajouté au fichier presse.", icon=":material/check_circle:")
-                    st.rerun()
+            src = {"publie": "Publié", "format": "À vérifier", "redaction": "Rédaction", "manuel": "Saisi"}
+            df = pd.DataFrame([{"Nom": j["nom"], "Média": j.get("media") or "", "Pays": j.get("pays") or "",
+                                "Langue": (j.get("langue") or "").upper(), "E-mail": j.get("email") or "—",
+                                "Fiabilité": src.get(j.get("email_source") or "", "") if j.get("email") else "",
+                                "Articles IA": j.get("nb_ia") or 0, "Dernier article": j.get("derniere_parution") or "",
+                                "Statut": "Actif" if j.get("actif", 1) else "Inactif"} for j in rows])
+            ev = st.dataframe(df, hide_index=True, width="stretch", key="jr_table", on_select="rerun", selection_mode="single-row",
+                              height=min(38 + 35 * len(df), 460))
+            st.caption(f"{len(rows)} journaliste(s) · {sum(1 for j in rows if j.get('email'))} avec e-mail. "
+                       "Cliquez sur une ligne pour ouvrir la fiche.")
+            sel = ev.selection.rows if ev and ev.selection else []
+            if sel and sel[0] < len(rows):
+                journalist_fiche(rows[sel[0]], [c for c in contacts if c["journaliste_id"] == rows[sel[0]]["id"]],
+                                 {x["id"]: x["titre"] for x in data["sujets"]})
 
     # ----- 3. suivi
     with tab_follow:

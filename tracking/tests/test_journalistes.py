@@ -70,3 +70,23 @@ def test_update_recommend_and_contacts(db):
 def test_mail_links():
     assert jr.gmail_url("a@b.be", "Objet é", "Ligne 1\nLigne 2").startswith("https://mail.google.com/mail/?view=cm&fs=1&to=a%40b.be&su=Objet%20%C3%A9")
     assert jr.mailto_url(None, "o", "m") == "mailto:?subject=o&body=m"
+
+
+def test_fiche_edit_delete(db):
+    jr.init(db)
+    key = jr.save_journalist(db, {"nom": "Anne Martin", "media": "L'Echo", "email": "anne@lecho.be", "email_source": "publie"})
+    j = next(x for x in jr.load(db) if x["id"] == key)
+    assert j["email_source"] == "publie"
+    jr.save_journalist(db, {**j, "nom": "Anne Martin-Dupont", "notes": "rubrique tech"})
+    j = next(x for x in jr.load(db) if x["id"] == key)
+    assert j["nom"] == "Anne Martin-Dupont" and j["email_source"] == "publie" and j["notes"] == "rubrique tech"
+    jr.save_journalist(db, {**j, "email": "autre@lecho.be", "email_source": None})
+    assert next(x for x in jr.load(db) if x["id"] == key)["email_source"] == "manuel"
+    jr.save_contacts(db, "s1", "fr", [{"journaliste_id": key, "objet": "o", "message": "m"}])
+    jr.delete_journalist(db, key)
+    assert all(x["id"] != key for x in jr.load(db))
+    assert not jr.load_contacts(db)
+    # la collecte de nuit ne recrée pas une fiche supprimée
+    db.execute("UPDATE ui_presse_journalistes SET source = 'auto' WHERE id = ?", (key,))
+    db.commit()
+    assert all(x["id"] != key for x in jr.load(db))
