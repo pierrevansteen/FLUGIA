@@ -518,7 +518,7 @@ def score(db, client=None, api_key: str | None = None, hours: int = 48, max_arti
 
 
 def run(db, api_key: str | None = None, log=print) -> dict:
-    """Collecte + notation (collecte de nuit et bouton de l'interface)."""
+    """Collecte + notation (veille de 18h et bouton de l'interface)."""
     cfg = config()
     bilan = collect(db, cfg, log=log)
     key = api_key or os.environ.get("ANTHROPIC_API_KEY")

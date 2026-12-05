@@ -833,6 +833,7 @@ def p_presse_positions(): page_presse_positions()
 def p_presse_communiques(): page_presse_communiques()
 def p_presse_linkedin(): page_presse_linkedin()
 def p_presse_journalistes(): page_presse_journalistes()
+def p_presse_x(): page_presse_x()
 
 
 PG_HOME = st.Page(p_accueil, title="Vue d'ensemble", url_path="accueil", default=True, icon=":material/home:")
@@ -854,6 +855,7 @@ MENU = [
         PG_PR_CP := st.Page(p_presse_communiques, title="Communiqués", url_path="presse-communiques", icon=":material/article:"),
         PG_PR_J := st.Page(p_presse_journalistes, title="Journalistes", url_path="presse-journalistes", icon=":material/contact_mail:"),
         PG_PR_LI := st.Page(p_presse_linkedin, title="LinkedIn", url_path="presse-linkedin", icon=":material/share:"),
+        PG_PR_X := st.Page(p_presse_x, title="Veille X", url_path="presse-veille-x", icon=":material/trending_up:"),
     ]),
 ]
 ALL_PAGES = [x for item in MENU for x in (item[2] if isinstance(item, tuple) else [item])] + [PG_SETTINGS]
@@ -898,7 +900,7 @@ GRAN = ss["f_gran"] if ss["f_gran"] != "Auto" else ("Jour" if days_n <= 31 else 
 chosen = [f for f in FAMILIES if ss.get(f"ch_{f}", True)]
 
 HEAD = st.container()  # l'en-tête de page s'affiche au-dessus de la barre de filtres
-PRESS_PAGES = {"presse-sujets", "presse-positions", "presse-communiques", "presse-journalistes", "presse-linkedin"}
+PRESS_PAGES = {"presse-sujets", "presse-positions", "presse-communiques", "presse-journalistes", "presse-linkedin", "presse-veille-x"}
 SHOW_FILTERS = nav.url_path not in PRESS_PAGES  # la barre période / canaux ne concerne que les pages marketing
 if SHOW_FILTERS:
     bar = st.container(key="fl_toolbar").columns([3.8, 2.2, 1.7, 2.3], gap="small", vertical_alignment="bottom")
@@ -2257,7 +2259,7 @@ def page_presse_sujets():
     section("Sujets classés par note", "Note sur 100 : actualité, intérêt pour la Belgique, potentiel de débat et légitimité de FLUGIA "
                                          "(bonus si un mot-clé suivi apparaît). Sélectionnez ceux sur lesquels prendre la parole.")
     if not subs:
-        empty("Aucun sujet pour l'instant. Lancez la veille (bouton ci-dessus) ou attendez la collecte de nuit.")
+        empty("Aucun sujet pour l'instant. Lancez la veille (bouton ci-dessus) ou attendez la veille de 18h.")
         return
     if not shown:
         empty("Aucun sujet ne correspond à ces filtres.")
@@ -2576,7 +2578,7 @@ def journalist_dialog(j: dict | None):
 def journalist_delete_dialog(j: dict):
     st.markdown(f"**{esc(j['nom'])}** ({esc(j.get('media') or '')}) sera retiré du fichier presse. "
                 "Les e-mails pas encore envoyés seront effacés ; l'historique des envois est gardé. "
-                "La collecte de nuit ne le rajoutera pas.")
+                "La veille de 18h ne le rajoutera pas.")
     st.caption("Pour ne plus le proposer sans perdre sa fiche, désactivez-le plutôt.")
     b1, b2 = st.columns(2)
     if b1.button("Annuler", width="stretch", key="jr_del_no"):
@@ -2657,7 +2659,7 @@ def page_presse_journalistes():
         if not ready:
             empty("Aucun communiqué validé. Validez d'abord un communiqué dans « Communiqués » : vous choisirez ensuite ici à qui l'envoyer.")
         elif not journalists:
-            empty("Le fichier presse est vide pour l'instant : il se remplit chaque nuit avec les journalistes qui écrivent sur l'IA. "
+            empty("Le fichier presse est vide pour l'instant : il se remplit chaque jour à 18h avec les journalistes qui écrivent sur l'IA. "
                   "Vous pouvez aussi en ajouter dans l'onglet « Fichier presse ».")
         else:
             ready.sort(key=lambda x: (x[0]["communiques"][x[1]].get("valide_le") or ""), reverse=True)
@@ -2823,7 +2825,7 @@ def page_presse_journalistes():
 
     # ----- 2. fichier presse
     with tab_file:
-        section("Fichier presse", "Repérés chaque nuit dans les articles sur l'IA des médias belges et français, complétés à la main. "
+        section("Fichier presse", "Repérés chaque jour à 18h dans les articles sur l'IA des médias belges et français, complétés à la main. "
                 "Cliquez sur un journaliste pour ouvrir sa fiche : la modifier, le désactiver ou le supprimer.", icon="contacts")
         t1, t2, t3 = st.columns([2.6, 2.4, 1.3], vertical_alignment="center")
         q = t1.text_input("Rechercher", placeholder="Rechercher un nom, un média…", key="jr_search", label_visibility="collapsed")
@@ -2838,7 +2840,7 @@ def page_presse_journalistes():
         rows = {"Actifs": [j for j in rows if j.get("actif", 1)], "Sans e-mail": [j for j in rows if not j.get("email")],
                 "Belgique": [j for j in rows if j.get("pays") == "BE"]}.get(flt, rows)
         if not journalists:
-            empty("Aucun journaliste pour l'instant : le fichier se remplit chaque nuit. Ajoutez-en avec « Nouveau journaliste ».")
+            empty("Aucun journaliste pour l'instant : le fichier se remplit chaque jour à 18h. Ajoutez-en avec « Nouveau journaliste ».")
         elif not rows:
             empty("Aucun journaliste ne correspond à cette recherche.")
         else:
@@ -2906,6 +2908,119 @@ def li_preview_html(text: str, p: dict) -> str:
             f'<span>{esc(p["presse.fonction"])}</span><small>Maintenant · 🌐</small></div></div>'
             f'<div class="txt">{tags(fmt(vis))}<span class="more">… voir plus</span><span class="rest">{tags(fmt(rest))}</span></div>'
             f'<div class="bar"><span>👍 J\'aime</span><span>💬 Commenter</span><span>🔁 Republier</span><span>✈️ Envoyer</span></div></div>')
+
+
+# ---------- veille X : ce que publient les grands comptes de l'IA
+@st.cache_data(ttl=60, show_spinner=False)
+def load_xwatch(db_url: str, days: int) -> dict:
+    from flugia_tracking import xwatch as xw
+    from flugia_tracking.db import DB
+
+    db = DB(db_url, read_only=True)
+    try:
+        return {"posts": xw.load_posts(db, days), "comptes": xw.load_comptes(db)}
+    finally:
+        db.close()
+
+
+def x_setup_help():
+    st.markdown(
+        "**Activer la veille X** (une seule fois, environ 10 minutes) :\n\n"
+        "1. Sur **console.x.com**, connectez-vous avec le compte X de FLUGIA et créez une app (nom libre, ex. « Veille FLUGIA »).\n"
+        "2. Dans **Billing**, achetez des crédits (l'API X est payante à l'usage, sans abonnement) : 25 $ couvrent "
+        "environ 1 à 2 mois avec les réglages actuels (au plus 10 posts lus par compte et par jour).\n"
+        "3. Dans l'app, onglet **Keys and tokens**, générez le **Bearer token** et copiez-le.\n"
+        "4. Sur GitHub (dépôt FLUGIA › Settings › Secrets and variables › Actions), créez le secret **X_BEARER_TOKEN** "
+        "et collez-y le jeton.\n\n"
+        "La veille tourne ensuite chaque jour à 18h. Les comptes suivis se règlent dans `config/x.yaml`.")
+
+
+def page_presse_x():
+    page_header(PR_STAGE, "Veille X", "Ce que publient les grands comptes X de l'IA, ce qui fonctionne, et quoi en tirer pour FLUGIA.",
+                sup="Chaque jour à 18h", cta="none")
+    from flugia_tracking import xwatch as xw
+
+    with st.container(key="fl_pr_toolbar"):
+        days = st.segmented_control("Période", [7, 14, 30, 90], default=30, format_func=lambda d: f"{d} jours", key="x_days") or 30
+    data = load_xwatch(DB_URL, days)
+    posts, comptes = data["posts"], data["comptes"]
+    if not posts:
+        empty("Aucun post pour l'instant. La veille X se remplit chaque jour à 18h dès que le jeton X est configuré.")
+        x_setup_help()
+        return
+    for p in posts:
+        p["format_lbl"] = xw.FORMATS.get(p.get("format"), p.get("format") or "")
+    fmts = xw.by_format(posts)
+    accts = xw.by_account(posts, comptes)
+    eng = sorted(p["engagement"] for p in posts)
+    kpi_cards(hero=True, hero_label=f"Veille X · {days} derniers jours", items=[
+        {"titre": "Posts analysés", "valeur": brand.num(len(posts), 0), "aide": f"{len(accts)} comptes"},
+        {"titre": "Engagement médian par post", "valeur": brand.num(eng[len(eng) // 2], 0), "aide": "j'aime + reposts + réponses + citations"},
+        {"titre": "Format le plus engageant", "valeur": fmts[0]["format"] if fmts else "—",
+         "aide": f"médiane {brand.num(fmts[0]['engagement_median'], 0)}" if fmts else ""},
+        {"titre": "Compte le plus engageant", "valeur": f"@{accts[0]['compte']}" if accts else "—",
+         "aide": f"médiane {brand.num(accts[0]['engagement_median'], 0)} par post" if accts else ""},
+    ])
+    missing = [c["compte"] for c in comptes if c.get("statut") == "introuvable"]
+    if missing:
+        st.caption("Comptes introuvables sur X (à corriger dans config/x.yaml) : " + ", ".join(f"@{m}" for m in missing))
+
+    section("Ce qu'il faut en retenir", "Claude lit les posts de la période : formats et sujets qui marchent, et 5 idées de posts pour FLUGIA.",
+            icon="lightbulb")
+    key = _anthropic_key()
+    if st.button("Analyser la veille", icon=":material/auto_awesome:", type="primary", disabled=not key, key="x_analyse"):
+        with st.spinner("Analyse des posts…"):
+            try:
+                st.session_state["x_analyse_out"] = xw.analyse(posts, api_key=key)
+            except Exception as e:  # noqa: BLE001
+                st.error(f"Analyse impossible ({type(e).__name__}). Réessayez dans un instant.")
+    out = st.session_state.get("x_analyse_out")
+    if out:
+        a, b = st.columns([1.3, 1], gap="large")
+        with a:
+            st.markdown("**Ce qui fonctionne**\n\n" + "\n".join(f"- {esc(x)}" for x in out.get("constats") or []))
+        with b:
+            st.markdown("**À éviter**\n\n" + "\n".join(f"- {esc(x)}" for x in out.get("a_eviter") or []))
+        for i, idee in enumerate(out.get("idees") or [], 1):
+            with st.expander(f"Idée {i} · {idee.get('format', '')} · {idee.get('accroche', '')}", icon=":material/edit_note:"):
+                st.code(idee.get("texte", ""), language=None, wrap_lines=True)
+                st.caption(f"Inspiré de : {idee.get('inspiration', '')}")
+    elif not key:
+        st.caption("Ajoutez ANTHROPIC_API_KEY aux secrets de l'application pour l'analyse.")
+
+    left, right = st.columns([1, 1.25], gap="large")
+    with left:
+        section("Engagement par format", "Médiane par post : un post viral isolé ne fausse pas la comparaison.", icon="bar_chart")
+        df = pd.DataFrame(fmts)
+        st.bar_chart(df, x="format", y="engagement_median", x_label="", y_label="Engagement médian", horizontal=True,
+                     sort="-engagement_median", color=STAGE_COLORS[PR_STAGE], height=260)
+        st.dataframe(df.rename(columns={"format": "Format", "posts": "Posts", "engagement_median": "Engagement médian",
+                                        "taux_median": "Taux médian (%)"}), hide_index=True, width="stretch",
+                     column_config={"Taux médian (%)": st.column_config.NumberColumn(format="%.2f")})
+    with right:
+        section("Comptes suivis", "Classés par engagement médian par post.", icon="groups")
+        st.dataframe(pd.DataFrame(accts), hide_index=True, width="stretch", column_config={
+            "compte": st.column_config.TextColumn("Compte"), "categorie": st.column_config.TextColumn("Type"),
+            "abonnes": st.column_config.NumberColumn("Abonnés", format="compact"),
+            "posts": st.column_config.NumberColumn("Posts"),
+            "engagement_median": st.column_config.NumberColumn("Engagement médian", format="compact"),
+            "format_principal": st.column_config.TextColumn("Format le plus utilisé")})
+
+    section("Posts les plus engageants", "Les 25 meilleurs de la période. Cliquez sur le lien pour voir le post sur X.", icon="trending_up")
+    names = sorted({p["compte"] for p in posts})
+    pick = st.multiselect("Comptes", names, placeholder="Tous les comptes", key="x_comptes")
+    top = sorted([p for p in posts if not pick or p["compte"] in pick], key=lambda p: -p["engagement"])[:25]
+    st.dataframe(pd.DataFrame([{"date": pd.to_datetime(p["date"], utc=True).tz_convert("Europe/Brussels").strftime("%d/%m %H:%M"),
+                                "compte": f"@{p['compte']}", "format": p["format_lbl"], "texte": p.get("texte") or "",
+                                "engagement": p["engagement"], "vues": p.get("impressions") or None, "taux": p["taux"],
+                                "lien": p["url"]} for p in top]),
+                 hide_index=True, width="stretch", row_height=56, column_config={
+                     "date": st.column_config.TextColumn("Date"), "compte": st.column_config.TextColumn("Compte"),
+                     "format": st.column_config.TextColumn("Format"), "texte": st.column_config.TextColumn("Post", width="large"),
+                     "engagement": st.column_config.NumberColumn("Engagement", format="compact"),
+                     "vues": st.column_config.NumberColumn("Vues", format="compact"),
+                     "taux": st.column_config.NumberColumn("Taux (%)", format="%.2f"),
+                     "lien": st.column_config.LinkColumn("Voir", display_text="Ouvrir")})
 
 
 def page_presse_linkedin():
@@ -3103,11 +3218,11 @@ def presse_settings():
         f'<li class="ok"><span>✓</span>GDELT (presse mondiale, plus de 100 langues) : {len(cfg.get("gdelt", {}).get("requetes", []))} recherches</li>'
         f'<li class="ok"><span>✓</span>Google Actualités : {len(cfg.get("google_news", []))} recherches (Belgique, France, Europe, États-Unis, presse belge FR et NL)</li>'
         f'<li class="ok"><span>✓</span>Flux de médias : {esc(", ".join(s["nom"] for s in cfg.get("rss", [])))}</li>'
-        f'<li class="ok"><span>✓</span>Alerte Slack / e-mail après la veille de nuit pour les nouveaux sujets notés {cfg.get("seuil_alerte", 70)}/100 ou plus</li>'
+        f'<li class="ok"><span>✓</span>Alerte Slack / e-mail après la veille de 18h pour les nouveaux sujets notés {cfg.get("seuil_alerte", 70)}/100 ou plus</li>'
         f'</ul></div>', unsafe_allow_html=True)
     with st.expander("Droits de base de données (Supabase) pour cette section", icon=":material/database:"):
         st.markdown("Si l'interface affiche « Enregistrement impossible », donnez à l'utilisateur de l'interface les droits d'écriture "
-                    "sur les deux tables créées par la collecte de nuit (éditeur SQL de Supabase) :")
+                    "sur les deux tables créées par la veille de 18h (éditeur SQL de Supabase) :")
         st.code("GRANT SELECT, INSERT, UPDATE, DELETE ON ui_presse_articles, ui_presse_sujets TO <utilisateur_interface>;", language="sql")
 
 
