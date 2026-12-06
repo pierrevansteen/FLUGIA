@@ -127,6 +127,28 @@ Il faut la clé `ANTHROPIC_API_KEY` dans les secrets GitHub (veille de 18h) et d
 `GRANT SELECT, INSERT, UPDATE, DELETE ON ui_presse_articles, ui_presse_sujets TO <utilisateur_interface>;` (la veille X
 n'a besoin que de la lecture : `GRANT SELECT ON ui_x_comptes, ui_x_posts TO <utilisateur_interface>;`)
 
+## Automatisations DM (façon ManyChat)
+
+Section « Automatisations » du Pilotage : quand quelqu'un commente un mot-clé, il reçoit un message privé avec un lien suivi.
+
+- **Instagram** (automatique) : réponse publique facultative (plusieurs variantes), puis réponse privée au commentaire. Option
+  « abonnement exigé » : un premier message demande de s'abonner, avec un bouton ; le lien n'est envoyé qu'une fois l'abonnement
+  vérifié (`is_user_follow_business`).
+- **Facebook** (automatique) : même chose, sans vérification d'abonnement (l'API ne le permet pas pour une Page).
+- **LinkedIn** (assisté) : LinkedIn n'autorise pas les messages automatiques. On colle les personnes qui ont commenté, le message et
+  son lien suivi sont prêts, on l'envoie soi-même puis on le marque comme envoyé.
+- **TikTok** : non proposé, TikTok bloque les DM par API pour les comptes de l'Espace économique européen.
+- **Rapport** : chaque personne reçoit un lien unique ; on voit qui a cliqué, combien de fois, et le taux de clic par automatisation.
+  Les aperçus de lien générés par les réseaux ne sont pas comptés. La redirection ajoute `utm_source=<réseau>&utm_medium=dm`.
+
+Le moteur tourne sur Supabase (projet *FLUGIA - Data Marketing*), car Streamlit ne peut pas recevoir de webhooks :
+`supabase/functions/meta-webhook` (commentaires et réponses en DM envoyés par Meta) et `supabase/functions/r` (liens suivis).
+Tables : `ui_dm_automations`, `ui_dm_contacts`, `ui_dm_liens`, `ui_dm_clics`, `ui_dm_evenements`
+(`supabase/migrations/20261206_automatisations_dm.sql`). Secrets des fonctions : `META_PAGE_TOKEN`, `META_PAGE_ID`, `META_IG_ID`,
+`META_APP_SECRET`, `META_VERIFY_TOKEN`. La marche à suivre côté Meta est affichée dans l'interface
+(Automatisations › « Connecter Instagram et Facebook »). Pour des liens plus courts (ex. `go.flugia.com/…`), définir le secret
+Streamlit `DM_LINK_BASE` une fois le domaine redirigé vers la fonction `r`.
+
 ## Interface de pilotage (consultation à la demande)
 
 `app_pilotage.py` est une application web (Streamlit) branchée en direct sur la base : vue d'ensemble, visibilité par canal,
