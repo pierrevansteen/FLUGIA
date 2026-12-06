@@ -839,6 +839,7 @@ def p_presse_x(): page_presse_x()
 def p_dm(): page_dm_automations()
 def p_dm_li(): page_dm_linkedin()
 def p_dm_rapport(): page_dm_rapport()
+def p_dm_cpt(): page_dm_comptes()
 
 
 PG_HOME = st.Page(p_accueil, title="Vue d'ensemble", url_path="accueil", default=True, icon=":material/home:")
@@ -866,6 +867,7 @@ MENU = [
         PG_DM := st.Page(p_dm, title="Automatisations DM", url_path="automatisations", icon=":material/forum:"),
         PG_DM_LI := st.Page(p_dm_li, title="LinkedIn assisté", url_path="automatisations-linkedin", icon=":material/work:"),
         PG_DM_RAPPORT := st.Page(p_dm_rapport, title="Rapport des clics", url_path="automatisations-rapport", icon=":material/insights:"),
+        PG_DM_CPT := st.Page(p_dm_cpt, title="Comptes connectés", url_path="automatisations-comptes", icon=":material/hub:"),
     ]),
 ]
 ALL_PAGES = [x for item in MENU for x in (item[2] if isinstance(item, tuple) else [item])] + [PG_SETTINGS]
@@ -911,7 +913,7 @@ chosen = [f for f in FAMILIES if ss.get(f"ch_{f}", True)]
 
 HEAD = st.container()  # l'en-tête de page s'affiche au-dessus de la barre de filtres
 PRESS_PAGES = {"presse-sujets", "presse-positions", "presse-communiques", "presse-journalistes", "presse-linkedin", "presse-veille-x",
-               "automatisations", "automatisations-linkedin", "automatisations-rapport"}  # + pages Automatisations (période propre)
+               "automatisations", "automatisations-linkedin", "automatisations-rapport", "automatisations-comptes"}  # + pages Automatisations (période propre)
 SHOW_FILTERS = nav.url_path not in PRESS_PAGES  # la barre période / canaux ne concerne que les pages marketing
 if SHOW_FILTERS:
     bar = st.container(key="fl_toolbar").columns([3.8, 2.2, 1.7, 2.3], gap="small", vertical_alignment="bottom")
@@ -3258,7 +3260,7 @@ def load_dm(db_url: str, since: str | None) -> dict:
 
     db = DB(db_url, read_only=True)
     try:
-        return _dm().load(db, since)
+        return {**_dm().load(db, since), "comptes": _dm().list_comptes(db)}
     finally:
         db.close()
 
@@ -3343,7 +3345,9 @@ def phone_preview_html(a: dict, sample_name: str = "Sophie Dubois", sample_user:
     li = a.get("reseau") == "linkedin"
     net = {"instagram": "Instagram", "facebook": "Messenger", "linkedin": "LinkedIn"}.get(a.get("reseau"), "")
     first = f"@{sample_user}" if a.get("reseau") == "instagram" else sample_name
-    out = (f'<div class="fl-phone"><div class="bar"><div class="av">F</div><div><b>FLUGIA</b><small>{esc(net)} · aperçu</small></div></div>'
+    who = next((dm.compte_label(c) for c in ss.get("dm_comptes_cache") or [] if c["id"] == a.get("compte_id")), "FLUGIA")
+    out = (f'<div class="fl-phone"><div class="bar"><div class="av">{esc(who[:1].upper())}</div><div><b>{esc(who)}</b>'
+           f'<small>{esc(net)} · aperçu</small></div></div>'
            f'<div class="cmt"><b>{esc(first)}</b> {esc(kw)} 🙏</div>')
     reply = dm.public_reply(a.get("reponse_publique") or "", random.Random(1))
     if reply and not li:
@@ -3364,27 +3368,113 @@ def phone_preview_html(a: dict, sample_name: str = "Sophie Dubois", sample_user:
 
 
 def dm_setup_help():
+    """Mise en place unique de l'app Meta (valable pour toutes les Pages)."""
     base = dm_link_base()
     hook = base.replace("/r/", "/meta-webhook")
     st.markdown(
-        "**Connecter Instagram et Facebook** (une seule fois, environ 30 minutes, puis validation éventuelle par Meta) :\n\n"
-        "1. **Prérequis** : le compte Instagram de FLUGIA doit être un compte professionnel relié à la Page Facebook de FLUGIA, "
-        "et l'option *Autoriser l'accès aux messages* doit être activée (Instagram › Paramètres › Messages et réponses aux stories › "
-        "Outils connectés).\n"
-        "2. Sur **developers.facebook.com**, créez une app de type *Business* (nom libre, ex. « Automatisations FLUGIA ») et ajoutez les "
-        "produits **Messenger** et **Instagram**.\n"
-        "3. Générez le **jeton de la Page** avec les autorisations `pages_manage_metadata`, `pages_read_engagement`, "
-        "`pages_messaging`, `pages_manage_engagement`, `instagram_basic`, `instagram_manage_comments`, `instagram_manage_messages`.\n"
-        "4. Dans Supabase (projet *FLUGIA - Data Marketing* › Edge Functions › Secrets), créez : `META_PAGE_TOKEN` (le jeton), "
-        "`META_PAGE_ID`, `META_IG_ID`, `META_APP_SECRET` (Paramètres de l'app › Général › Clé secrète) et `META_VERIFY_TOKEN` "
-        "(un mot de passe de votre choix).\n"
-        f"5. Dans l'app Meta, configurez le **webhook** avec l'adresse `{hook}` et le même `META_VERIFY_TOKEN`, puis abonnez :\n"
-        "   - Instagram : `comments` et `messages` ;\n"
-        "   - Page : `feed`, `messages` et `messaging_postbacks`.\n"
-        "   Dans les réglages Messenger de l'app, ajoutez la Page FLUGIA et activez ces mêmes abonnements pour elle.\n"
-        "6. Passez l'app en mode **Live**. Pour écrire à des personnes qui n'ont aucun rôle dans l'app, Meta peut demander un "
-        "*accès avancé* (App Review) pour `instagram_manage_messages` et `pages_messaging` : comptez quelques jours à quelques semaines.\n\n"
-        f"Les liens suivis passent par `{base}` (clic enregistré puis redirection, avec les UTM pour GA4).")
+        "**Une seule fois, pour toutes vos Pages** (environ 20 minutes, puis validation éventuelle par Meta) :\n\n"
+        "1. **Comptes Instagram** : chaque compte doit être *professionnel*, relié à sa Page Facebook, avec l'option "
+        "*Autoriser l'accès aux messages* activée (Instagram › Paramètres › Messages et réponses aux stories › Outils connectés).\n"
+        "2. Sur **developers.facebook.com**, une app de type *Business* (ex. « Automatisations FLUGIA ») avec les produits "
+        "**Messenger** et **Instagram**.\n"
+        "3. Dans Supabase (*FLUGIA - Data Marketing* › Edge Functions › Secrets) : `META_APP_ID` et `META_APP_SECRET` "
+        "(app Meta › Paramètres › Général).\n"
+        f"4. Webhook de l'app : adresse `{hook}`, jeton de vérification `flugia-automatisations` ; abonnements Instagram "
+        "`comments`, `messages` et Page `feed`, `messages`, `messaging_postbacks`.\n"
+        "5. Connexion Facebook de l'app : ajoutez l'adresse de retour `" + hook.replace("meta-webhook", "meta-connect") + "` "
+        "(Facebook Login › Paramètres › URI de redirection OAuth valides).\n"
+        "6. Ci-dessus, **Se connecter avec Facebook** : les Pages choisies sont abonnées automatiquement.\n"
+        "7. App en mode **Live**. Pour écrire à des personnes sans rôle dans l'app, Meta demande un *accès avancé* (App Review) "
+        "pour `instagram_manage_messages` et `pages_messaging` : quelques jours à quelques semaines.")
+
+
+def meta_connect(user_token: str) -> dict:
+    import requests
+
+    url = dm_link_base().replace("/r/", "/meta-connect")
+    try:
+        r = requests.post(url, json={"user_token": user_token.strip()}, timeout=60)
+        return r.json()
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"Connexion impossible ({type(e).__name__})."}
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def meta_app_id() -> str | None:
+    import requests
+
+    try:
+        return requests.get(dm_link_base().replace("/r/", "/meta-connect"), timeout=10).json().get("app_id")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def page_dm_comptes():
+    dm = _dm()
+    dm_css()
+    page_header(DM_STAGE, "Comptes connectés", "Les Pages Facebook et comptes Instagram sur lesquels les automatisations peuvent tourner.",
+                sup="Une seule app Meta pour toutes les Pages", cta=(PG_DM, "Automatisations", ":material/bolt:"))
+    data = load_dm(DB_URL, None)
+    comptes = data.get("comptes") or []
+    section("Pages connectées", "Mettez une Page en pause pour arrêter toutes ses automatisations sans les supprimer.", icon="hub")
+    if not comptes:
+        empty("Aucune Page connectée pour l'instant.")
+    for c in comptes:
+        with st.container(border=True, key=f"dm_cpt_{c['id']}"):
+            h, b = st.columns([4, 1.2], vertical_alignment="center")
+            ok = (c.get("statut") or "") == "ok"
+            ig = f"Instagram @{c['ig_username']}" if c.get("ig_username") else "Pas de compte Instagram professionnel relié"
+            h.markdown(f"{net_chip('facebook')}{net_chip('instagram') if c.get('ig_id') else ''}"
+                       f"<div style='font-weight:700;font-size:1.0625rem;margin:2px 0'>{esc(c['nom'] or c['id'])}</div>"
+                       f"<span class='fl-muted'>{esc(ig)} · connectée le {esc(str(c.get('connecte_le') or '')[:10])}"
+                       f"{'' if ok else ' · ⚠️ ' + esc(c.get('statut') or '')}</span>", unsafe_allow_html=True)
+            on = int(c.get("actif") or 0)
+            if b.button("Mettre en pause" if on else "Réactiver", key=f"dm_cpt_t_{c['id']}", width="stretch",
+                        icon=":material/pause:" if on else ":material/play_arrow:"):
+                if dm_write(lambda db, i=c["id"], v=not on: dm.set_compte_active(db, i, v)):
+                    st.rerun()
+    section("Connecter des Pages", "Comme chez ManyChat : un clic, vous choisissez vos Pages et comptes Instagram dans la fenêtre "
+            "de Facebook, et elles sont prêtes. Pour un client, il suffit qu'il soit administrateur de sa Page.", icon="add_link")
+    qp = st.query_params
+    if qp.get("connexion") == "ok":
+        st.success(f"{qp.get('pages', '0')} Page(s) connectée(s) ou mises à jour.", icon=":material/check_circle:")
+        if qp.get("manque"):
+            st.warning("Autorisations non accordées : " + qp["manque"].replace(",", ", ") + ". Reconnectez-vous en les acceptant.",
+                       icon=":material/warning:")
+        load_dm.clear()
+    elif qp.get("connexion") == "annulee":
+        st.info("Connexion annulée dans la fenêtre de Facebook.", icon=":material/info:")
+    elif qp.get("connexion") == "erreur":
+        st.error(f"La connexion a échoué : {qp.get('detail', '')}", icon=":material/error:")
+    app_id = meta_app_id()
+    if not app_id:
+        st.info("L'app Meta n'est pas encore configurée dans Supabase (secrets META_APP_ID et META_APP_SECRET).", icon=":material/info:")
+    else:
+        retour = (_secret("PILOTAGE_URL") or "https://flugia-pilotage.streamlit.app").rstrip("/") + "/automatisations-comptes"
+        go_url = dm_link_base().replace("/r/", "/meta-connect") + "?" + __import__("urllib.parse").parse.urlencode({"start": 1, "retour": retour})
+        st.link_button("Se connecter avec Facebook", go_url, type="primary", icon=":material/link:")
+        st.caption("Les Pages déjà connectées sont mises à jour. Pour une Page d'un client : le client clique lui-même sur ce bouton "
+                   "(ou vous ajoute comme administrateur de sa Page).")
+        with st.expander("Autre méthode : coller un jeton d'accès", icon=":material/key:"):
+            st.markdown("Explorateur de l'API Graph › app des automatisations › *Obtenir un jeton d'accès utilisateur*, avec les "
+                        "autorisations des Pages et d'Instagram, puis collez le jeton ici (il n'est pas conservé).")
+            st.link_button("Ouvrir l'explorateur de l'API Graph", f"https://developers.facebook.com/tools/explorer/{app_id}/",
+                           icon=":material/open_in_new:")
+            tok = st.text_input("Jeton d'accès utilisateur", type="password", key="dm_cpt_tok")
+            if st.button("Connecter les Pages", icon=":material/link:", disabled=not tok, key="dm_cpt_go"):
+                with st.spinner("Connexion des Pages…"):
+                    res = meta_connect(tok)
+                if res.get("error"):
+                    st.error(res["error"], icon=":material/error:")
+                else:
+                    pages = res.get("pages") or []
+                    st.success(f"{len(pages)} Page(s) connectée(s).", icon=":material/check_circle:")
+                    for p_ in pages:
+                        if p_["statut"] != "ok":
+                            st.warning(f"{p_['nom']} : {p_['statut']}", icon=":material/warning:")
+                    load_dm.clear()
+    with st.expander("Mise en place de l'app Meta (une seule fois)", icon=":material/settings:", expanded=not app_id):
+        dm_setup_help()
 
 
 def automation_card(a: dict, stats: dict):
@@ -3399,10 +3489,12 @@ def automation_card(a: dict, stats: dict):
             + (f" <b>et</b> {esc(', '.join(cond))}" if cond else "")
             + f" <b>alors</b> {'préparer' if a['reseau'] == 'linkedin' else 'envoyer'} le message avec "
             + " et ".join(f"<b>{esc(l['url'][:60])}</b>" + ("" if l["suivi"] else " (non suivi)") for l in dm.links(a)) + ".")
+    compte_nom = next((dm.compte_label(c) for c in ss.get("dm_comptes_cache") or [] if c["id"] == a.get("compte_id")), None)
     s = stats or {}
     tr = f"{s['taux_clic']:.0f} %" if s.get("taux_clic") is not None else "—"
     state = "" if int(a.get("actif") or 0) else '<span class="fl-tag">En pause</span>'
-    st.markdown(f'<div class="fl-auto {"" if int(a.get("actif") or 0) else "fl-off"}"><div>{net_chip(a["reseau"])}{state}</div>'
+    st.markdown(f'<div class="fl-auto {"" if int(a.get("actif") or 0) else "fl-off"}"><div>{net_chip(a["reseau"])}{state}'
+                f'{chips([compte_nom], "fl-tag") if compte_nom else ""}</div>'
                 f'<h4>{esc(a["nom"])}</h4><p class="rule">{rule}</p><div class="stats">'
                 f'<div><small>Personnes</small><b>{brand.num(s.get("personnes", 0), 0)}</b></div>'
                 f'<div><small>Liens envoyés</small><b>{brand.num(s.get("liens_envoyes", 0), 0)}</b></div>'
@@ -3420,6 +3512,20 @@ def automation_editor(a: dict | None):
         nom = st.text_input("Nom de l'automatisation", a["nom"], placeholder="ex. Guide IA pour PME (Reel du 12/12)", key=f"dm_nom_{k}")
         reseaux = list(dm.RESEAUX)
         reseau = st.segmented_control("Réseau", reseaux, default=a["reseau"], format_func=dm.RESEAUX.get, key=f"dm_res_{k}") or a["reseau"]
+        compte_id = a.get("compte_id") or ""
+        if reseau != "linkedin":
+            opts = dm.comptes_for(ss.get("dm_comptes_cache") or [], reseau)
+            ids = [c["id"] for c in opts]
+            if compte_id and compte_id not in ids:
+                ids.append(compte_id)
+            labels = {c["id"]: dm.compte_label(c) + (f" · @{c['ig_username']}" if reseau == "instagram" and c.get("ig_username") else "")
+                      for c in opts}
+            if ids:
+                compte_id = st.selectbox("Compte", ids, index=ids.index(compte_id) if compte_id in ids else 0, key=f"dm_cpt_{k}_{reseau}",
+                                         format_func=lambda i: labels.get(i, f"Compte {i} (déconnecté)"))
+            else:
+                st.warning("Aucun compte " + ("Instagram" if reseau == "instagram" else "Facebook") + " connecté : connectez une Page "
+                           "dans Automatisations › Comptes connectés.", icon=":material/link_off:")
         st.markdown("**Déclencheur**")
         mots = st.text_input("Mot(s)-clé(s) dans le commentaire", a["mots_cles"], key=f"dm_kw_{k}",
                              help="Séparés par des virgules. Majuscules et accents ignorés, mot entier. « * » = tout commentaire.")
@@ -3465,7 +3571,7 @@ def automation_editor(a: dict | None):
         two = st.toggle("Ajouter un 2e lien", bool((a.get("lien2") or "").strip()), key=f"dm_two_{k}")
         btn2, lien2, suivi2 = link_fields(2, "bouton2", "lien2", "lien2_suivi") if two else ("", "", True)
         actif = st.toggle("Active", bool(int(a["actif"] or 0)), key=f"dm_act_{k}")
-    draft = {**a, "nom": nom, "reseau": reseau, "mots_cles": mots, "publication": pub, "exiger_abonnement": int(follow),
+    draft = {**a, "nom": nom, "reseau": reseau, "compte_id": compte_id if reseau != "linkedin" else "", "mots_cles": mots, "publication": pub, "exiger_abonnement": int(follow),
              "reponse_publique": reply, "message_abonnement": msg_ab, "bouton_abonnement": btn_ab, "message": msg, "bouton": btn,
              "lien": lien, "lien_suivi": int(suivi1), "bouton2": btn2 if two else "", "lien2": lien2 if two else "",
              "lien2_suivi": int(suivi2), "actif": int(actif)}
@@ -3517,13 +3623,14 @@ def page_dm_automations():
     errs = [e for e in data["evenements"][:50] if e["type"] == "erreur"]
     if errs:
         st.warning(f"Dernière erreur ({brand.day(str(errs[0]['le'])[:10])}) : {errs[0]['detail']}", icon=":material/error:")
-    with st.expander("Connecter Instagram et Facebook" + (" · connecté" if last else " · à faire une seule fois"),
-                     icon=":material/link:", expanded=not autos and not last):
-        dm_setup_help()
-        st.caption("Avec un utilisateur Postgres restreint pour l'interface, donnez-lui accès aux tables (éditeur SQL de Supabase) :")
-        st.code("GRANT SELECT, INSERT, UPDATE, DELETE ON ui_dm_automations, ui_dm_contacts, ui_dm_liens, ui_dm_clics, ui_dm_evenements "
-                "TO <utilisateur_interface>;", language="sql")
+    nc = sum(1 for c in data.get("comptes") or [] if int(c.get("actif") or 0))
+    if not nc:
+        st.info("Aucune Page Facebook ni compte Instagram connecté : les automatisations Instagram et Facebook ne peuvent pas encore tourner.",
+                icon=":material/link_off:")
+    st.page_link(PG_DM_CPT, label=f"{nc} compte{'s' if nc > 1 else ''} connecté{'s' if nc > 1 else ''} · gérer" if nc else "Connecter des Pages",
+                 icon=":material/hub:")
 
+    ss["dm_comptes_cache"] = data.get("comptes") or []
     edit = ss.get("dm_edit")
     if edit:
         section("Modifier l'automatisation" if edit != "new" else "Nouvelle automatisation",

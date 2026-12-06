@@ -87,3 +87,12 @@ ALTER TABLE ui_dm_automations ADD COLUMN IF NOT EXISTS lien2 TEXT;
 ALTER TABLE ui_dm_automations ADD COLUMN IF NOT EXISTS lien2_suivi INTEGER DEFAULT 1;
 ALTER TABLE ui_dm_liens ADD COLUMN IF NOT EXISTS no INTEGER DEFAULT 1;
 ALTER TABLE ui_dm_clics ADD COLUMN IF NOT EXISTS no INTEGER DEFAULT 1;
+
+-- Plusieurs Pages Facebook / comptes Instagram (une seule app Meta).
+CREATE TABLE IF NOT EXISTS ui_dm_comptes (
+  id TEXT PRIMARY KEY, nom TEXT, page_id TEXT, ig_id TEXT, ig_username TEXT, page_token TEXT, statut TEXT,
+  actif INTEGER DEFAULT 1, connecte_le TEXT
+);
+ALTER TABLE public.ui_dm_comptes ENABLE ROW LEVEL SECURITY;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ui_dm_comptes TO service_role;
+ALTER TABLE ui_dm_automations ADD COLUMN IF NOT EXISTS compte_id TEXT;
