@@ -110,6 +110,10 @@ Deno.serve(async (req) => {
       return back(`${RETOURS[0].replace(/\/$/, "")}/automatisations-comptes`,
         { li_connexion: "erreur", detail: "Lien de connexion expiré : cliquez à nouveau sur « Se connecter avec LinkedIn »." });
     }
+    if (q("error") === "invalid_scope_error") {
+      return back(retour, { li_connexion: "erreur", detail: "LinkedIn n'a pas encore accordé l'accès « Community Management » à l'app " +
+        "(demande en cours d'examen). La connexion fonctionnera dès que LinkedIn aura validé la demande." });
+    }
     if (q("error")) return back(retour, { li_connexion: "annulee", detail: q("error_description").slice(0, 200) });
     try {
       const pages = await connect(q("code"));

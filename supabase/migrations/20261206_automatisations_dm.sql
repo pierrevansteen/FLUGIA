@@ -109,3 +109,16 @@ SELECT cron.schedule('dm-linkedin-releve', '*/10 * * * *', $$
   SELECT net.http_post(url := 'https://fklqbarlyxyzxvlsnaeu.supabase.co/functions/v1/linkedin-poll',
                        headers := '{"Content-Type": "application/json"}'::jsonb, body := '{}'::jsonb)
 $$);
+
+-- Interface du Pilotage (utilisateur lecture_tableau, RLS activé) : lecture et écriture des tables d'automatisations.
+GRANT SELECT, INSERT, UPDATE, DELETE ON ui_dm_automations, ui_dm_contacts, ui_dm_liens, ui_dm_clics, ui_dm_evenements TO lecture_tableau;
+DO $$ DECLARE t text; BEGIN
+  FOREACH t IN ARRAY ARRAY['ui_dm_automations','ui_dm_contacts','ui_dm_liens','ui_dm_clics','ui_dm_evenements','ui_dm_comptes'] LOOP
+    EXECUTE format('DROP POLICY IF EXISTS interface_ecriture ON public.%I', t);
+    EXECUTE format('CREATE POLICY interface_ecriture ON public.%I FOR ALL TO lecture_tableau USING (true) WITH CHECK (true)', t);
+  END LOOP;
+END $$;
+-- Comptes : l'interface ne voit pas les jetons et ne peut changer que la case « Utiliser ».
+REVOKE ALL ON ui_dm_comptes FROM lecture_tableau;
+GRANT SELECT (id, reseau, nom, page_id, ig_id, ig_username, org_urn, statut, actif, connecte_le, token_expire) ON ui_dm_comptes TO lecture_tableau;
+GRANT UPDATE (actif) ON ui_dm_comptes TO lecture_tableau;
