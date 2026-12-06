@@ -100,3 +100,16 @@ def test_upgrade_adds_columns_to_old_tables(tmp_path):
     db.commit()
     dm.init(db)
     db.execute("INSERT INTO ui_dm_liens (code, url, no) VALUES ('a', 'u', 2)")
+
+
+def test_linkedin_post_urn_and_comptes():
+    assert dm.linkedin_post_urn("https://www.linkedin.com/feed/update/urn:li:activity:7401234567890123456/") == \
+        "urn:li:activity:7401234567890123456"
+    assert dm.linkedin_post_urn("https://www.linkedin.com/posts/flugia_ia-activity-7401234567890123456-AbCd") == \
+        "urn:li:activity:7401234567890123456"
+    assert dm.linkedin_post_urn("") is None
+    comptes = [{"id": "1", "reseau": "meta", "actif": 1, "ig_id": "9"}, {"id": "2", "reseau": "meta", "actif": 1},
+               {"id": "li:3", "reseau": "linkedin", "actif": 1}, {"id": "li:4", "reseau": "linkedin", "actif": 0}]
+    assert [c["id"] for c in dm.comptes_for(comptes, "instagram")] == ["1"]
+    assert [c["id"] for c in dm.comptes_for(comptes, "facebook")] == ["1", "2"]
+    assert [c["id"] for c in dm.comptes_for(comptes, "linkedin")] == ["li:3"]

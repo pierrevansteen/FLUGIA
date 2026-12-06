@@ -36,7 +36,11 @@ SCHEMA = [
     # Pages Facebook (et comptes Instagram reliés) connectées à l'app Meta. Le jeton n'est lu que par les fonctions Supabase.
     """CREATE TABLE IF NOT EXISTS ui_dm_comptes (
         id TEXT PRIMARY KEY,
+        reseau TEXT DEFAULT 'meta',
         nom TEXT,
+        org_urn TEXT,
+        token_expire TEXT,
+        refresh_token TEXT,
         page_id TEXT,
         ig_id TEXT,
         ig_username TEXT,
@@ -117,6 +121,8 @@ SCHEMA = [
 ]
 # Colonnes ajoutées après la première version (bases déjà créées) : ajoutées si absentes.
 UPGRADES = [
+    ("ui_dm_comptes", "reseau", "TEXT DEFAULT 'meta'"), ("ui_dm_comptes", "org_urn", "TEXT"),
+    ("ui_dm_comptes", "token_expire", "TEXT"), ("ui_dm_comptes", "refresh_token", "TEXT"),
     ("ui_dm_automations", "compte_id", "TEXT"),
     ("ui_dm_automations", "lien_suivi", "INTEGER DEFAULT 1"), ("ui_dm_automations", "bouton2", "TEXT"),
     ("ui_dm_automations", "lien2", "TEXT"), ("ui_dm_automations", "lien2_suivi", "INTEGER DEFAULT 1"),
@@ -338,7 +344,8 @@ def log(db, type_: str, auto_id: str | None = None, contact_id: str | None = Non
 def list_comptes(db) -> list[dict]:
     """Comptes connectés, sans le jeton."""
     try:
-        return db.query("SELECT id, nom, page_id, ig_id, ig_username, statut, actif, connecte_le FROM ui_dm_comptes ORDER BY nom")
+        return db.query("SELECT id, COALESCE(reseau, 'meta') AS reseau, nom, page_id, ig_id, ig_username, org_urn, statut, actif, "
+                        "connecte_le, token_expire FROM ui_dm_comptes ORDER BY nom")
     except Exception:  # noqa: BLE001
         db.conn.rollback()
         return []
@@ -354,8 +361,17 @@ def compte_label(c: dict) -> str:
 
 
 def comptes_for(comptes: list[dict], reseau: str) -> list[dict]:
-    """Comptes utilisables pour un réseau : Instagram exige un compte Instagram relié à la Page."""
-    return [c for c in comptes if int(c.get("actif") or 0) and (reseau != "instagram" or c.get("ig_id"))]
+    """Comptes utilisables pour un réseau : Pages Meta (Instagram exige un compte Instagram relié) ou pages entreprise LinkedIn."""
+    fam = "linkedin" if reseau == "linkedin" else "meta"
+    return [c for c in comptes if int(c.get("actif") or 0) and (c.get("reseau") or "meta") == fam
+            and (reseau != "instagram" or c.get("ig_id"))]
+
+
+def linkedin_post_urn(publication: str) -> str | None:
+    """URN d'un post LinkedIn à partir de son adresse (…/feed/update/urn:li:activity:123, …-activity-123-…) ou de l'URN."""
+    p = (publication or "").strip()
+    m = re.search(r"urn:li:(activity|share|ugcPost):(\d+)", p) or re.search(r"(activity|share|ugcPost)[-:](\d{10,})", p)
+    return f"urn:li:{m.group(1)}:{m.group(2)}" if m else None
 
 
 # ------------------------------------------------------------------ LinkedIn assisté
@@ -482,8 +498,11 @@ def seed_demo(db) -> None:
     rnd = random.Random(11)
     now = datetime.now(timezone.utc)
     for cid_, nom_, ig_, user_ in (("111", "FLUGIA", "1781", "flugia.ai"), ("222", "Elavi Agency", None, None)):
-        db.execute("INSERT INTO ui_dm_comptes (id, nom, page_id, ig_id, ig_username, page_token, statut, actif, connecte_le) "
-                   "VALUES (?, ?, ?, ?, ?, NULL, 'ok', 1, ?)", (cid_, nom_, cid_, ig_, user_, now.isoformat(timespec="seconds")))
+        db.execute("INSERT INTO ui_dm_comptes (id, reseau, nom, page_id, ig_id, ig_username, page_token, statut, actif, connecte_le) "
+                   "VALUES (?, 'meta', ?, ?, ?, ?, NULL, 'ok', 1, ?)", (cid_, nom_, cid_, ig_, user_, now.isoformat(timespec="seconds")))
+    db.execute("INSERT INTO ui_dm_comptes (id, reseau, nom, org_urn, statut, actif, connecte_le, token_expire) "
+               "VALUES ('li:333', 'linkedin', 'FLUGIA', 'urn:li:organization:333', 'ok', 1, ?, ?)",
+               (now.isoformat(timespec="seconds"), (now + timedelta(days=55)).isoformat(timespec="seconds")))
     autos = [
         {"id": "demo-ig", "nom": "Guide IA pour PME (Reel)", "reseau": "instagram", "compte_id": "111", "mots_cles": "GUIDE, guide ia",
          "exiger_abonnement": 1, "reponse_publique": "Envoyé en DM 📩\nC'est dans tes messages ✨\nRegarde tes DM 👀",
@@ -494,7 +513,7 @@ def seed_demo(db) -> None:
          "reponse_publique": "Je t'ai envoyé le lien en message privé 😉", "message": "Bonjour {prenom}, voici le lien pour réserver votre démo :",
          "bouton": "Réserver ma démo", "lien": "https://flugia.com/demo",
          "bouton2": "Voir le site", "lien2": "https://flugia.com", "lien2_suivi": 0},
-        {"id": "demo-li", "nom": "Livre blanc AI Act (LinkedIn)", "reseau": "linkedin", "mots_cles": "AIACT",
+        {"id": "demo-li", "nom": "Livre blanc AI Act (LinkedIn)", "reseau": "linkedin", "compte_id": "li:333", "mots_cles": "AIACT",
          "message": "Bonjour {prenom}, merci pour votre commentaire ! Comme promis, le livre blanc sur l'AI Act :",
          "lien": "https://flugia.com/livre-blanc-ai-act"},
     ]
