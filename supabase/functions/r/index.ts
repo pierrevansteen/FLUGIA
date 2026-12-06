@@ -23,7 +23,7 @@ const slug = (t: string) => (t || "").toLowerCase().normalize("NFD").replace(/[Ì
 
 Deno.serve(async (req) => {
   const code = new URL(req.url).pathname.split("/").filter(Boolean).pop() ?? "";
-  const { data } = await db.from("ui_dm_liens").select("code, automation_id, contact_id, url").eq("code", code).limit(1);
+  const { data } = await db.from("ui_dm_liens").select("code, automation_id, contact_id, url, no").eq("code", code).limit(1);
   const link = data?.[0];
   if (!link) return Response.redirect(FALLBACK, 302);
   const agent = req.headers.get("user-agent") ?? "";
@@ -34,7 +34,7 @@ Deno.serve(async (req) => {
   if (req.method !== "HEAD") {
     await db.from("ui_dm_clics").insert({
       id: crypto.randomUUID().replaceAll("-", ""), code, automation_id: link.automation_id, contact_id: link.contact_id,
-      clique_le: new Date().toISOString().slice(0, 19) + "+00:00", robot: robot ? 1 : 0, agent: agent.slice(0, 300),
+      clique_le: new Date().toISOString().slice(0, 19) + "+00:00", robot: robot ? 1 : 0, no: link.no ?? 1, agent: agent.slice(0, 300),
       referent: (req.headers.get("referer") ?? "").slice(0, 300) || null,
     });
   }

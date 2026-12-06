@@ -44,6 +44,10 @@ SCHEMA = [
         message TEXT,
         bouton TEXT,
         lien TEXT,
+        lien_suivi INTEGER DEFAULT 1,
+        bouton2 TEXT,
+        lien2 TEXT,
+        lien2_suivi INTEGER DEFAULT 1,
         message_abonnement TEXT,
         bouton_abonnement TEXT,
         actif INTEGER DEFAULT 1,
@@ -75,6 +79,7 @@ SCHEMA = [
         automation_id TEXT,
         contact_id TEXT,
         url TEXT NOT NULL,
+        no INTEGER DEFAULT 1,
         cree_le TEXT
     )""",
     """CREATE TABLE IF NOT EXISTS ui_dm_clics (
@@ -84,6 +89,7 @@ SCHEMA = [
         contact_id TEXT,
         clique_le TEXT NOT NULL,
         robot INTEGER DEFAULT 0,
+        no INTEGER DEFAULT 1,
         agent TEXT,
         referent TEXT
     )""",
@@ -96,19 +102,29 @@ SCHEMA = [
         detail TEXT
     )""",
 ]
+# Colonnes ajoutées après la première version (bases déjà créées) : ajoutées si absentes.
+UPGRADES = [
+    ("ui_dm_automations", "lien_suivi", "INTEGER DEFAULT 1"), ("ui_dm_automations", "bouton2", "TEXT"),
+    ("ui_dm_automations", "lien2", "TEXT"), ("ui_dm_automations", "lien2_suivi", "INTEGER DEFAULT 1"),
+    ("ui_dm_liens", "no", "INTEGER DEFAULT 1"), ("ui_dm_clics", "no", "INTEGER DEFAULT 1"),
+]
 
 DEFAULTS = {
     "nom": "", "reseau": "instagram", "publication": "", "mots_cles": "", "exiger_abonnement": 0, "reponse_publique": "",
     "message": "Hello {prenom} 👋 Merci pour ton commentaire ! Voici le lien promis :",
     "bouton": "Recevoir le lien",
     "lien": "https://flugia.com",
+    "lien_suivi": 1,
+    "bouton2": "",
+    "lien2": "",
+    "lien2_suivi": 1,
     "message_abonnement": "Hello {prenom} 👋 Merci pour ton commentaire ! Pour recevoir le lien, abonne-toi à notre compte "
                           "puis appuie sur le bouton ci-dessous.",
     "bouton_abonnement": "C'est fait, je suis abonné",
     "actif": 1,
 }
 COLS = ["id", "nom", "reseau", "publication", "mots_cles", "exiger_abonnement", "reponse_publique", "message", "bouton", "lien",
-        "message_abonnement", "bouton_abonnement", "actif", "cree_le", "maj_le"]
+        "lien_suivi", "bouton2", "lien2", "lien2_suivi", "message_abonnement", "bouton_abonnement", "actif", "cree_le", "maj_le"]
 
 
 def _now() -> str:
@@ -122,6 +138,12 @@ def init(db) -> None:
         db.commit()
     except Exception:  # noqa: BLE001  (utilisateur sans droit de création : les tables existent déjà)
         db.conn.rollback()
+    for table, col, typ in UPGRADES:
+        try:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+            db.commit()
+        except Exception:  # noqa: BLE001  (colonne déjà présente ou pas de droit)
+            db.conn.rollback()
 
 
 # ------------------------------------------------------------------ déclenchement (identique à la fonction meta-webhook)
@@ -219,11 +241,28 @@ def new_code() -> str:
     return secrets.token_urlsafe(6).replace("-", "a").replace("_", "b")[:8]
 
 
-def create_link(db, auto: dict, contact_id: str, base: str) -> str:
+def links(auto: dict) -> list[dict]:
+    """Les liens du message (1 ou 2) : numéro, texte du bouton, adresse, suivi ou non."""
+    out = []
+    for no, b, u, t in ((1, "bouton", "lien", "lien_suivi"), (2, "bouton2", "lien2", "lien2_suivi")):
+        url = (auto.get(u) or "").strip()
+        if url:
+            out.append({"no": no, "bouton": (auto.get(b) or "").strip() or "Ouvrir le lien", "url": url,
+                        "suivi": int(auto.get(t) if auto.get(t) is not None else 1)})
+    return out
+
+
+def create_link(db, auto: dict, contact_id: str, base: str, no: int = 1, url: str | None = None) -> str:
     code = new_code()
-    db.execute("INSERT INTO ui_dm_liens (code, automation_id, contact_id, url, cree_le) VALUES (?, ?, ?, ?, ?)",
-               (code, auto["id"], contact_id, auto.get("lien") or "", _now()))
+    db.execute("INSERT INTO ui_dm_liens (code, automation_id, contact_id, url, no, cree_le) VALUES (?, ?, ?, ?, ?, ?)",
+               (code, auto["id"], contact_id, url if url is not None else (auto.get("lien") or ""), no, _now()))
     return base + code
+
+
+def person_links(db, auto: dict, contact_id: str, base: str) -> list[dict]:
+    """Adresses à envoyer à une personne : lien suivi unique pour les liens suivis, adresse d'origine sinon."""
+    return [{**l, "envoye": create_link(db, auto, contact_id, base, l["no"], l["url"]) if l["suivi"] else l["url"]}
+            for l in links(auto)]
 
 
 # ------------------------------------------------------------------ automatisations
@@ -239,6 +278,7 @@ def save_automation(db, a: dict) -> str:
     row = {**DEFAULTS, **{k: v for k, v in a.items() if v is not None}}
     row["id"] = row.get("id") or uuid.uuid4().hex[:10]
     row["exiger_abonnement"] = int(bool(row["exiger_abonnement"])) if row["reseau"] == "instagram" else 0
+    row["lien_suivi"], row["lien2_suivi"] = int(bool(row["lien_suivi"])), int(bool(row["lien2_suivi"]))
     row["actif"] = int(bool(row["actif"]))
     now = _now()
     row["cree_le"] = row.get("cree_le") or now
@@ -287,12 +327,13 @@ def add_linkedin_person(db, auto: dict, nom: str, profil_url: str, commentaire: 
     cid = f"{auto['id']}:{key}"
     if db.query("SELECT id FROM ui_dm_contacts WHERE id = ?", (cid,)):
         return None
-    url = create_link(db, auto, cid, base)
-    msg = render(auto.get("message") or "", nom=nom) + "\n" + url
+    sent = person_links(db, auto, cid, base)
+    msg = render(auto.get("message") or "", nom=nom) + "".join(f"\n{l['envoye']}" for l in sent)
+    code = next((l["envoye"].rsplit("/", 1)[-1] for l in sent if l["suivi"]), None)
     now = _now()
     db.execute("INSERT INTO ui_dm_contacts (id, automation_id, reseau, user_id, username, nom, profil_url, commentaire, statut, "
                "lien_code, message, cree_le, maj_le) VALUES (?, ?, 'linkedin', ?, ?, ?, ?, ?, 'a_envoyer', ?, ?, ?, ?)",
-               (cid, auto["id"], key, None, nom, profil_url, commentaire, url.rsplit("/", 1)[-1], msg, now, now))
+               (cid, auto["id"], key, None, nom, profil_url, commentaire, code, msg, now, now))
     log(db, "a_envoyer", auto["id"], cid, nom)
     db.commit()
     return {"id": cid, "message": msg}
@@ -353,6 +394,22 @@ def summary(automations: list[dict], contacts: list[dict], clics: list[dict]) ->
     return rows
 
 
+def per_link(automations: list[dict], contacts: list[dict], clics: list[dict]) -> list[dict]:
+    """Une ligne par lien de chaque automatisation : suivi ou non, clics et personnes qui ont cliqué."""
+    human = [c for c in clics if not int(c.get("robot") or 0)]
+    rows = []
+    for a in automations:
+        sent = sum(1 for c in contacts if c["automation_id"] == a["id"] and c.get("statut") == "lien_envoye")
+        for l in links(a):
+            ck = [c for c in human if c.get("automation_id") == a["id"] and int(c.get("no") or 1) == l["no"]]
+            who = {c.get("contact_id") for c in ck}
+            rows.append({"automation_id": a["id"], "automatisation": a["nom"], "reseau": a.get("reseau"), "no": l["no"],
+                         "bouton": l["bouton"], "url": l["url"], "suivi": l["suivi"], "liens_envoyes": sent,
+                         "clics": len(ck) if l["suivi"] else None, "cliqueurs": len(who) if l["suivi"] else None,
+                         "taux_clic": round(100 * len(who) / sent, 1) if l["suivi"] and sent else None})
+    return rows
+
+
 def per_person(contacts: list[dict], clics: list[dict]) -> list[dict]:
     human = [c for c in clics if not int(c.get("robot") or 0)]
     by: dict[str, list] = {}
@@ -377,10 +434,12 @@ def seed_demo(db) -> None:
         {"id": "demo-ig", "nom": "Guide IA pour PME (Reel)", "reseau": "instagram", "mots_cles": "GUIDE, guide ia",
          "exiger_abonnement": 1, "reponse_publique": "Envoyé en DM 📩\nC'est dans tes messages ✨\nRegarde tes DM 👀",
          "message": "Hello {prenom} 👋 Merci ! Voici le guide « 10 tâches à confier à l'IA dès lundi » :",
-         "bouton": "Télécharger le guide", "lien": "https://flugia.com/guide-ia"},
+         "bouton": "Télécharger le guide", "lien": "https://flugia.com/guide-ia",
+         "bouton2": "Réserver une démo", "lien2": "https://flugia.com/demo"},
         {"id": "demo-fb", "nom": "Démo gratuite (post Facebook)", "reseau": "facebook", "mots_cles": "DEMO",
          "reponse_publique": "Je t'ai envoyé le lien en message privé 😉", "message": "Bonjour {prenom}, voici le lien pour réserver votre démo :",
-         "bouton": "Réserver ma démo", "lien": "https://flugia.com/demo"},
+         "bouton": "Réserver ma démo", "lien": "https://flugia.com/demo",
+         "bouton2": "Voir le site", "lien2": "https://flugia.com", "lien2_suivi": 0},
         {"id": "demo-li", "nom": "Livre blanc AI Act (LinkedIn)", "reseau": "linkedin", "mots_cles": "AIACT",
          "message": "Bonjour {prenom}, merci pour votre commentaire ! Comme promis, le livre blanc sur l'AI Act :",
          "lien": "https://flugia.com/livre-blanc-ai-act"},
@@ -414,8 +473,11 @@ def seed_demo(db) -> None:
                         rnd.choice(a["mots_cles"].split(",")).strip() + rnd.choice(["", " 🙏", " svp", " !"]), None, statut, code,
                         render(a["message"], nom=pn) + "\n" + link_base() + code if a["reseau"] == "linkedin" else None, 0, "Message refusé par Meta (la personne n'accepte pas les messages)" if statut == "erreur" else None,
                         iso, iso, iso if statut == "lien_envoye" else None))
-            db.execute("INSERT INTO ui_dm_liens (code, automation_id, contact_id, url, cree_le) VALUES (?, ?, ?, ?, ?)",
+            db.execute("INSERT INTO ui_dm_liens (code, automation_id, contact_id, url, no, cree_le) VALUES (?, ?, ?, ?, 1, ?)",
                        (code, a["id"], cid, a["lien"], iso))
+            if a["id"] == "demo-ig":
+                db.execute("INSERT INTO ui_dm_liens (code, automation_id, contact_id, url, no, cree_le) VALUES (?, ?, ?, ?, 2, ?)",
+                           (code + "b", a["id"], cid, a["lien2"], iso))
             if statut == "lien_envoye":
                 db.execute("INSERT INTO ui_dm_clics (id, code, automation_id, contact_id, clique_le, robot, agent, referent) "
                            "VALUES (?, ?, ?, ?, ?, 1, 'facebookexternalhit/1.1', NULL)",
@@ -423,8 +485,12 @@ def seed_demo(db) -> None:
                 p_click = {"instagram": 0.62, "facebook": 0.48, "linkedin": 0.55}[a["reseau"]]
                 if rnd.random() < p_click:
                     for k in range(1 + (rnd.random() < 0.25)):
-                        db.execute("INSERT INTO ui_dm_clics (id, code, automation_id, contact_id, clique_le, robot, agent, referent) "
-                                   "VALUES (?, ?, ?, ?, ?, 0, 'Mozilla/5.0 (iPhone)', NULL)",
+                        db.execute("INSERT INTO ui_dm_clics (id, code, automation_id, contact_id, clique_le, robot, no, agent, referent) "
+                                   "VALUES (?, ?, ?, ?, ?, 0, 1, 'Mozilla/5.0 (iPhone)', NULL)",
                                    (uuid.uuid4().hex, code, a["id"], cid,
                                     (t + timedelta(minutes=rnd.randint(1, 180) + 1440 * k)).isoformat(timespec="seconds")))
+                if a["id"] == "demo-ig" and rnd.random() < 0.22:
+                    db.execute("INSERT INTO ui_dm_clics (id, code, automation_id, contact_id, clique_le, robot, no, agent, referent) "
+                               "VALUES (?, ?, ?, ?, ?, 0, 2, 'Mozilla/5.0 (iPhone)', NULL)",
+                               (uuid.uuid4().hex, code + "b", a["id"], cid, (t + timedelta(hours=rnd.randint(1, 48))).isoformat(timespec="seconds")))
     db.commit()

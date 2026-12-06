@@ -83,13 +83,14 @@ async function graph(method: string, path: string, body?: unknown): Promise<any>
 const send = (recipient: Record<string, string>, message: unknown) =>
   graph("POST", `/${PAGE_ID || "me"}/messages`, { recipient, message, messaging_type: "RESPONSE" });
 
-// Message avec bouton-lien ; repli en texte simple si le modèle à bouton est refusé.
-async function sendLink(recipient: Record<string, string>, text: string, button: string, url: string) {
+// Message avec un bouton par lien (2 au plus) ; repli en texte simple si le modèle à boutons est refusé.
+type Btn = { title: string; url: string };
+async function sendLinks(recipient: Record<string, string>, text: string, btns: Btn[]) {
   try {
     await send(recipient, { attachment: { type: "template", payload: { template_type: "button", text: text.slice(0, 640),
-      buttons: [{ type: "web_url", url, title: (button || "Ouvrir le lien").slice(0, 20) }] } } });
+      buttons: btns.slice(0, 3).map((b) => ({ type: "web_url", url: b.url, title: (b.title || "Ouvrir le lien").slice(0, 20) })) } } });
   } catch (_e) {
-    await send(recipient, { text: `${text}\n\n${url}` });
+    await send(recipient, { text: `${text}\n\n${btns.map((b) => (btns.length > 1 ? `${b.title} : ` : "") + b.url).join("\n")}` });
   }
 }
 // Demande d'abonnement avec bouton de réponse rapide ; repli : « réponds OK quand c'est fait ».
@@ -105,10 +106,24 @@ async function sendFollowAsk(recipient: Record<string, string>, text: string, bu
 async function log(type: string, autoId: string | null, contactId: string | null, detail = "") {
   await db.from("ui_dm_evenements").insert({ id: uid(), le: now(), automation_id: autoId, contact_id: contactId, type, detail: detail.slice(0, 500) });
 }
-async function newLink(a: Auto, contactId: string): Promise<{ code: string; url: string }> {
-  const code = uid().slice(0, 8);
-  await db.from("ui_dm_liens").insert({ code, automation_id: a.id, contact_id: contactId, url: a.lien || "", cree_le: now() });
-  return { code, url: LINK_BASE + code };
+// Liens du message (1 ou 2). Lien suivi : adresse unique à la personne (clics comptés) ; sinon adresse d'origine.
+async function personLinks(a: Auto, contactId: string): Promise<{ btns: Btn[]; code: string | null }> {
+  const btns: Btn[] = [];
+  let first: string | null = null;
+  for (const [no, b, u, t] of [[1, "bouton", "lien", "lien_suivi"], [2, "bouton2", "lien2", "lien2_suivi"]] as const) {
+    const url = (a[u] || "").trim();
+    if (!url) continue;
+    const tracked = a[t] === null || a[t] === undefined || Number(a[t]) === 1;
+    let sent = url;
+    if (tracked) {
+      const code = uid().slice(0, 8);
+      await db.from("ui_dm_liens").insert({ code, automation_id: a.id, contact_id: contactId, url, no, cree_le: now() });
+      sent = LINK_BASE + code;
+      first ??= code;
+    }
+    btns.push({ title: (a[b] || "").trim() || "Ouvrir le lien", url: sent });
+  }
+  return { btns, code: first };
 }
 const setContact = (id: string, fields: Record<string, unknown>) => db.from("ui_dm_contacts").update({ ...fields, maj_le: now() }).eq("id", id);
 
@@ -142,10 +157,10 @@ async function onComment(c: Comment) {
         await setContact(cid, { statut: "attente_abonnement" });
         await log("demande_abonnement", a.id, cid);
       } else {
-        const { code, url } = await newLink(a, cid);
-        await sendLink(to, render(a.message, c.nom, c.username), a.bouton, url);
+        const { btns, code } = await personLinks(a, cid);
+        await sendLinks(to, render(a.message, c.nom, c.username), btns);
         await setContact(cid, { statut: "lien_envoye", lien_code: code, envoye_le: now() });
-        await log("lien_envoye", a.id, cid, url);
+        await log("lien_envoye", a.id, cid, btns.map((b) => b.url).join(" "));
       }
     } catch (e) {
       await setContact(cid, { statut: "erreur", erreur: (e as Error).message.slice(0, 300) });
@@ -169,11 +184,11 @@ async function onMessage(reseau: string, userId: string, payload: string | null)
   try {
     const p = await graph("GET", `/${userId}?fields=is_user_follow_business,username,name`);
     if (p.is_user_follow_business) {
-      const { code, url } = await newLink(a, contact.id);
-      await sendLink(to, render(a.message, p.name ?? contact.nom, p.username ?? contact.username), a.bouton, url);
+      const { btns, code } = await personLinks(a, contact.id);
+      await sendLinks(to, render(a.message, p.name ?? contact.nom, p.username ?? contact.username), btns);
       await setContact(contact.id, { statut: "lien_envoye", lien_code: code, envoye_le: now(), username: p.username ?? contact.username });
       await log("abonnement_confirme", a.id, contact.id);
-      await log("lien_envoye", a.id, contact.id, url);
+      await log("lien_envoye", a.id, contact.id, btns.map((b) => b.url).join(" "));
     } else {
       const relances = Number(contact.relances || 0) + 1;
       await sendFollowAsk(to, "Je ne vois pas encore ton abonnement 🙈 Abonne-toi au compte puis appuie à nouveau sur le bouton.",

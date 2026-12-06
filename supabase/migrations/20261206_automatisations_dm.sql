@@ -79,3 +79,11 @@ CREATE INDEX IF NOT EXISTS ui_dm_clics_auto ON ui_dm_clics (automation_id, cliqu
 
 -- Les fonctions passent par l'API (rôle service_role), qui n'a pas de droits par défaut sur les nouvelles tables de ce projet.
 GRANT SELECT, INSERT, UPDATE, DELETE ON ui_dm_automations, ui_dm_contacts, ui_dm_liens, ui_dm_clics, ui_dm_evenements TO service_role;
+
+-- Deux liens par message, chacun suivi ou non.
+ALTER TABLE ui_dm_automations ADD COLUMN IF NOT EXISTS lien_suivi INTEGER DEFAULT 1;
+ALTER TABLE ui_dm_automations ADD COLUMN IF NOT EXISTS bouton2 TEXT;
+ALTER TABLE ui_dm_automations ADD COLUMN IF NOT EXISTS lien2 TEXT;
+ALTER TABLE ui_dm_automations ADD COLUMN IF NOT EXISTS lien2_suivi INTEGER DEFAULT 1;
+ALTER TABLE ui_dm_liens ADD COLUMN IF NOT EXISTS no INTEGER DEFAULT 1;
+ALTER TABLE ui_dm_clics ADD COLUMN IF NOT EXISTS no INTEGER DEFAULT 1;

@@ -69,3 +69,32 @@ def test_seed_demo(tmp_path):
     dm.seed_demo(db)
     data = dm.load(db)
     assert len(data["automations"]) == 3 and len(data["contacts"]) > 100
+
+
+def test_two_links_tracked_or_not(tmp_path):
+    db = DB(f"sqlite:///{tmp_path / 't.db'}")
+    dm.init(db)
+    dm.save_automation(db, {"nom": "Deux liens", "reseau": "linkedin", "mots_cles": "X", "message": "Bonjour {prenom}",
+                            "lien": "https://flugia.com/guide", "lien2": "https://flugia.com", "bouton2": "Site", "lien2_suivi": 0})
+    auto = dm.list_automations(db)[0]
+    assert [(l["no"], l["suivi"]) for l in dm.links(auto)] == [(1, 1), (2, 0)]
+    base = "https://x.supabase.co/functions/v1/r/"
+    r = dm.add_linkedin_person(db, auto, "Jan Maes", "", "", base)
+    lines = r["message"].split("\n")
+    assert lines[1].startswith(base) and lines[2] == "https://flugia.com"  # seul le 1er lien est suivi
+    assert len(db.query("SELECT * FROM ui_dm_liens")) == 1
+    dm.mark_sent(db, r["id"])
+    code = lines[1].rsplit("/", 1)[-1]
+    db.execute("INSERT INTO ui_dm_clics (id, code, automation_id, contact_id, clique_le, robot, no) VALUES ('c', ?, ?, ?, '2026-12-06', 0, 1)",
+               (code, auto["id"], r["id"]))
+    data = dm.load(db)
+    pl = dm.per_link(data["automations"], data["contacts"], data["clics"])
+    assert [(x["no"], x["clics"], x["taux_clic"]) for x in pl] == [(1, 1, 100.0), (2, None, None)]
+
+
+def test_upgrade_adds_columns_to_old_tables(tmp_path):
+    db = DB(f"sqlite:///{tmp_path / 't.db'}")
+    db.execute("CREATE TABLE ui_dm_liens (code TEXT PRIMARY KEY, automation_id TEXT, contact_id TEXT, url TEXT NOT NULL, cree_le TEXT)")
+    db.commit()
+    dm.init(db)
+    db.execute("INSERT INTO ui_dm_liens (code, url, no) VALUES ('a', 'u', 2)")

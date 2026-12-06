@@ -783,6 +783,7 @@ st.markdown(
     .stPills button, [data-testid="stPills"] button, [data-testid="stButtonGroup"] button {{ border-radius: 999px !important; border-color: var(--line) !important;
         font-weight: 500; transition: background-color 150ms ease, border-color 150ms ease; }}
     [data-testid="stButtonGroup"] button[kind*="Active"], .stPills button[aria-checked="true"] {{ background: var(--soft) !important; border-color: var(--cta) !important; color: var(--cta) !important; }}
+    [data-testid="stButtonGroup"] button[kind*="Active"] *, .stPills button[aria-checked="true"] * {{ color: var(--cta) !important; }}
 
     /* GEO */
     .fl-geo {{ border-radius: var(--r-card); padding: 22px 24px; background: var(--surface); border: 1px solid var(--line); }}
@@ -3304,6 +3305,29 @@ def dm_css():
     .fl-phone .cmt { font-size: .8125rem; color: var(--ink-2); background: var(--softer); border-radius: 12px; padding: 8px 12px; margin-bottom: 4px; }
     .fl-phone .cmt b { color: var(--ink); }
     .fl-phone .reply { font-size: .8125rem; color: var(--ink-2); margin: 0 0 4px 22px; } .fl-phone .reply b { color: var(--ink); }
+    .fl-dmflow { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 26px 28px 22px; margin-top: 8px; }
+    .fl-dmflow .row { display: grid; grid-template-columns: minmax(0,1fr) 96px minmax(0,1fr) 96px minmax(0,1fr); align-items: stretch; }
+    .fl-dmflow .st { background: var(--softer); border: 1px solid var(--line); border-radius: var(--r-md); padding: 20px 22px 18px; }
+    .fl-dmflow .st.last { background: linear-gradient(180deg, #F3F6FF 0%, #FFFFFF 100%); border-color: #C7D2FB; }
+    .fl-dmflow .hd { display: flex; align-items: center; gap: 10px; }
+    .fl-dmflow .ic { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; font-size: 18px; color: var(--cta);
+        background: var(--surface); border: 1px solid var(--line); }
+    .fl-dmflow .st.last .ic { color: #fff; background: var(--grad); border: 0; }
+    .fl-dmflow .lbl { font-size: .6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+    .fl-dmflow .v { font-size: clamp(1.75rem, 2.4vw, 2.375rem); font-weight: 800; color: var(--ink); letter-spacing: -0.03em; line-height: 1;
+        margin: 16px 0 14px; font-variant-numeric: tabular-nums; }
+    .fl-dmflow .bar { height: 6px; background: var(--soft); border-radius: 99px; overflow: hidden; }
+    .fl-dmflow .bar i { display: block; height: 100%; border-radius: 99px; background: var(--grad); }
+    .fl-dmflow .o { font-size: .75rem; color: var(--muted); margin-top: 8px; } .fl-dmflow .o b { color: var(--ink-2); }
+    .fl-dmflow .cv { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; padding: 0 6px; }
+    .fl-dmflow .cv .arrow { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 16px; color: var(--cta);
+        background: var(--surface); border: 1px solid var(--line); }
+    .fl-dmflow .cv b { font-size: 1.125rem; font-weight: 700; color: var(--cta); font-variant-numeric: tabular-nums; }
+    .fl-dmflow .cv small { font-size: .6875rem; color: var(--muted); line-height: 1.3; }
+    .fl-dmflow .notes { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+    .fl-dmflow .notes .fl-tag { margin-bottom: 0; }
+    @media (max-width: 900px) { .fl-dmflow .row { grid-template-columns: 1fr; } .fl-dmflow .cv { flex-direction: row; padding: 10px 0; }
+        .fl-dmflow .cv .arrow { transform: rotate(90deg); } }
     </style>""", unsafe_allow_html=True)
 
 
@@ -3330,10 +3354,12 @@ def phone_preview_html(a: dict, sample_name: str = "Sophie Dubois", sample_user:
                 f'<div class="qr"><span>{esc((a.get("bouton_abonnement") or "")[:20])}</span></div>'
                 f'<div class="lbl">Abonnement vérifié ✓</div>')
     msg = dm.render(a.get("message") or "", sample_name, sample_user)
+    lks = dm.links(a)
     if li:
-        out += f'<div class="them">{esc(msg)}\n{esc(dm_link_base())}aB3x9Kq2</div>'
+        urls = "".join(f"\n{dm_link_base()}aB3x9Kq{l['no']}" if l["suivi"] else f"\n{l['url']}" for l in lks)
+        out += f'<div class="them">{esc(msg + urls)}</div>'
     else:
-        out += f'<div class="them">{esc(msg)}</div><div class="btn">{esc((a.get("bouton") or "Ouvrir le lien")[:20])}</div>'
+        out += f'<div class="them">{esc(msg)}</div>' + "".join(f'<div class="btn">{esc(l["bouton"][:20])}</div>' for l in lks)
     return out + "</div>"
 
 
@@ -3371,8 +3397,8 @@ def automation_card(a: dict, stats: dict):
         cond.append("être abonné au compte")
     rule = (f"<b>Si</b> {esc(kw_txt)} {'sur ' + ('la publication ' + esc(pub[:60]) if pub else 'n’importe quelle publication')}"
             + (f" <b>et</b> {esc(', '.join(cond))}" if cond else "")
-            + f" <b>alors</b> {'préparer' if a['reseau'] == 'linkedin' else 'envoyer'} le message avec le lien vers "
-            f"<b>{esc((a.get('lien') or '—')[:70])}</b>.")
+            + f" <b>alors</b> {'préparer' if a['reseau'] == 'linkedin' else 'envoyer'} le message avec "
+            + " et ".join(f"<b>{esc(l['url'][:60])}</b>" + ("" if l["suivi"] else " (non suivi)") for l in dm.links(a)) + ".")
     s = stats or {}
     tr = f"{s['taux_clic']:.0f} %" if s.get("taux_clic") is not None else "—"
     state = "" if int(a.get("actif") or 0) else '<span class="fl-tag">En pause</span>'
@@ -3419,16 +3445,30 @@ def automation_editor(a: dict | None):
             btn_ab = st.text_input("Bouton « c'est fait »", a["bouton_abonnement"], max_chars=20, key=f"dm_bab_{k}")
         msg = st.text_area("Message avec le lien" if not follow else "2e message : le lien (après vérification)", a["message"], height=90,
                            key=f"dm_msg_{k}", help="Variables : {prenom} et {username}.")
-        c1, c2 = st.columns([1, 1.6])
-        btn = a["bouton"]
-        if reseau != "linkedin":
-            btn = c1.text_input("Texte du bouton", a["bouton"], max_chars=20, key=f"dm_btn_{k}")
-        lien = (c2 if reseau != "linkedin" else st).text_input("Lien de destination", a["lien"], key=f"dm_lien_{k}",
-                                                               help="Chaque personne reçoit un lien unique : chaque clic est suivi dans le rapport.")
+        st.markdown("**Liens** <span class='fl-muted'>· 2 au maximum</span>", unsafe_allow_html=True)
+
+        def link_fields(no: int, b_key: str, u_key: str, t_key: str):
+            with st.container(border=True, key=f"dm_link_{no}_{k}"):
+                c1, c2 = st.columns([1, 1.6])
+                b_ = a[b_key] or ""
+                if reseau != "linkedin":
+                    b_ = c1.text_input(f"Bouton {no}", a[b_key] or "", max_chars=20, key=f"dm_btn{no}_{k}",
+                                       placeholder="ex. Réserver une démo" if no == 2 else "")
+                u_ = (c2 if reseau != "linkedin" else st).text_input(f"Lien {no}", a[u_key] or "", key=f"dm_lien{no}_{k}",
+                                                                     placeholder="https://…")
+                t_ = st.toggle("Suivre les clics de ce lien dans le rapport", bool(int(a[t_key] if a[t_key] is not None else 1)),
+                               key=f"dm_suivi{no}_{k}", help="Suivi : chaque personne reçoit une adresse unique, chaque clic est compté. "
+                               "Non suivi : l'adresse d'origine est envoyée telle quelle et n'apparaît pas dans les statistiques.")
+            return b_, u_, t_
+
+        btn, lien, suivi1 = link_fields(1, "bouton", "lien", "lien_suivi")
+        two = st.toggle("Ajouter un 2e lien", bool((a.get("lien2") or "").strip()), key=f"dm_two_{k}")
+        btn2, lien2, suivi2 = link_fields(2, "bouton2", "lien2", "lien2_suivi") if two else ("", "", True)
         actif = st.toggle("Active", bool(int(a["actif"] or 0)), key=f"dm_act_{k}")
     draft = {**a, "nom": nom, "reseau": reseau, "mots_cles": mots, "publication": pub, "exiger_abonnement": int(follow),
              "reponse_publique": reply, "message_abonnement": msg_ab, "bouton_abonnement": btn_ab, "message": msg, "bouton": btn,
-             "lien": lien, "actif": int(actif)}
+             "lien": lien, "lien_suivi": int(suivi1), "bouton2": btn2 if two else "", "lien2": lien2 if two else "",
+             "lien2_suivi": int(suivi2), "actif": int(actif)}
     with right:
         st.markdown(phone_preview_html(draft), unsafe_allow_html=True)
         test = st.text_input("Tester un commentaire", placeholder="ex. Je veux le guide svp !", key=f"dm_test_{k}")
@@ -3437,7 +3477,9 @@ def automation_editor(a: dict | None):
             (st.success if hit else st.warning)(f"Déclenche l'automatisation (mot-clé « {hit} »)." if hit else "Ne déclenche pas l'automatisation.",
                                                 icon=":material/check_circle:" if hit else ":material/block:")
     errs = [m for ok, m in [(nom.strip(), "un nom"), (dm.keywords(mots), "au moins un mot-clé"), (msg.strip(), "un message"),
-                            (re.match(r"https?://", lien or ""), "un lien qui commence par https://")] if not ok]
+                            (re.match(r"https?://", lien or ""), "un lien 1 qui commence par https://"),
+                            (not two or re.match(r"https?://", lien2 or ""), "un lien 2 qui commence par https://"),
+                            (not two or reseau == "linkedin" or (btn2 or "").strip(), "le texte du bouton 2")] if not ok]
     b1, b2, _ = st.columns([1, 1, 3])
     if b1.button("Enregistrer", type="primary", icon=":material/save:", key=f"dm_save_{k}", disabled=bool(errs), width="stretch"):
         if dm_write(lambda db: dm.save_automation(db, draft)):
@@ -3587,6 +3629,25 @@ def page_dm_linkedin():
                          "dernier": "Dernier clic", "profil": st.column_config.LinkColumn("Profil", display_text="Ouvrir")})
 
 
+def dm_flow_html(steps: list[tuple], convs: list[str], notes: list[str | None]) -> str:
+    """Parcours en étapes : cartes avec chiffre, barre en % de la 1re étape, et taux de passage entre deux étapes."""
+    top = steps[0][2] or 0
+    parts = []
+    for i, (ico, lbl, val, sub) in enumerate(steps):
+        share = 100 * val / top if top else 0
+        parts.append(f'<div class="st{" last" if i == len(steps) - 1 else ""}"><div class="hd"><span class="ic material-symbols-rounded">{ico}</span>'
+                     f'<span class="lbl">{esc(lbl)}</span></div><div class="v">{brand.num(val, 0)}</div>'
+                     f'<div class="bar"><i style="width:{min(share, 100):.0f}%"></i></div>'
+                     f'<div class="o"><b>{share:.0f} %</b> des commentaires · {esc(sub)}</div></div>')
+        if i < len(steps) - 1:
+            nxt = steps[i + 1][2]
+            rate = f"{100 * nxt / val:.0f} %" if val else "—"
+            parts.append(f'<div class="cv"><span class="arrow material-symbols-rounded">arrow_forward</span><b>{rate}</b>'
+                         f'<small>{esc(convs[i])}</small></div>')
+    foot = "".join(f'<span class="fl-tag">{esc(n)}</span>' for n in notes if n)
+    return f'<div class="fl-dmflow"><div class="row">{"".join(parts)}</div>' + (f'<div class="notes">{foot}</div>' if foot else "") + "</div>"
+
+
 def page_dm_rapport():
     dm = _dm()
     dm_css()
@@ -3622,25 +3683,26 @@ def page_dm_rapport():
     if not contacts:
         empty("Pas encore de données sur la période. Les chiffres arrivent dès le premier commentaire avec un mot-clé.")
         return
-    left, right = st.columns([1.5, 1], gap="large")
-    with left:
-        section("Évolution", "Liens envoyés et clics par jour.", icon="show_chart")
-        ev = pd.DataFrame([{"jour": str(c.get("envoye_le") or "")[:10], "serie": "Liens envoyés"} for c in contacts if c.get("envoye_le")]
-                          + [{"jour": str(c["clique_le"])[:10], "serie": "Clics"} for c in human])
-        if not ev.empty:
-            ev = ev.groupby(["jour", "serie"]).size().reset_index(name="n")
-            ev["jour"] = pd.to_datetime(ev["jour"])
-            fig = px.line(ev, x="jour", y="n", color="serie", markers=False,
-                          color_discrete_map={"Liens envoyés": "#C9D3DF", "Clics": STAGE_COLORS[DM_STAGE]})
-            st.plotly_chart(style(fig, height=300), width="stretch", config={"displayModeBar": False})
-    with right:
-        att = sum(r["attente_abonnement"] for r in rows)
-        section("Parcours", "Du commentaire au clic." + (f" {att} personne(s) n'ont pas encore confirmé leur abonnement." if att else ""),
-                icon="filter_alt")
-        steps = [("Commentaires", len(contacts)), ("Liens envoyés", sent), ("Ont cliqué", clickers)]
-        fig = go.Figure(go.Funnel(y=[s_[0] for s_ in steps], x=[s_[1] for s_ in steps],
-                                  marker={"color": ["#C9D3DF", "#4CC9F0", STAGE_COLORS[DM_STAGE]]}, textinfo="value+percent initial"))
-        st.plotly_chart(style(fig, height=300, legend=False), width="stretch", config={"displayModeBar": False})
+    att = sum(r["attente_abonnement"] for r in rows)
+    errs = sum(r["erreurs"] for r in rows)
+    section("Parcours", "Du commentaire au clic : combien de personnes passent chaque étape.", icon="conversion_path")
+    st.markdown(dm_flow_html([
+        ("forum", "Commentaires", len(contacts), "avec le mot-clé"),
+        ("send", "Liens envoyés", sent, "message privé reçu"),
+        ("ads_click", "Ont cliqué", clickers, "au moins un lien suivi ouvert"),
+    ], ["reçoivent le lien", "cliquent"],
+        [f"{att} en attente d'abonnement" if att else None, f"{errs} erreur{'s' if errs > 1 else ''} d'envoi" if errs else None,
+         f"{robots} aperçu{'s' if robots > 1 else ''} de réseau exclu{'s' if robots > 1 else ''}" if robots else None]),
+        unsafe_allow_html=True)
+    section("Évolution", "Liens envoyés et clics par jour.", icon="show_chart")
+    ev = pd.DataFrame([{"jour": str(c.get("envoye_le") or "")[:10], "serie": "Liens envoyés"} for c in contacts if c.get("envoye_le")]
+                      + [{"jour": str(c["clique_le"])[:10], "serie": "Clics"} for c in human])
+    if not ev.empty:
+        ev = ev.groupby(["jour", "serie"]).size().reset_index(name="n")
+        ev["jour"] = pd.to_datetime(ev["jour"])
+        fig = px.line(ev, x="jour", y="n", color="serie", markers=False,
+                      color_discrete_map={"Liens envoyés": "#C9D3DF", "Clics": C["cta"]})
+        st.plotly_chart(style(fig, height=280), width="stretch", config={"displayModeBar": False})
     section("Par automatisation", "Classées par nombre de personnes qui ont cliqué.", icon="leaderboard")
     st.dataframe(pd.DataFrame(sorted(rows, key=lambda r: -r["cliqueurs"])), hide_index=True, width="stretch",
                  column_order=["nom", "reseau", "personnes", "attente_abonnement", "liens_envoyes", "erreurs", "clics", "cliqueurs", "taux_clic"],
@@ -3651,6 +3713,20 @@ def page_dm_rapport():
                                 "erreurs": st.column_config.NumberColumn("Erreurs"), "clics": st.column_config.NumberColumn("Clics"),
                                 "cliqueurs": st.column_config.NumberColumn("Cliqueurs"),
                                 "taux_clic": st.column_config.ProgressColumn("Taux de clic", format="%.0f %%", min_value=0, max_value=100)})
+    lk = [r for r in dm.per_link(autos, contacts, human) if (not sel or r["automation_id"] in sel) and (not nets or r["reseau"] in nets)]
+    if lk:
+        section("Par lien", "Chaque lien du message séparément. Les liens non suivis sont envoyés tels quels et ne sont pas comptés.",
+                icon="link")
+        df_l = pd.DataFrame([{**r, "suivi": "Suivi" if r["suivi"] else "Non suivi", "bouton": r["bouton"] if r["reseau"] != "linkedin" else "—"}
+                             for r in lk])
+        for col in ("clics", "cliqueurs"):  # liens non suivis : « — » plutôt que « None »
+            df_l[col] = [brand.num(v, 0) if v is not None and v == v else "—" for v in df_l[col]]
+        st.dataframe(df_l, hide_index=True, width="stretch",
+                     column_order=["automatisation", "no", "bouton", "url", "suivi", "clics", "cliqueurs", "taux_clic"],
+                     column_config={"automatisation": "Automatisation", "no": st.column_config.NumberColumn("N°", width="small"),
+                                    "bouton": "Bouton", "url": st.column_config.LinkColumn("Destination"), "suivi": "Statistiques",
+                                    "clics": st.column_config.TextColumn("Clics"), "cliqueurs": st.column_config.TextColumn("Cliqueurs"),
+                                    "taux_clic": st.column_config.ProgressColumn("Taux de clic", format="%.0f %%", min_value=0, max_value=100)})
     section("Par personne", "Chaque lien est unique : on sait qui a cliqué, combien de fois et quand.", icon="person_search")
     pp = dm.per_person(contacts, human)
     only = st.toggle("Seulement les personnes qui ont cliqué", key="dm_r_only")
