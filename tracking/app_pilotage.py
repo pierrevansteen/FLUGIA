@@ -3388,43 +3388,39 @@ def meta_app_id() -> str | None:
         return None
 
 
-def page_dm_comptes():
+def comptes_selector(comptes: list[dict], kind: str, vide: str):
+    """Liste des comptes accessibles avec une case « Utiliser » (recherche, filtre, enregistrement groupé)."""
     dm = _dm()
-    dm_css()
-    page_header(DM_STAGE, "Comptes connectés", "Les Pages Facebook et comptes Instagram sur lesquels les automatisations peuvent tourner.",
-                sup="Une seule app Meta pour toutes les Pages", cta=(PG_DM, "Automatisations", ":material/bolt:"))
-    data = load_dm(DB_URL, None)
-    comptes = data.get("comptes") or []
-    section("Comptes à utiliser", "Toutes les Pages auxquelles votre compte Facebook a accès sont listées. Cochez uniquement "
-            "celles sur lesquelles les automatisations doivent tourner : les autres sont ignorées.", icon="hub")
     if not comptes:
-        empty("Aucune Page connectée pour l'instant. Cliquez sur « Se connecter avec Facebook » ci-dessous.")
+        empty(vide)
     else:
         f1, f2 = st.columns([2, 1], vertical_alignment="bottom")
-        q = f1.text_input("Rechercher", placeholder="Nom de la Page ou du compte Instagram", key="dm_cpt_q", label_visibility="collapsed")
-        vue = f2.segmented_control("Afficher", ["Toutes", "Utilisées", "Non utilisées"], default="Toutes", key="dm_cpt_vue",
+        q = f1.text_input("Rechercher", placeholder="Rechercher une page", key=f"dm_cpt_q_{kind}", label_visibility="collapsed")
+        vue = f2.segmented_control("Afficher", ["Toutes", "Utilisées", "Non utilisées"], default="Toutes", key=f"dm_cpt_vue_{kind}",
                                    label_visibility="collapsed") or "Toutes"
         qn = dm.normalize(q)
         rows = [c for c in comptes if (not qn or qn in dm.normalize(f"{c.get('nom')} {c.get('ig_username') or ''}"))
                 and (vue == "Toutes" or (vue == "Utilisées") == bool(int(c.get("actif") or 0)))]
         rows.sort(key=lambda c: (-int(c.get("actif") or 0), (c.get("nom") or "").lower()))
         n_on = sum(1 for c in comptes if int(c.get("actif") or 0))
+        li_ = kind == "linkedin"
         st.caption(f"{n_on} compte{'s' if n_on > 1 else ''} utilisé{'s' if n_on > 1 else ''} sur {len(comptes)} accessibles.")
         df = pd.DataFrame([{"utiliser": bool(int(c.get("actif") or 0)), "page": (c.get("nom") or c["id"]).strip(),
-                            "instagram": f"@{c['ig_username']}" if c.get("ig_username") else "—",
+                            "instagram": (f"jusqu'au {str(c.get('token_expire') or '')[:10]}" if li_ else
+                                          (f"@{c['ig_username']}" if c.get("ig_username") else "—")),
                             "etat": "OK" if (c.get("statut") or "") == "ok" else "À reconnecter", "id": c["id"]} for c in rows])
         if not df.empty:
-            ed = st.data_editor(df, hide_index=True, width="stretch", key=f"dm_cpt_ed_{q}_{vue}", disabled=["page", "instagram", "etat", "id"],
+            ed = st.data_editor(df, hide_index=True, width="stretch", key=f"dm_cpt_ed_{kind}_{q}_{vue}", disabled=["page", "instagram", "etat", "id"],
                                 column_order=["utiliser", "page", "instagram", "etat"], column_config={
                                     "utiliser": st.column_config.CheckboxColumn("Utiliser", width="small"),
-                                    "page": st.column_config.TextColumn("Page Facebook", width="large"),
-                                    "instagram": st.column_config.TextColumn("Compte Instagram"),
+                                    "page": st.column_config.TextColumn("Page LinkedIn" if li_ else "Page Facebook", width="large"),
+                                    "instagram": st.column_config.TextColumn("Accès valable" if li_ else "Compte Instagram"),
                                     "etat": st.column_config.TextColumn("État", help="« À reconnecter » : Meta a refusé l'abonnement aux "
                                                                         "notifications ; reconnectez-vous avec Facebook.")})
             changes = {r["id"]: bool(r["utiliser"]) for _, r in ed.iterrows() if bool(r["utiliser"]) != bool(df.set_index("id").loc[r["id"], "utiliser"])}
             c1, c2 = st.columns([1.3, 4], vertical_alignment="center")
             if c1.button(f"Enregistrer ({len(changes)} changement{'s' if len(changes) > 1 else ''})", type="primary",
-                         icon=":material/save:", disabled=not changes, key="dm_cpt_save", width="stretch"):
+                         icon=":material/save:", disabled=not changes, key=f"dm_cpt_save_{kind}", width="stretch"):
                 def save(db):
                     for i, v in changes.items():
                         dm.set_compte_active(db, i, v)
@@ -3433,6 +3429,20 @@ def page_dm_comptes():
                     st.rerun()
             if changes:
                 c2.caption("Modifications non enregistrées.")
+
+
+def page_dm_comptes():
+    dm = _dm()
+    dm_css()
+    page_header(DM_STAGE, "Comptes connectés", "Les Pages Facebook, comptes Instagram et pages entreprise LinkedIn sur lesquels les "
+                "automatisations peuvent tourner.", sup="Facebook · Instagram · LinkedIn", cta=(PG_DM, "Automatisations", ":material/bolt:"))
+    data = load_dm(DB_URL, None)
+    comptes = data.get("comptes") or []
+    meta = [c for c in comptes if (c.get("reseau") or "meta") == "meta"]
+    linkedin = [c for c in comptes if c.get("reseau") == "linkedin"]
+    section("Facebook et Instagram", "Toutes les Pages auxquelles votre compte Facebook a accès sont listées. Cochez uniquement "
+            "celles sur lesquelles les automatisations doivent tourner : les autres sont ignorées.", icon="hub")
+    comptes_selector(meta, "meta", "Aucune Page connectée pour l'instant. Cliquez sur « Se connecter avec Facebook » ci-dessous.")
     section("Connecter des Pages", "Un clic : vous autorisez l'accès dans la fenêtre de Facebook, puis vous cochez ci-dessus les "
             "comptes à utiliser. Les nouvelles Pages arrivent décochées. Pour un client, il suffit qu'il soit administrateur de sa Page.",
             icon="add_link")
@@ -3474,6 +3484,34 @@ def page_dm_comptes():
                         if p_["statut"] != "ok":
                             st.warning(f"{p_['nom']} : {p_['statut']}", icon=":material/warning:")
                     load_dm.clear()
+    section("Pages entreprise LinkedIn", "Les commentaires des posts de la page sont relevés toutes les 10 minutes ; les personnes qui "
+            "écrivent le mot-clé arrivent dans « LinkedIn assisté » avec le message prêt.", icon="work")
+    if qp.get("li_connexion") == "ok":
+        st.success(f"{qp.get('pages', '0')} page(s) LinkedIn accessibles. Cochez ci-dessous celles à utiliser.", icon=":material/check_circle:")
+        load_dm.clear()
+    elif qp.get("li_connexion") in ("erreur", "annulee"):
+        st.error(f"La connexion LinkedIn a échoué : {qp.get('detail', '') or 'annulée'}", icon=":material/error:")
+    comptes_selector(linkedin, "linkedin", "Aucune page LinkedIn connectée pour l'instant.")
+    li_url = dm_link_base().replace("/r/", "/linkedin-connect")
+    if not linkedin_configured():
+        st.info("La connexion LinkedIn sera disponible dès que l'app LinkedIn aura reçu l'accès « Community Management » "
+                "(en cours de mise en place).", icon=":material/hourglass_top:")
+    else:
+        retour = (_secret("PILOTAGE_URL") or "https://flugia-pilotage.streamlit.app").rstrip("/") + "/automatisations-comptes"
+        st.link_button("Se connecter avec LinkedIn", li_url + "?" + __import__("urllib.parse").parse.urlencode({"start": 1, "retour": retour}),
+                       type="primary", icon=":material/link:")
+        st.caption("Connectez-vous avec un profil administrateur de la page. L'accès dure 60 jours : la page passe en « À reconnecter » "
+                   "si LinkedIn ne le renouvelle pas.")
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def linkedin_configured() -> bool:
+    import requests
+
+    try:
+        return bool(requests.get(dm_link_base().replace("/r/", "/linkedin-connect"), timeout=10).json().get("configure"))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def automation_card(a: dict, stats: dict):
@@ -3512,19 +3550,23 @@ def automation_editor(a: dict | None):
         reseaux = list(dm.RESEAUX)
         reseau = st.segmented_control("Réseau", reseaux, default=a["reseau"], format_func=dm.RESEAUX.get, key=f"dm_res_{k}") or a["reseau"]
         compte_id = a.get("compte_id") or ""
-        if reseau != "linkedin":
+        if True:
             opts = dm.comptes_for(ss.get("dm_comptes_cache") or [], reseau)
             ids = [c["id"] for c in opts]
             if compte_id and compte_id not in ids:
                 ids.append(compte_id)
             labels = {c["id"]: dm.compte_label(c) + (f" · @{c['ig_username']}" if reseau == "instagram" and c.get("ig_username") else "")
                       for c in opts}
+            if reseau == "linkedin":  # page entreprise (relevé automatique) ou saisie manuelle
+                ids = [""] + [i for i in ids if i]
+                labels[""] = "Aucune page : je colle moi-même les personnes"
             if ids:
-                compte_id = st.selectbox("Compte", ids, index=ids.index(compte_id) if compte_id in ids else 0, key=f"dm_cpt_{k}_{reseau}",
-                                         format_func=lambda i: labels.get(i, f"Compte {i} (déconnecté)"))
+                compte_id = st.selectbox("Page LinkedIn" if reseau == "linkedin" else "Compte", ids,
+                                         index=ids.index(compte_id) if compte_id in ids else (1 if reseau == "linkedin" and len(ids) > 1 else 0),
+                                         key=f"dm_cpt_{k}_{reseau}", format_func=lambda i: labels.get(i, f"Compte {i} (déconnecté)"))
             else:
-                st.warning("Aucun compte " + ("Instagram" if reseau == "instagram" else "Facebook") + " connecté : connectez une Page "
-                           "dans Automatisations › Comptes connectés.", icon=":material/link_off:")
+                st.warning("Aucun compte " + ("Instagram" if reseau == "instagram" else "Facebook") + " sélectionné : cochez-le dans "
+                           "Automatisations › Comptes connectés.", icon=":material/link_off:")
         st.markdown("**Déclencheur**")
         mots = st.text_input("Mot(s)-clé(s) dans le commentaire", a["mots_cles"], key=f"dm_kw_{k}",
                              help="Séparés par des virgules. Majuscules et accents ignorés, mot entier. « * » = tout commentaire.")
@@ -3535,14 +3577,18 @@ def automation_editor(a: dict | None):
             follow = st.toggle("Exiger d'être abonné au compte avant d'envoyer le lien", bool(int(a["exiger_abonnement"] or 0)), key=f"dm_fol_{k}")
         elif reseau == "facebook":
             st.caption("Facebook ne permet pas de vérifier si une personne suit la Page : le lien est envoyé directement.")
+        elif compte_id:
+            st.caption("Les commentaires des posts de la page sont relevés toutes les 10 minutes. Les personnes qui écrivent le mot-clé "
+                       "arrivent dans « LinkedIn assisté » avec le message prêt : LinkedIn n'autorise pas l'envoi automatique, "
+                       "vous l'envoyez vous-même.")
         else:
-            st.caption("LinkedIn n'autorise pas les messages automatiques : vous ajoutez les personnes dans « LinkedIn assisté », "
-                       "le message et son lien suivi sont prêts, vous l'envoyez depuis LinkedIn.")
+            st.caption("Sans page connectée, vous collez vous-même les personnes dans « LinkedIn assisté » ; le message et ses liens "
+                       "suivis sont prêts, vous l'envoyez depuis LinkedIn.")
         reply = ""
         if reseau == "facebook":
             st.caption("Réponse publique sous le commentaire : pas encore disponible sur Facebook (autorisation Meta à obtenir). "
                        "Le message privé est bien envoyé.")
-        if reseau == "instagram":
+        if reseau == "instagram" or (reseau == "linkedin" and compte_id):
             reply = st.text_area("Réponse publique au commentaire (facultatif)", a["reponse_publique"] or "", height=90, key=f"dm_rep_{k}",
                                  help="Une variante par ligne, choisie au hasard (évite les réponses identiques, mal vues par l'algorithme).")
         st.markdown("**Message privé**")
@@ -3573,7 +3619,7 @@ def automation_editor(a: dict | None):
         two = st.toggle("Ajouter un 2e lien", bool((a.get("lien2") or "").strip()), key=f"dm_two_{k}")
         btn2, lien2, suivi2 = link_fields(2, "bouton2", "lien2", "lien2_suivi") if two else ("", "", True)
         actif = st.toggle("Active", bool(int(a["actif"] or 0)), key=f"dm_act_{k}")
-    draft = {**a, "nom": nom, "reseau": reseau, "compte_id": compte_id if reseau != "linkedin" else "", "mots_cles": mots, "publication": pub, "exiger_abonnement": int(follow),
+    draft = {**a, "nom": nom, "reseau": reseau, "compte_id": compte_id, "mots_cles": mots, "publication": pub, "exiger_abonnement": int(follow),
              "reponse_publique": reply, "message_abonnement": msg_ab, "bouton_abonnement": btn_ab, "message": msg, "bouton": btn,
              "lien": lien, "lien_suivi": int(suivi1), "bouton2": btn2 if two else "", "lien2": lien2 if two else "",
              "lien2_suivi": int(suivi2), "actif": int(actif)}
@@ -3718,10 +3764,12 @@ def page_dm_linkedin():
     for c in todo:
         with st.container(border=True, key=f"dm_li_{c['id']}"):
             h, b1, b2, b3 = st.columns([3, 1.2, 1.3, .5], vertical_alignment="center")
-            h.markdown(f"**{esc(c['nom'] or '')}**" + (f"  \n<span class='fl-muted'>a commenté : {esc(c['commentaire'])}</span>" if c.get("commentaire") else ""),
+            h.markdown(f"**{esc(c['nom'] or 'Membre LinkedIn (relevé automatique)')}**" + (f"  \n<span class='fl-muted'>a commenté : {esc(c['commentaire'])}</span>" if c.get("commentaire") else ""),
                        unsafe_allow_html=True)
             if c.get("profil_url"):
-                b1.link_button("Ouvrir le profil", c["profil_url"], icon=":material/open_in_new:", width="stretch")
+                b1.link_button("Voir le commentaire" if "/feed/update/" in c["profil_url"] else "Ouvrir le profil", c["profil_url"],
+                               icon=":material/open_in_new:", width="stretch",
+                               help="Ouvrez le commentaire, puis le profil de la personne pour lui écrire." if "/feed/update/" in c["profil_url"] else None)
             if b2.button("Marquer envoyé", type="primary", icon=":material/done:", key=f"dm_li_s_{c['id']}", width="stretch"):
                 if dm_write(lambda db, i=c["id"]: dm.mark_sent(db, i)):
                     st.rerun()

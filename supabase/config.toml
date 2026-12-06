@@ -9,3 +9,10 @@ verify_jwt = false
 # Connexion des Pages depuis le Pilotage : vérifie elle-même que le jeton Facebook a été émis pour l'app Meta.
 [functions.meta-connect]
 verify_jwt = false
+
+# LinkedIn : connexion des pages (vérifie l'état signé) et relevé appelé par pg_cron (limité à un passage toutes les 3 minutes).
+[functions.linkedin-connect]
+verify_jwt = false
+
+[functions.linkedin-poll]
+verify_jwt = false

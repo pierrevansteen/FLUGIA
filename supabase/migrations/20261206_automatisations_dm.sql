@@ -96,3 +96,16 @@ CREATE TABLE IF NOT EXISTS ui_dm_comptes (
 ALTER TABLE public.ui_dm_comptes ENABLE ROW LEVEL SECURITY;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ui_dm_comptes TO service_role;
 ALTER TABLE ui_dm_automations ADD COLUMN IF NOT EXISTS compte_id TEXT;
+
+-- Pages entreprise LinkedIn (relevé des commentaires par la fonction linkedin-poll).
+ALTER TABLE ui_dm_comptes ADD COLUMN IF NOT EXISTS reseau TEXT DEFAULT 'meta';
+ALTER TABLE ui_dm_comptes ADD COLUMN IF NOT EXISTS org_urn TEXT;
+ALTER TABLE ui_dm_comptes ADD COLUMN IF NOT EXISTS token_expire TEXT;
+ALTER TABLE ui_dm_comptes ADD COLUMN IF NOT EXISTS refresh_token TEXT;
+-- Relevé toutes les 10 minutes (extensions pg_cron et pg_net de Supabase).
+CREATE EXTENSION IF NOT EXISTS pg_cron;
+CREATE EXTENSION IF NOT EXISTS pg_net;
+SELECT cron.schedule('dm-linkedin-releve', '*/10 * * * *', $$
+  SELECT net.http_post(url := 'https://fklqbarlyxyzxvlsnaeu.supabase.co/functions/v1/linkedin-poll',
+                       headers := '{"Content-Type": "application/json"}'::jsonb, body := '{}'::jsonb)
+$$);
