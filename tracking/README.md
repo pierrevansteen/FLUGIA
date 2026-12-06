@@ -109,7 +109,8 @@ prendre la parole dans la presse belge, choisir une position tranchée, puis obt
 3. **Prises de position** : pour un sujet sélectionné, deux positions nettement opposées (thèse, arguments, citation,
    objections attendues, risque d'image, médias à viser). On en choisit une.
 4. **Communiqué** : rédaction en français, néerlandais ou anglais, selon les règles du genre (titre informatif, chapô 5W,
-   pyramide inversée, une citation, « À propos », contact, ###, 350 mots maximum pour tenir sur une page A4), contrôle
+   prise de position du porte-parole plutôt que revue de presse, 2 sources nommées au maximum — une pour l'actualité, une
+   chiffrée et reconnue qui valide la position —, une citation, « À propos », contact, ###, 350 mots maximum pour tenir sur une page A4), contrôle
    automatique des règles, édition, téléchargement Word, PDF, page A4 (HTML) et texte. Le porte-parole s'exprime en son nom,
    comme expert ; FLUGIA n'apparaît que dans sa fonction et dans « À propos », sauf si l'option « Mettre en avant FLUGIA » est activée.
 5. **LinkedIn** : une fois le communiqué validé, post personnel aux codes du réseau (accroche avant « voir plus », paragraphes

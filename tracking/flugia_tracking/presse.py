@@ -598,15 +598,25 @@ CP_TOOL = {
     "input_schema": {"type": "object", "properties": {
         "titre": {"type": "string", "description": "Titre informatif et accrocheur, au présent, 14 mots maximum, sans point final"},
         "sous_titre": {"type": "string", "description": "Sous-titre qui complète le titre (une phrase, 25 mots maximum)"},
-        "chapo": {"type": "string", "description": "Chapô : 2 ou 3 phrases (50 à 70 mots) qui répondent à qui, quoi, quand, où, pourquoi. "
+        "chapo": {"type": "string", "description": "Chapô : 2 ou 3 phrases (50 à 70 mots) : le fait d'actualité en une phrase, puis l'avis "
+                                                   "tranché du porte-parole (qui, quoi, quand, où, pourquoi). "
                                                    "Ne pas y répéter la ville et la date (ajoutées automatiquement devant)."},
         "paragraphes": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 3,
-                        "description": "Corps en pyramide inversée : faits et contexte d'abord, analyse ensuite, ouverture (prochaine échéance, appel à l'action) à la fin. 50 à 90 mots chacun."},
+                        "description": "Corps qui développe le point de vue du porte-parole : 1) pourquoi il pense cela (son raisonnement, appuyé "
+                                       "si besoin par UN chiffre d'une référence reconnue), 2) ce que cela change concrètement pour les "
+                                       "entreprises belges et européennes, ce qu'il recommande, 3) ouverture (interview, échéance). 50 à 90 mots chacun. "
+                                       "Jamais un résumé de ce que disent les articles ou les autres acteurs."},
         "citation": {"type": "string", "description": "Citation du porte-parole (sans guillemets), 2 à 3 phrases, qui porte la position choisie"},
         "intertitre_citation": {"type": "integer", "description": "Index du paragraphe après lequel placer la citation (0, 1 ou 2)"},
+        "sources_citees": {"type": "array", "maxItems": 2, "items": {"type": "object", "properties": {
+            "source": {"type": "string", "description": "Nom de la source tel qu'il apparaît dans le texte"},
+            "role": {"type": "string", "enum": ["actualite", "chiffre"],
+                     "description": "actualite : fait l'accroche avec l'actualité publique ; chiffre : valide la position par un chiffre"}},
+            "required": ["source", "role"]},
+            "description": "Les sources nommées dans le texte : 2 au maximum, une de chaque rôle"},
         "a_verifier": {"type": "array", "items": {"type": "string"},
                        "description": "Faits, chiffres ou formulations à vérifier avant envoi (vide si rien)"},
-    }, "required": ["titre", "sous_titre", "chapo", "paragraphes", "citation", "intertitre_citation", "a_verifier"]},
+    }, "required": ["titre", "sous_titre", "chapo", "paragraphes", "citation", "intertitre_citation", "sources_citees", "a_verifier"]},
 }
 
 CP_RULES = """Règles strictes du communiqué de presse :
@@ -615,11 +625,18 @@ CP_RULES = """Règles strictes du communiqué de presse :
    « À propos »), ajoutés automatiquement. Viser 300 à 340 mots pour garder une marge.
 2. Titre informatif, au présent de l'indicatif, qui contient l'information principale ; pas de point d'exclamation, pas de question rhétorique.
 3. Chapô : l'essentiel en 2-3 phrases (règle des 5W : qui, quoi, quand, où, pourquoi). Un journaliste pressé ne lit que lui.
-4. Pyramide inversée : du plus important au moins important. Phrases courtes (20 mots en moyenne), voix active, 3e personne.
-5. Une seule citation, attribuée au porte-parole, qui exprime l'opinion tranchée ; tout le reste du texte est factuel et neutre.
+4. C'est une PRISE DE POSITION, pas une revue de presse : le texte expose et défend le point de vue de {nom}. Chaque paragraphe
+   fait avancer son raisonnement (« Pour {nom}, … », « {nom} estime que … », ce qu'il propose). Ne jamais résumer ce que disent
+   les articles, ne jamais énumérer les acteurs, entreprises, médias ou experts qui se sont exprimés sur le sujet.
+   Du plus important au moins important. Phrases courtes (20 mots en moyenne), voix active, 3e personne.
+5. Une seule citation entre guillemets, attribuée au porte-parole, qui résume l'opinion tranchée de façon reprenable telle quelle.
 6. Aucun superlatif non justifié, aucun jargon marketing, aucun anglicisme évitable, aucun emoji.
-7. Uniquement des faits présents dans les sources ; chaque chiffre est attribué à sa source dans le texte (« selon Reuters »). Rien d'inventé :
-   si une information manque, ne pas la créer et la signaler dans a_verifier.
+7. SOURCES : DEUX AU MAXIMUM dans tout le texte, jamais citées l'une à la suite de l'autre, et listées dans sources_citees :
+   - au plus une source d'ACTUALITÉ, seulement si c'est nécessaire, pour faire le lien avec un fait public récent (l'accroche) ;
+   - au plus une source CHIFFRÉE : au moins un chiffre d'une référence connue et reconnue (institution publique, organisme
+     statistique, OCDE, Commission européenne, grand cabinet d'études…) qui valide la position défendue.
+   Aucun autre chiffre ni aucune autre source nommée. Le reste du texte, c'est l'analyse et l'avis de {nom}.
+   Uniquement des faits présents dans les sources ; rien d'inventé : si une information manque, ne pas la créer et la signaler dans a_verifier.
    Toute référence précise (une étude, un rapport, un sondage, un article de presse, un expert, un chercheur…) mentionne
    TOUJOURS sa source nommée : institution ou cabinet, média, auteur (« une étude de l'OCDE », « selon un article du Financial
    Times », « d'après l'économiste X »). Si la source exacte n'apparaît pas dans les sources fournies, nommer le média qui la
@@ -674,7 +691,7 @@ def _fit_page(client, system: str, cp: dict, p: dict, tries: int = 2) -> dict:
         fields = {k: cp.get(k) for k in CP_TOOL["input_schema"]["required"]}
         short = _tool_call(client, system,
                            f"Ce communiqué compte {n} mots après le titre (sous-titre, lieu et date, chapô, paragraphes, citation). "
-                           f"Raccourcis-le à {MAX_MOTS - 30} mots au plus sans perdre d'information essentielle ni de source, "
+                           f"Raccourcis-le à {MAX_MOTS - 30} mots au plus sans perdre l'avis du porte-parole ni ses deux sources au plus, "
                            f"en gardant le titre, la structure, le ton et la langue ({LANGUES.get(lang, 'Français')}).\n\n"
                            + json.dumps(fields, ensure_ascii=False), CP_TOOL, max_tokens=8000)
         cp = {**cp, **{k: short[k] for k in CP_TOOL["input_schema"]["required"] if k in short}}
@@ -811,6 +828,16 @@ def unsourced_refs(text: str) -> list[str]:
 def cp_unsourced(cp: dict) -> list[str]:
     return unsourced_refs(" ".join([cp.get("titre", ""), cp.get("sous_titre", ""), cp.get("chapo", ""), cp.get("citation", ""),
                                      *cp.get("paragraphes", [])]))
+
+
+_ATTRIB = re.compile(r"\b(?:selon|d['’]après|according to|volgens|aldus)\b", re.I)
+
+
+def cp_sources(cp: dict) -> int:
+    """Nombre de sources nommées : celles déclarées par la rédaction, ou à défaut les attributions (« selon », « d'après »…)."""
+    declared = {(x.get("source") or "").strip().lower() for x in cp.get("sources_citees") or [] if x.get("source")}
+    text = " ".join([cp.get("chapo", ""), cp.get("citation", ""), *cp.get("paragraphes", [])])
+    return max(len(declared), len(_ATTRIB.findall(text)))
 
 
 def flugia_mentions(cp: dict) -> int:
