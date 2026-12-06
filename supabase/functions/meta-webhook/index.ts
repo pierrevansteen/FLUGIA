@@ -8,21 +8,24 @@
 //        appuie (ou répond), on vérifie is_user_follow_business et on envoie le lien seulement si elle est abonnée.
 // 3. Tout est enregistré dans les tables ui_dm_* lues par le Pilotage (rapport).
 //
+// Plusieurs Pages : chaque Page Facebook (et son compte Instagram) est connectée depuis le Pilotage
+// (Automatisations › Comptes connectés, fonction meta-connect) et enregistrée dans ui_dm_comptes avec son jeton.
+// Le webhook retrouve la Page grâce à l'identifiant reçu de Meta (entry.id) ; chaque automatisation peut viser un compte.
+//
 // Secrets (Supabase › Edge Functions › Secrets) :
-//   META_VERIFY_TOKEN  mot de passe libre, recopié dans la configuration du webhook chez Meta
 //   META_APP_SECRET    clé secrète de l'app Meta (vérifie que les appels viennent bien de Meta)
-//   META_PAGE_TOKEN    jeton d'accès de la Page Facebook (liée au compte Instagram professionnel)
-//   META_PAGE_ID       identifiant de la Page Facebook
-//   META_IG_ID         identifiant du compte Instagram professionnel (pour ignorer nos propres commentaires)
+//   META_VERIFY_TOKEN  facultatif : mot recopié dans la configuration du webhook chez Meta (par défaut « flugia-automatisations »)
+//   META_PAGE_TOKEN / META_PAGE_ID / META_IG_ID : facultatifs, une Page de secours si aucune n'est connectée
 //   GRAPH_VERSION      facultatif, ex. v23.0
 // SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY sont fournis automatiquement par Supabase.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const env = (k: string, d = "") => Deno.env.get(k) ?? d;
 const GRAPH = `https://graph.facebook.com/${env("GRAPH_VERSION", "v23.0")}`;
-const TOKEN = env("META_PAGE_TOKEN");
-const PAGE_ID = env("META_PAGE_ID");
-const IG_ID = env("META_IG_ID");
+const VERIFY = env("META_VERIFY_TOKEN", "flugia-automatisations");
+type Acct = { id: string; page_id: string; ig_id: string; token: string };
+const FALLBACK: Acct = { id: "", page_id: env("META_PAGE_ID"), ig_id: env("META_IG_ID"), token: env("META_PAGE_TOKEN") };
+let ACCT: Acct = FALLBACK; // compte de l'événement en cours de traitement
 const LINK_BASE = `${env("SUPABASE_URL")}/functions/v1/r/`;
 const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
 
@@ -73,7 +76,7 @@ function render(tpl: string, nom?: string, username?: string): string {
 // ------------------------------------------------------------ API Graph
 async function graph(method: string, path: string, body?: unknown): Promise<any> {
   const sep = path.includes("?") ? "&" : "?";
-  const r = await fetch(`${GRAPH}${path}${sep}access_token=${encodeURIComponent(TOKEN)}`, {
+  const r = await fetch(`${GRAPH}${path}${sep}access_token=${encodeURIComponent(ACCT.token)}`, {
     method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
   });
   const j = await r.json().catch(() => ({}));
@@ -81,7 +84,7 @@ async function graph(method: string, path: string, body?: unknown): Promise<any>
   return j;
 }
 const send = (recipient: Record<string, string>, message: unknown) =>
-  graph("POST", `/${PAGE_ID || "me"}/messages`, { recipient, message, messaging_type: "RESPONSE" });
+  graph("POST", `/${ACCT.page_id || "me"}/messages`, { recipient, message, messaging_type: "RESPONSE" });
 
 // Message avec un bouton par lien (2 au plus) ; repli en texte simple si le modèle à boutons est refusé.
 type Btn = { title: string; url: string };
@@ -133,6 +136,7 @@ type Comment = { reseau: "instagram" | "facebook"; commentId: string; text: stri
 async function onComment(c: Comment) {
   const { data: autos } = await db.from("ui_dm_automations").select("*").eq("reseau", c.reseau).eq("actif", 1);
   for (const a of autos ?? []) {
+    if (a.compte_id && a.compte_id !== ACCT.id) continue; // automatisation réservée à une autre Page
     const hit = keywordHit(c.text, a.mots_cles);
     if (!hit || !(await postMatches(a.publication, c.postId))) continue;
     const cid = `${a.id}:${c.userId}`;
@@ -215,11 +219,22 @@ async function validSignature(raw: string, header: string | null): Promise<boole
   return diff === 0;
 }
 
+// ------------------------------------------------------------ compte de l'événement
+async function accountFor(entryId: string): Promise<Acct | null> {
+  if (!/^\d+$/.test(entryId)) return null;
+  const { data } = await db.from("ui_dm_comptes").select("id, page_id, ig_id, page_token, actif")
+    .or(`page_id.eq.${entryId},ig_id.eq.${entryId}`).limit(1);
+  const c = data?.[0];
+  if (c) return Number(c.actif) === 1 ? { id: c.id, page_id: c.page_id, ig_id: c.ig_id ?? "", token: c.page_token } : null;
+  if (FALLBACK.token && (entryId === FALLBACK.page_id || entryId === FALLBACK.ig_id)) return FALLBACK;
+  return null;
+}
+
 // ------------------------------------------------------------ point d'entrée
 Deno.serve(async (req) => {
   const url = new URL(req.url);
   if (req.method === "GET") { // vérification du webhook par Meta
-    const ok = url.searchParams.get("hub.mode") === "subscribe" && url.searchParams.get("hub.verify_token") === env("META_VERIFY_TOKEN");
+    const ok = url.searchParams.get("hub.mode") === "subscribe" && url.searchParams.get("hub.verify_token") === VERIFY;
     return new Response(ok ? url.searchParams.get("hub.challenge") ?? "" : "Forbidden", { status: ok ? 200 : 403 });
   }
   const raw = await req.text();
@@ -228,13 +243,25 @@ Deno.serve(async (req) => {
   try { body = JSON.parse(raw); } catch { return new Response("ok"); }
   const reseau = body.object === "instagram" ? "instagram" : body.object === "page" ? "facebook" : null;
   if (!reseau) return new Response("ok");
+  // Un événement à la fois : le compte en cours (ACCT) est partagé par les appels à l'API Graph.
+  const run = queue.then(() => handle(reseau, body));
+  queue = run.catch(() => {});
+  await run.catch((e) => log("erreur", null, null, `webhook : ${(e as Error).message}`));
+  return new Response("ok"); // toujours 200, sinon Meta renvoie le même événement en boucle
+});
+
+let queue: Promise<unknown> = Promise.resolve();
+async function handle(reseau: "instagram" | "facebook", body: any) {
   for (const entry of body.entry ?? []) {
+    const acct = await accountFor(String(entry.id ?? ""));
+    if (!acct) { await log("compte_inconnu", null, null, `${reseau} ${entry.id} : Page non connectée ou en pause`); continue; }
+    ACCT = acct;
     for (const ch of entry.changes ?? []) {
       const v = ch.value ?? {};
       try {
-        if (reseau === "instagram" && ch.field === "comments" && v.from?.id && v.from.id !== IG_ID && v.from.id !== entry.id) {
+        if (reseau === "instagram" && ch.field === "comments" && v.from?.id && v.from.id !== acct.ig_id && v.from.id !== entry.id) {
           await onComment({ reseau, commentId: v.id, text: v.text ?? "", userId: v.from.id, username: v.from.username, postId: v.media?.id ?? "" });
-        } else if (reseau === "facebook" && ch.field === "feed" && v.item === "comment" && v.verb === "add" && v.from?.id && v.from.id !== PAGE_ID && v.from.id !== entry.id) {
+        } else if (reseau === "facebook" && ch.field === "feed" && v.item === "comment" && v.verb === "add" && v.from?.id && v.from.id !== acct.page_id && v.from.id !== entry.id) {
           await onComment({ reseau, commentId: v.comment_id, text: v.message ?? "", userId: v.from.id, nom: v.from.name, postId: v.post_id ?? "" });
         }
       } catch (e) { await log("erreur", null, null, `webhook : ${(e as Error).message}`); }
@@ -245,5 +272,4 @@ Deno.serve(async (req) => {
       try { await onMessage(reseau, m.sender.id, payload); } catch (e) { await log("erreur", null, null, `message : ${(e as Error).message}`); }
     }
   }
-  return new Response("ok"); // toujours 200, sinon Meta renvoie le même événement en boucle
-});
+}

@@ -33,10 +33,23 @@ ROBOTS = ("facebookexternalhit", "facebot", "instagram", "linkedinbot", "twitter
           "discordbot", "googlebot", "bingbot", "applebot", "skypeuripreview", "embedly", "preview", "crawler", "spider", "bot/")
 
 SCHEMA = [
+    # Pages Facebook (et comptes Instagram reliés) connectées à l'app Meta. Le jeton n'est lu que par les fonctions Supabase.
+    """CREATE TABLE IF NOT EXISTS ui_dm_comptes (
+        id TEXT PRIMARY KEY,
+        nom TEXT,
+        page_id TEXT,
+        ig_id TEXT,
+        ig_username TEXT,
+        page_token TEXT,
+        statut TEXT,
+        actif INTEGER DEFAULT 1,
+        connecte_le TEXT
+    )""",
     """CREATE TABLE IF NOT EXISTS ui_dm_automations (
         id TEXT PRIMARY KEY,
         nom TEXT NOT NULL,
         reseau TEXT NOT NULL,
+        compte_id TEXT,
         publication TEXT,
         mots_cles TEXT,
         exiger_abonnement INTEGER DEFAULT 0,
@@ -104,13 +117,14 @@ SCHEMA = [
 ]
 # Colonnes ajoutées après la première version (bases déjà créées) : ajoutées si absentes.
 UPGRADES = [
+    ("ui_dm_automations", "compte_id", "TEXT"),
     ("ui_dm_automations", "lien_suivi", "INTEGER DEFAULT 1"), ("ui_dm_automations", "bouton2", "TEXT"),
     ("ui_dm_automations", "lien2", "TEXT"), ("ui_dm_automations", "lien2_suivi", "INTEGER DEFAULT 1"),
     ("ui_dm_liens", "no", "INTEGER DEFAULT 1"), ("ui_dm_clics", "no", "INTEGER DEFAULT 1"),
 ]
 
 DEFAULTS = {
-    "nom": "", "reseau": "instagram", "publication": "", "mots_cles": "", "exiger_abonnement": 0, "reponse_publique": "",
+    "nom": "", "reseau": "instagram", "compte_id": "", "publication": "", "mots_cles": "", "exiger_abonnement": 0, "reponse_publique": "",
     "message": "Hello {prenom} 👋 Merci pour ton commentaire ! Voici le lien promis :",
     "bouton": "Recevoir le lien",
     "lien": "https://flugia.com",
@@ -123,7 +137,7 @@ DEFAULTS = {
     "bouton_abonnement": "C'est fait, je suis abonné",
     "actif": 1,
 }
-COLS = ["id", "nom", "reseau", "publication", "mots_cles", "exiger_abonnement", "reponse_publique", "message", "bouton", "lien",
+COLS = ["id", "nom", "reseau", "compte_id", "publication", "mots_cles", "exiger_abonnement", "reponse_publique", "message", "bouton", "lien",
         "lien_suivi", "bouton2", "lien2", "lien2_suivi", "message_abonnement", "bouton_abonnement", "actif", "cree_le", "maj_le"]
 
 
@@ -320,6 +334,30 @@ def log(db, type_: str, auto_id: str | None = None, contact_id: str | None = Non
                (uuid.uuid4().hex, _now(), auto_id, contact_id, type_, detail))
 
 
+# ------------------------------------------------------------------ comptes connectés (Pages Facebook / Instagram)
+def list_comptes(db) -> list[dict]:
+    """Comptes connectés, sans le jeton."""
+    try:
+        return db.query("SELECT id, nom, page_id, ig_id, ig_username, statut, actif, connecte_le FROM ui_dm_comptes ORDER BY nom")
+    except Exception:  # noqa: BLE001
+        db.conn.rollback()
+        return []
+
+
+def set_compte_active(db, compte_id: str, actif: bool) -> None:
+    db.execute("UPDATE ui_dm_comptes SET actif = ? WHERE id = ?", (int(actif), compte_id))
+    db.commit()
+
+
+def compte_label(c: dict) -> str:
+    return c.get("nom") or c.get("page_id") or "?"
+
+
+def comptes_for(comptes: list[dict], reseau: str) -> list[dict]:
+    """Comptes utilisables pour un réseau : Instagram exige un compte Instagram relié à la Page."""
+    return [c for c in comptes if int(c.get("actif") or 0) and (reseau != "instagram" or c.get("ig_id"))]
+
+
 # ------------------------------------------------------------------ LinkedIn assisté
 def parse_people(raw: str) -> list[dict]:
     """Une personne par ligne : « Nom | adresse du profil | commentaire » (adresse et commentaire facultatifs)."""
@@ -439,17 +477,20 @@ def per_person(contacts: list[dict], clics: list[dict]) -> list[dict]:
 def seed_demo(db) -> None:
     """Automatisations et résultats fictifs pour visualiser la section."""
     init(db)
-    for t in ("ui_dm_automations", "ui_dm_contacts", "ui_dm_liens", "ui_dm_clics", "ui_dm_evenements"):
+    for t in ("ui_dm_comptes", "ui_dm_automations", "ui_dm_contacts", "ui_dm_liens", "ui_dm_clics", "ui_dm_evenements"):
         db.execute(f"DELETE FROM {t}")
     rnd = random.Random(11)
     now = datetime.now(timezone.utc)
+    for cid_, nom_, ig_, user_ in (("111", "FLUGIA", "1781", "flugia.ai"), ("222", "Elavi Agency", None, None)):
+        db.execute("INSERT INTO ui_dm_comptes (id, nom, page_id, ig_id, ig_username, page_token, statut, actif, connecte_le) "
+                   "VALUES (?, ?, ?, ?, ?, NULL, 'ok', 1, ?)", (cid_, nom_, cid_, ig_, user_, now.isoformat(timespec="seconds")))
     autos = [
-        {"id": "demo-ig", "nom": "Guide IA pour PME (Reel)", "reseau": "instagram", "mots_cles": "GUIDE, guide ia",
+        {"id": "demo-ig", "nom": "Guide IA pour PME (Reel)", "reseau": "instagram", "compte_id": "111", "mots_cles": "GUIDE, guide ia",
          "exiger_abonnement": 1, "reponse_publique": "Envoyé en DM 📩\nC'est dans tes messages ✨\nRegarde tes DM 👀",
          "message": "Hello {prenom} 👋 Merci ! Voici le guide « 10 tâches à confier à l'IA dès lundi » :",
          "bouton": "Télécharger le guide", "lien": "https://flugia.com/guide-ia",
          "bouton2": "Réserver une démo", "lien2": "https://flugia.com/demo"},
-        {"id": "demo-fb", "nom": "Démo gratuite (post Facebook)", "reseau": "facebook", "mots_cles": "DEMO",
+        {"id": "demo-fb", "nom": "Démo gratuite (post Facebook)", "reseau": "facebook", "compte_id": "111", "mots_cles": "DEMO",
          "reponse_publique": "Je t'ai envoyé le lien en message privé 😉", "message": "Bonjour {prenom}, voici le lien pour réserver votre démo :",
          "bouton": "Réserver ma démo", "lien": "https://flugia.com/demo",
          "bouton2": "Voir le site", "lien2": "https://flugia.com", "lien2_suivi": 0},

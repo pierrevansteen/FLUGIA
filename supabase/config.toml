@@ -5,3 +5,7 @@ verify_jwt = false
 
 [functions.r]
 verify_jwt = false
+
+# Connexion des Pages depuis le Pilotage : vérifie elle-même que le jeton Facebook a été émis pour l'app Meta.
+[functions.meta-connect]
+verify_jwt = false
