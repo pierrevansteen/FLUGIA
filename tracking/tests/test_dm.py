@@ -37,6 +37,8 @@ def test_link_base_from_database_url():
         "https://fklqbarlyxyzxvlsnaeu.supabase.co/functions/v1/r/"
     assert dm.link_base("postgresql://postgres.fklqbarlyxyzxvlsnaeu:x@aws-0-eu-west-1.pooler.supabase.com:6543/postgres").startswith(
         "https://fklqbarlyxyzxvlsnaeu.supabase.co")
+    assert dm.link_base("postgresql://pilotage_ui.fklqbarlyxyzxvlsnaeu:p%40ss@aws-1-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=require") == \
+        "https://fklqbarlyxyzxvlsnaeu.supabase.co/functions/v1/r/"
     assert dm.link_base("", "https://go.flugia.com/r") == "https://go.flugia.com/r/"
 
 

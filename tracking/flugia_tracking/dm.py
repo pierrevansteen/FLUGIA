@@ -20,7 +20,7 @@ import secrets
 import unicodedata
 import uuid
 from datetime import datetime, timedelta, timezone
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 RESEAUX = {"instagram": "Instagram", "facebook": "Facebook", "linkedin": "LinkedIn (assisté)"}
 STATUTS = {
@@ -229,12 +229,25 @@ def slug(text: str) -> str:
 
 
 # ------------------------------------------------------------------ liens suivis
+SUPABASE_PROJECT = "fklqbarlyxyzxvlsnaeu"  # projet « FLUGIA - Data Marketing », où tournent les fonctions meta-webhook et r
+
+
 def link_base(database_url: str = "", override: str | None = None) -> str:
     """Adresse des liens suivis : fonction Supabase `r` du projet (déduite de DATABASE_URL), ou réglage manuel."""
     if override:
         return override.rstrip("/") + "/"
-    m = re.search(r"db\.([a-z0-9]{20})\.supabase\.co", database_url or "") or re.search(r"postgres\.([a-z0-9]{20})[:@]", database_url or "")
-    return f"https://{m.group(1)}.supabase.co/functions/v1/r/" if m else "https://VOTRE-PROJET.supabase.co/functions/v1/r/"
+    ref = None
+    try:
+        u = urlsplit(database_url or "")
+        host, user = (u.hostname or ""), unquote(u.username or "")
+        m = re.fullmatch(r"(?:db\.)?([a-z0-9]{20})\.supabase\.co", host)
+        if m:
+            ref = m.group(1)  # connexion directe : db.<projet>.supabase.co
+        elif "." in user and re.fullmatch(r"[a-z0-9]{20}", user.rsplit(".", 1)[1]):
+            ref = user.rsplit(".", 1)[1]  # pooler Supabase : utilisateur <nom>.<projet>
+    except ValueError:
+        pass
+    return f"https://{ref or SUPABASE_PROJECT}.supabase.co/functions/v1/r/"
 
 
 def new_code() -> str:
