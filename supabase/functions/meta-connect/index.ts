@@ -33,7 +33,7 @@ async function get(path: string, params: Record<string, string>) {
   return j;
 }
 
-// État signé (HMAC avec la clé de l'app) : adresse de retour + heure, valable 15 minutes.
+// État signé (HMAC avec la clé de l'app) : adresse de retour + heure, valable 1 heure.
 const b64 = (s: string) => btoa(s).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 const unb64 = (s: string) => atob(s.replaceAll("-", "+").replaceAll("_", "/"));
 async function hmac(data: string): Promise<string> {
@@ -49,7 +49,7 @@ async function readState(state: string): Promise<string | null> {
   const [body, sig] = (state || "").split(".");
   if (!body || !sig || sig !== (await hmac(body))) return null;
   const o = JSON.parse(unb64(body));
-  return Date.now() - o.t < 15 * 60_000 ? o.r : null;
+  return Date.now() - o.t < 60 * 60_000 ? o.r : null;
 }
 const allowed = (u: string) => RETOURS.some((r) => u.startsWith(r));
 const back = (retour: string, params: Record<string, string>) => {
@@ -100,7 +100,10 @@ Deno.serve(async (req) => {
   }
   if (req.method === "GET" && (q("code") || q("error"))) { // 2. retour de Facebook
     const retour = await readState(q("state"));
-    if (!retour || !allowed(retour)) return json({ error: "Lien de connexion expiré ou invalide : recommencez depuis le Pilotage." }, 400);
+    if (!retour || !allowed(retour)) {
+      return back(`${RETOURS[0].replace(/\/$/, "")}/automatisations-comptes`,
+        { connexion: "erreur", detail: "Lien de connexion expiré : cliquez à nouveau sur « Se connecter avec Facebook »." });
+    }
     if (q("error")) return back(retour, { connexion: "annulee" });
     try {
       const tok = await get("/oauth/access_token", { client_id: APP_ID, client_secret: APP_SECRET, redirect_uri: SELF, code: q("code") });
