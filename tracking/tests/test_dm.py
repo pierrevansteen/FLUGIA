@@ -1,0 +1,71 @@
+import random
+
+from flugia_tracking import dm
+from flugia_tracking.db import DB
+
+
+def test_keyword_hit_ignores_case_accents_and_partial_words():
+    assert dm.keyword_hit("Je veux le GUIDE svp 🙏", "guide") == "guide"
+    assert dm.keyword_hit("démo !", "DEMO") == "demo"
+    assert dm.keyword_hit("guidée", "guide") is None  # mot entier seulement
+    assert dm.keyword_hit("le guide ia stp", "ebook, guide ia") == "guide ia"
+    assert dm.keyword_hit("n'importe quoi", "*") == "*"
+    assert dm.keyword_hit("rien", "") is None
+
+
+def test_post_matches():
+    assert dm.post_matches("", "123")
+    assert dm.post_matches("123", "123")
+    assert dm.post_matches("456", "123_456")  # Facebook : PAGEID_POSTID
+    assert dm.post_matches("https://www.instagram.com/reel/AbC12/", "999", "https://www.instagram.com/reel/AbC12/")
+    assert not dm.post_matches("https://www.instagram.com/p/XYZ/", "999", "https://www.instagram.com/p/AbC12/")
+    assert dm.post_matches("https://www.facebook.com/flugia/posts/456", "123_456")
+
+
+def test_render_and_utm():
+    assert dm.render("Hello {prenom} 👋", nom="Sophie Dubois") == "Hello Sophie 👋"
+    assert dm.render("Hello {prenom}, merci", username="@sophie.be") == "Hello sophie.be, merci"
+    assert dm.render("Hello {prenom}, merci") == "Hello, merci"
+    u = dm.with_utm("https://flugia.com/guide?utm_source=x", "instagram", "guide-ia")
+    assert "utm_source=x" in u and "utm_medium=dm" in u and "utm_campaign=guide-ia" in u
+    assert dm.public_reply("a\n\nb", random.Random(0)) in ("a", "b")
+    assert dm.is_robot("facebookexternalhit/1.1") and not dm.is_robot("Mozilla/5.0 (iPhone)")
+
+
+def test_link_base_from_database_url():
+    assert dm.link_base("postgresql://postgres:x@db.fklqbarlyxyzxvlsnaeu.supabase.co:5432/postgres") == \
+        "https://fklqbarlyxyzxvlsnaeu.supabase.co/functions/v1/r/"
+    assert dm.link_base("postgresql://postgres.fklqbarlyxyzxvlsnaeu:x@aws-0-eu-west-1.pooler.supabase.com:6543/postgres").startswith(
+        "https://fklqbarlyxyzxvlsnaeu.supabase.co")
+    assert dm.link_base("", "https://go.flugia.com/r") == "https://go.flugia.com/r/"
+
+
+def test_save_linkedin_flow_and_report(tmp_path):
+    db = DB(f"sqlite:///{tmp_path / 't.db'}")
+    dm.init(db)
+    aid = dm.save_automation(db, {"nom": "Livre blanc", "reseau": "linkedin", "mots_cles": "AIACT", "exiger_abonnement": 1,
+                                  "message": "Bonjour {prenom}, voici le lien :", "lien": "https://flugia.com/lb"})
+    auto = dm.list_automations(db)[0]
+    assert auto["exiger_abonnement"] == 0  # seulement possible sur Instagram
+    people = dm.parse_people("Sophie Dubois | https://www.linkedin.com/in/sophie | AIACT\n\nThomas")
+    assert [p["nom"] for p in people] == ["Sophie Dubois", "Thomas"] and people[0]["commentaire"] == "AIACT"
+    base = "https://x.supabase.co/functions/v1/r/"
+    r = dm.add_linkedin_person(db, auto, "Sophie Dubois", "https://www.linkedin.com/in/sophie", "AIACT", base)
+    assert r["message"].startswith("Bonjour Sophie, voici le lien :\n" + base)
+    assert dm.add_linkedin_person(db, auto, "Sophie Dubois", "https://www.linkedin.com/in/sophie/", "", base) is None  # doublon
+    dm.mark_sent(db, r["id"])
+    code = r["message"].rsplit("/", 1)[-1]
+    for robot in (1, 0, 0):
+        db.execute("INSERT INTO ui_dm_clics (id, code, automation_id, contact_id, clique_le, robot) VALUES (?, ?, ?, ?, ?, ?)",
+                   (f"c{robot}{random.random()}", code, aid, r["id"], "2026-12-06T10:00:00+00:00", robot))
+    data = dm.load(db)
+    row = dm.summary(data["automations"], data["contacts"], data["clics"])[0]
+    assert (row["personnes"], row["liens_envoyes"], row["clics"], row["cliqueurs"], row["taux_clic"]) == (1, 1, 2, 1, 100.0)
+    assert dm.per_person(data["contacts"], data["clics"])[0]["clics"] == 2
+
+
+def test_seed_demo(tmp_path):
+    db = DB(f"sqlite:///{tmp_path / 't.db'}")
+    dm.seed_demo(db)
+    data = dm.load(db)
+    assert len(data["automations"]) == 3 and len(data["contacts"]) > 100

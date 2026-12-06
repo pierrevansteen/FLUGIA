@@ -9,6 +9,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import random
 import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -39,7 +40,7 @@ FAMILY_COLORS = {"Google Ads": "#1334CB", "Meta": "#4CC9F0", "LinkedIn": "#008CF
                  "Referral": "#0E7C9A", "Direct / autre": "#C9D3DF"}
 AD_COLORS = {"Google Ads": "#1334CB", "Meta Ads": "#4CC9F0", "LinkedIn Ads": "#008CFC"}
 STAGE_COLORS = {"Visibilité": "#4361EE", "Intérêt": "#008CFC", "Conversion": "#4CC9F0", "Rétention": "#1334CB", "Système": "#6B7280",
-                "Relations presse": "#7B61FF"}
+                "Relations presse": "#7B61FF", "Automatisations": "#0E7C9A"}
 SEQ = px.defaults.color_discrete_sequence = ["#4361EE", "#4CC9F0", "#1334CB", "#008CFC", "#7B61FF", "#0E7C9A", "#86D9F5", "#9AA5B1",
                                        "#2A2F8F", "#C9D3DF"]
 
@@ -834,6 +835,9 @@ def p_presse_communiques(): page_presse_communiques()
 def p_presse_linkedin(): page_presse_linkedin()
 def p_presse_journalistes(): page_presse_journalistes()
 def p_presse_x(): page_presse_x()
+def p_dm(): page_dm_automations()
+def p_dm_li(): page_dm_linkedin()
+def p_dm_rapport(): page_dm_rapport()
 
 
 PG_HOME = st.Page(p_accueil, title="Vue d'ensemble", url_path="accueil", default=True, icon=":material/home:")
@@ -856,6 +860,11 @@ MENU = [
         PG_PR_J := st.Page(p_presse_journalistes, title="Journalistes", url_path="presse-journalistes", icon=":material/contact_mail:"),
         PG_PR_LI := st.Page(p_presse_linkedin, title="LinkedIn", url_path="presse-linkedin", icon=":material/share:"),
         PG_PR_X := st.Page(p_presse_x, title="Veille X", url_path="presse-veille-x", icon=":material/trending_up:"),
+    ]),
+    ("Automatisations", ":material/bolt:", [
+        PG_DM := st.Page(p_dm, title="Automatisations DM", url_path="automatisations", icon=":material/forum:"),
+        PG_DM_LI := st.Page(p_dm_li, title="LinkedIn assisté", url_path="automatisations-linkedin", icon=":material/work:"),
+        PG_DM_RAPPORT := st.Page(p_dm_rapport, title="Rapport des clics", url_path="automatisations-rapport", icon=":material/insights:"),
     ]),
 ]
 ALL_PAGES = [x for item in MENU for x in (item[2] if isinstance(item, tuple) else [item])] + [PG_SETTINGS]
@@ -900,7 +909,8 @@ GRAN = ss["f_gran"] if ss["f_gran"] != "Auto" else ("Jour" if days_n <= 31 else 
 chosen = [f for f in FAMILIES if ss.get(f"ch_{f}", True)]
 
 HEAD = st.container()  # l'en-tête de page s'affiche au-dessus de la barre de filtres
-PRESS_PAGES = {"presse-sujets", "presse-positions", "presse-communiques", "presse-journalistes", "presse-linkedin", "presse-veille-x"}
+PRESS_PAGES = {"presse-sujets", "presse-positions", "presse-communiques", "presse-journalistes", "presse-linkedin", "presse-veille-x",
+               "automatisations", "automatisations-linkedin", "automatisations-rapport"}  # + pages Automatisations (période propre)
 SHOW_FILTERS = nav.url_path not in PRESS_PAGES  # la barre période / canaux ne concerne que les pages marketing
 if SHOW_FILTERS:
     bar = st.container(key="fl_toolbar").columns([3.8, 2.2, 1.7, 2.3], gap="small", vertical_alignment="bottom")
@@ -3224,6 +3234,442 @@ def presse_settings():
         st.markdown("Si l'interface affiche « Enregistrement impossible », donnez à l'utilisateur de l'interface les droits d'écriture "
                     "sur les deux tables créées par la veille de 18h (éditeur SQL de Supabase) :")
         st.code("GRANT SELECT, INSERT, UPDATE, DELETE ON ui_presse_articles, ui_presse_sujets TO <utilisateur_interface>;", language="sql")
+
+
+# ------------------------------------------------------------------ Automatisations DM (façon ManyChat)
+DM_STAGE = "Automatisations"
+DM_NET_COLORS = {"instagram": "#E1306C", "facebook": "#1877F2", "linkedin": "#0A66C2"}
+DM_NET_ICON = {"instagram": "photo_camera", "facebook": "thumb_up", "linkedin": "work"}
+
+
+def _dm():
+    from flugia_tracking import dm
+    return dm
+
+
+def dm_link_base() -> str:
+    return _dm().link_base(DB_URL, _secret("DM_LINK_BASE"))
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def load_dm(db_url: str, since: str | None) -> dict:
+    from flugia_tracking.db import DB
+
+    db = DB(db_url, read_only=True)
+    try:
+        return _dm().load(db, since)
+    finally:
+        db.close()
+
+
+def dm_write(action) -> bool:
+    """Exécute action(db) avec l'utilisateur d'écriture (crée les tables si besoin), puis rafraîchit les données."""
+    try:
+        db = _write_db()
+        try:
+            _dm().init(db)
+            action(db)
+        finally:
+            db.close()
+        load_dm.clear()
+        return True
+    except Exception as e:  # noqa: BLE001
+        st.error(f"Enregistrement impossible ({type(e).__name__}). Vérifiez les droits d'écriture sur les tables ui_dm_* "
+                 "(voir « Connecter Instagram et Facebook »).", icon=":material/error:")
+        return False
+
+
+def dm_css():
+    st.markdown("""<style>
+    .fl-net { display:inline-flex; align-items:center; gap:6px; border-radius:999px; padding:3px 10px; font-size:.75rem; font-weight:700;
+        color: var(--c); background: color-mix(in srgb, var(--c) 10%, white); margin: 0 6px 6px 0; }
+    .fl-auto h4 { font-family: var(--font); font-size: 1.0625rem; font-weight: 700; margin: 2px 0 6px; color: var(--ink); letter-spacing: -0.01em; }
+    .fl-auto .rule { font-size: .875rem; color: var(--ink-2); line-height: 1.55; margin: 0 0 10px; }
+    .fl-auto .rule b { color: var(--ink); }
+    .fl-auto .stats { display:grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 0; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 6px; }
+    .fl-auto .stats div { border-left: 1px solid var(--line); padding: 0 14px; } .fl-auto .stats div:first-child { border-left: 0; padding-left: 0; }
+    .fl-auto .stats small { display:block; font-size:.6875rem; font-weight:600; text-transform:uppercase; letter-spacing:.06em; color: var(--muted); }
+    .fl-auto .stats b { font-size: 1.25rem; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+    .fl-off { opacity: .6; }
+    .fl-phone { background: #fff; border: 1px solid var(--line); border-radius: 28px; padding: 18px 16px 22px; max-width: 360px; margin: 6px auto 0; }
+    .fl-phone .bar { display:flex; align-items:center; gap:10px; padding: 0 4px 14px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+    .fl-phone .av { width: 34px; height: 34px; border-radius: 50%; background: var(--grad); color:#fff; display:grid; place-items:center; font-weight:800; font-size:.8rem; }
+    .fl-phone .bar b { font-size:.875rem; } .fl-phone .bar small { display:block; color: var(--muted); font-size:.75rem; }
+    .fl-phone .lbl { font-size:.6875rem; color: var(--muted); text-align:center; margin: 10px 0 8px; }
+    .fl-phone .me { margin-left: auto; max-width: 78%; background: #3797F0; color:#fff; border-radius: 18px 18px 4px 18px; padding: 9px 13px; font-size:.875rem; width: fit-content; }
+    .fl-phone .them { max-width: 85%; background: #EFEFEF; color: #111; border-radius: 18px 18px 18px 4px; padding: 10px 14px; font-size:.875rem; line-height:1.45; white-space: pre-wrap; }
+    .fl-phone .btn { max-width: 85%; margin-top: 4px; background: #fff; border: 1px solid #DBDBDB; border-radius: 12px; padding: 9px 14px; font-size:.875rem;
+        font-weight: 600; color: #0095F6; text-align:center; }
+    .fl-phone .qr { display:flex; justify-content:flex-end; margin-top: 8px; } .fl-phone .qr span { border: 1px solid #3797F0; color:#3797F0; border-radius:999px; padding:6px 12px; font-size:.8125rem; font-weight:600; }
+    .fl-phone .cmt { font-size: .8125rem; color: var(--ink-2); background: var(--softer); border-radius: 12px; padding: 8px 12px; margin-bottom: 4px; }
+    .fl-phone .cmt b { color: var(--ink); }
+    .fl-phone .reply { font-size: .8125rem; color: var(--ink-2); margin: 0 0 4px 22px; } .fl-phone .reply b { color: var(--ink); }
+    </style>""", unsafe_allow_html=True)
+
+
+def net_chip(reseau: str) -> str:
+    dm = _dm()
+    return (f'<span class="fl-net" style="--c:{DM_NET_COLORS.get(reseau, "#6B7280")}"><span class="material-symbols-rounded" style="font-size:14px">'
+            f'{DM_NET_ICON.get(reseau, "chat")}</span>{esc(dm.RESEAUX.get(reseau, reseau))}</span>')
+
+
+def phone_preview_html(a: dict, sample_name: str = "Sophie Dubois", sample_user: str = "sophie.be") -> str:
+    dm = _dm()
+    kw = next((k for k in (a.get("mots_cles") or "").split(",") if k.strip() and k.strip() != "*"), "GUIDE").strip()
+    li = a.get("reseau") == "linkedin"
+    net = {"instagram": "Instagram", "facebook": "Messenger", "linkedin": "LinkedIn"}.get(a.get("reseau"), "")
+    first = f"@{sample_user}" if a.get("reseau") == "instagram" else sample_name
+    out = (f'<div class="fl-phone"><div class="bar"><div class="av">F</div><div><b>FLUGIA</b><small>{esc(net)} · aperçu</small></div></div>'
+           f'<div class="cmt"><b>{esc(first)}</b> {esc(kw)} 🙏</div>')
+    reply = dm.public_reply(a.get("reponse_publique") or "", random.Random(1))
+    if reply and not li:
+        out += f'<div class="reply"><b>flugia</b> {esc(dm.render(reply, sample_name, sample_user))}</div>'
+    out += '<div class="lbl">Message privé envoyé automatiquement</div>' if not li else '<div class="lbl">Message préparé, envoyé par vous</div>'
+    if a.get("reseau") == "instagram" and int(a.get("exiger_abonnement") or 0):
+        out += (f'<div class="them">{esc(dm.render(a.get("message_abonnement") or "", sample_name, sample_user))}</div>'
+                f'<div class="qr"><span>{esc((a.get("bouton_abonnement") or "")[:20])}</span></div>'
+                f'<div class="lbl">Abonnement vérifié ✓</div>')
+    msg = dm.render(a.get("message") or "", sample_name, sample_user)
+    if li:
+        out += f'<div class="them">{esc(msg)}\n{esc(dm_link_base())}aB3x9Kq2</div>'
+    else:
+        out += f'<div class="them">{esc(msg)}</div><div class="btn">{esc((a.get("bouton") or "Ouvrir le lien")[:20])}</div>'
+    return out + "</div>"
+
+
+def dm_setup_help():
+    base = dm_link_base()
+    hook = base.replace("/r/", "/meta-webhook")
+    st.markdown(
+        "**Connecter Instagram et Facebook** (une seule fois, environ 30 minutes, puis validation éventuelle par Meta) :\n\n"
+        "1. **Prérequis** : le compte Instagram de FLUGIA doit être un compte professionnel relié à la Page Facebook de FLUGIA, "
+        "et l'option *Autoriser l'accès aux messages* doit être activée (Instagram › Paramètres › Messages et réponses aux stories › "
+        "Outils connectés).\n"
+        "2. Sur **developers.facebook.com**, créez une app de type *Business* (nom libre, ex. « Automatisations FLUGIA ») et ajoutez les "
+        "produits **Messenger** et **Instagram**.\n"
+        "3. Générez le **jeton de la Page** avec les autorisations `pages_manage_metadata`, `pages_read_engagement`, "
+        "`pages_messaging`, `pages_manage_engagement`, `instagram_basic`, `instagram_manage_comments`, `instagram_manage_messages`.\n"
+        "4. Dans Supabase (projet *FLUGIA - Data Marketing* › Edge Functions › Secrets), créez : `META_PAGE_TOKEN` (le jeton), "
+        "`META_PAGE_ID`, `META_IG_ID`, `META_APP_SECRET` (Paramètres de l'app › Général › Clé secrète) et `META_VERIFY_TOKEN` "
+        "(un mot de passe de votre choix).\n"
+        f"5. Dans l'app Meta, configurez le **webhook** avec l'adresse `{hook}` et le même `META_VERIFY_TOKEN`, puis abonnez :\n"
+        "   - Instagram : `comments` et `messages` ;\n"
+        "   - Page : `feed`, `messages` et `messaging_postbacks`.\n"
+        "   Dans les réglages Messenger de l'app, ajoutez la Page FLUGIA et activez ces mêmes abonnements pour elle.\n"
+        "6. Passez l'app en mode **Live**. Pour écrire à des personnes qui n'ont aucun rôle dans l'app, Meta peut demander un "
+        "*accès avancé* (App Review) pour `instagram_manage_messages` et `pages_messaging` : comptez quelques jours à quelques semaines.\n\n"
+        f"Les liens suivis passent par `{base}` (clic enregistré puis redirection, avec les UTM pour GA4).")
+
+
+def automation_card(a: dict, stats: dict):
+    dm = _dm()
+    kws = dm.keywords(a.get("mots_cles") or "")
+    kw_txt = "n'importe quel commentaire" if "*" in kws else ("un commentaire contenant " + " ou ".join(f"« {k.upper()} »" for k in kws) if kws else "—")
+    pub = (a.get("publication") or "").strip()
+    cond = []
+    if int(a.get("exiger_abonnement") or 0):
+        cond.append("être abonné au compte")
+    rule = (f"<b>Si</b> {esc(kw_txt)} {'sur ' + ('la publication ' + esc(pub[:60]) if pub else 'n’importe quelle publication')}"
+            + (f" <b>et</b> {esc(', '.join(cond))}" if cond else "")
+            + f" <b>alors</b> {'préparer' if a['reseau'] == 'linkedin' else 'envoyer'} le message avec le lien vers "
+            f"<b>{esc((a.get('lien') or '—')[:70])}</b>.")
+    s = stats or {}
+    tr = f"{s['taux_clic']:.0f} %" if s.get("taux_clic") is not None else "—"
+    state = "" if int(a.get("actif") or 0) else '<span class="fl-tag">En pause</span>'
+    st.markdown(f'<div class="fl-auto {"" if int(a.get("actif") or 0) else "fl-off"}"><div>{net_chip(a["reseau"])}{state}</div>'
+                f'<h4>{esc(a["nom"])}</h4><p class="rule">{rule}</p><div class="stats">'
+                f'<div><small>Personnes</small><b>{brand.num(s.get("personnes", 0), 0)}</b></div>'
+                f'<div><small>Liens envoyés</small><b>{brand.num(s.get("liens_envoyes", 0), 0)}</b></div>'
+                f'<div><small>Cliqueurs</small><b>{brand.num(s.get("cliqueurs", 0), 0)}</b></div>'
+                f'<div><small>Taux de clic</small><b>{tr}</b></div></div></div>', unsafe_allow_html=True)
+
+
+def automation_editor(a: dict | None):
+    """Formulaire de création / modification, avec aperçu du DM en direct."""
+    dm = _dm()
+    a = {**dm.DEFAULTS, **(a or {})}
+    k = a.get("id") or "new"
+    left, right = st.columns([1.35, 1], gap="large")
+    with left:
+        nom = st.text_input("Nom de l'automatisation", a["nom"], placeholder="ex. Guide IA pour PME (Reel du 12/12)", key=f"dm_nom_{k}")
+        reseaux = list(dm.RESEAUX)
+        reseau = st.segmented_control("Réseau", reseaux, default=a["reseau"], format_func=dm.RESEAUX.get, key=f"dm_res_{k}") or a["reseau"]
+        st.markdown("**Déclencheur**")
+        mots = st.text_input("Mot(s)-clé(s) dans le commentaire", a["mots_cles"], key=f"dm_kw_{k}",
+                             help="Séparés par des virgules. Majuscules et accents ignorés, mot entier. « * » = tout commentaire.")
+        pub = st.text_input("Publication", a["publication"] or "", key=f"dm_pub_{k}", placeholder="Vide = toutes les publications",
+                            help="Adresse de la publication (ex. https://www.instagram.com/reel/…) ou son identifiant.")
+        follow = False
+        if reseau == "instagram":
+            follow = st.toggle("Exiger d'être abonné au compte avant d'envoyer le lien", bool(int(a["exiger_abonnement"] or 0)), key=f"dm_fol_{k}")
+        elif reseau == "facebook":
+            st.caption("Facebook ne permet pas de vérifier si une personne suit la Page : le lien est envoyé directement.")
+        else:
+            st.caption("LinkedIn n'autorise pas les messages automatiques : vous ajoutez les personnes dans « LinkedIn assisté », "
+                       "le message et son lien suivi sont prêts, vous l'envoyez depuis LinkedIn.")
+        reply = ""
+        if reseau != "linkedin":
+            reply = st.text_area("Réponse publique au commentaire (facultatif)", a["reponse_publique"] or "", height=90, key=f"dm_rep_{k}",
+                                 help="Une variante par ligne, choisie au hasard (évite les réponses identiques, mal vues par l'algorithme).")
+        st.markdown("**Message privé**")
+        msg_ab = a["message_abonnement"]
+        btn_ab = a["bouton_abonnement"]
+        if follow:
+            msg_ab = st.text_area("1er message : demande d'abonnement", a["message_abonnement"], height=90, key=f"dm_mab_{k}")
+            btn_ab = st.text_input("Bouton « c'est fait »", a["bouton_abonnement"], max_chars=20, key=f"dm_bab_{k}")
+        msg = st.text_area("Message avec le lien" if not follow else "2e message : le lien (après vérification)", a["message"], height=90,
+                           key=f"dm_msg_{k}", help="Variables : {prenom} et {username}.")
+        c1, c2 = st.columns([1, 1.6])
+        btn = a["bouton"]
+        if reseau != "linkedin":
+            btn = c1.text_input("Texte du bouton", a["bouton"], max_chars=20, key=f"dm_btn_{k}")
+        lien = (c2 if reseau != "linkedin" else st).text_input("Lien de destination", a["lien"], key=f"dm_lien_{k}",
+                                                               help="Chaque personne reçoit un lien unique : chaque clic est suivi dans le rapport.")
+        actif = st.toggle("Active", bool(int(a["actif"] or 0)), key=f"dm_act_{k}")
+    draft = {**a, "nom": nom, "reseau": reseau, "mots_cles": mots, "publication": pub, "exiger_abonnement": int(follow),
+             "reponse_publique": reply, "message_abonnement": msg_ab, "bouton_abonnement": btn_ab, "message": msg, "bouton": btn,
+             "lien": lien, "actif": int(actif)}
+    with right:
+        st.markdown(phone_preview_html(draft), unsafe_allow_html=True)
+        test = st.text_input("Tester un commentaire", placeholder="ex. Je veux le guide svp !", key=f"dm_test_{k}")
+        if test:
+            hit = dm.keyword_hit(test, mots)
+            (st.success if hit else st.warning)(f"Déclenche l'automatisation (mot-clé « {hit} »)." if hit else "Ne déclenche pas l'automatisation.",
+                                                icon=":material/check_circle:" if hit else ":material/block:")
+    errs = [m for ok, m in [(nom.strip(), "un nom"), (dm.keywords(mots), "au moins un mot-clé"), (msg.strip(), "un message"),
+                            (re.match(r"https?://", lien or ""), "un lien qui commence par https://")] if not ok]
+    b1, b2, _ = st.columns([1, 1, 3])
+    if b1.button("Enregistrer", type="primary", icon=":material/save:", key=f"dm_save_{k}", disabled=bool(errs), width="stretch"):
+        if dm_write(lambda db: dm.save_automation(db, draft)):
+            ss.pop("dm_edit", None)
+            st.toast("Automatisation enregistrée", icon=":material/check:")
+            st.rerun()
+    if b2.button("Annuler", key=f"dm_cancel_{k}", width="stretch"):
+        ss.pop("dm_edit", None)
+        st.rerun()
+    if errs:
+        st.caption("Il manque : " + ", ".join(errs) + ".")
+
+
+def page_dm_automations():
+    dm = _dm()
+    dm_css()
+    page_header(DM_STAGE, "Automatisations", "Un commentaire avec le bon mot-clé déclenche un message privé avec un lien suivi.",
+                sup="Instagram · Facebook · LinkedIn (assisté)", cta=(PG_DM_RAPPORT, "Rapport des clics", ":material/insights:"))
+    since = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat(timespec="seconds")
+    data = load_dm(DB_URL, since)
+    autos, contacts, clics = data["automations"], data["contacts"], data["clics"]
+    rows = dm.summary(autos, contacts, clics)
+    by = {r["id"]: r for r in rows}
+    sent = sum(r["liens_envoyes"] for r in rows)
+    clickers = sum(r["cliqueurs"] for r in rows)
+    kpi_cards(hero=True, hero_label="30 derniers jours", items=[
+        {"titre": "Automatisations actives", "valeur": brand.num(sum(1 for a in autos if int(a.get("actif") or 0)), 0), "aide": f"{len(autos)} au total"},
+        {"titre": "Personnes touchées", "valeur": brand.num(len(contacts), 0), "aide": "commentaires avec un mot-clé"},
+        {"titre": "Liens envoyés", "valeur": brand.num(sent, 0),
+         "aide": f"{sum(r['attente_abonnement'] for r in rows)} en attente d'abonnement"},
+        {"titre": "Personnes qui ont cliqué", "valeur": brand.num(clickers, 0),
+         "aide": f"taux de clic {100 * clickers / sent:.0f} %" if sent else "aucun lien envoyé"},
+    ])
+    last = next((e for e in data["evenements"] if e["type"] in ("commentaire", "lien_envoye", "erreur")), None)
+    errs = [e for e in data["evenements"][:50] if e["type"] == "erreur"]
+    if errs:
+        st.warning(f"Dernière erreur ({brand.day(str(errs[0]['le'])[:10])}) : {errs[0]['detail']}", icon=":material/error:")
+    with st.expander("Connecter Instagram et Facebook" + (" · connecté" if last else " · à faire une seule fois"),
+                     icon=":material/link:", expanded=not autos and not last):
+        dm_setup_help()
+        st.caption("Avec un utilisateur Postgres restreint pour l'interface, donnez-lui accès aux tables (éditeur SQL de Supabase) :")
+        st.code("GRANT SELECT, INSERT, UPDATE, DELETE ON ui_dm_automations, ui_dm_contacts, ui_dm_liens, ui_dm_clics, ui_dm_evenements "
+                "TO <utilisateur_interface>;", language="sql")
+
+    edit = ss.get("dm_edit")
+    if edit:
+        section("Modifier l'automatisation" if edit != "new" else "Nouvelle automatisation",
+                "L'aperçu à droite montre ce que reçoit la personne.", icon="edit")
+        with st.container(border=True):
+            automation_editor(next((a for a in autos if a["id"] == edit), None) if edit != "new" else None)
+        return
+    head, btn = st.columns([4, 1.3], vertical_alignment="bottom")
+    with head:
+        section("Vos automatisations", "Chiffres des 30 derniers jours. Une personne ne reçoit le message qu'une fois par automatisation.",
+                icon="bolt")
+    if btn.button("Nouvelle automatisation", type="primary", icon=":material/add:", width="stretch", key="dm_new"):
+        ss["dm_edit"] = "new"
+        st.rerun()
+    if not autos:
+        empty("Aucune automatisation pour l'instant. Créez la première : un mot-clé, un message, un lien.")
+        return
+    for a in autos:
+        with st.container(border=True, key=f"dm_card_{a['id']}"):
+            automation_card(a, by.get(a["id"], {}))
+            c = st.columns([1, 1, 1, 3])
+            if c[0].button("Modifier", icon=":material/edit:", key=f"dm_e_{a['id']}", width="stretch"):
+                ss["dm_edit"] = a["id"]
+                st.rerun()
+            on = int(a.get("actif") or 0)
+            if c[1].button("Mettre en pause" if on else "Activer", icon=":material/pause:" if on else ":material/play_arrow:",
+                           key=f"dm_p_{a['id']}", width="stretch"):
+                if dm_write(lambda db, i=a["id"], v=not on: dm.set_active(db, i, v)):
+                    st.rerun()
+            with c[2].popover("Supprimer", icon=":material/delete:", width="stretch"):
+                st.caption("L'historique (personnes, clics) reste dans le rapport.")
+                if st.button("Confirmer la suppression", type="primary", key=f"dm_d_{a['id']}"):
+                    if dm_write(lambda db, i=a["id"]: dm.delete_automation(db, i)):
+                        st.rerun()
+            if a["reseau"] == "linkedin":
+                n = by.get(a["id"], {}).get("a_envoyer", 0)
+                c[3].page_link(PG_DM_LI, label=f"{n} message{'s' if n > 1 else ''} à envoyer" if n else "Ajouter des personnes",
+                               icon=":material/send:")
+
+
+def page_dm_linkedin():
+    dm = _dm()
+    dm_css()
+    page_header(DM_STAGE, "LinkedIn assisté", "Les personnes qui ont commenté votre mot-clé : le message et son lien suivi sont prêts, "
+                "vous l'envoyez depuis LinkedIn.", sup="LinkedIn n'autorise pas l'envoi automatique", cta="none")
+    data = load_dm(DB_URL, None)
+    autos = [a for a in data["automations"] if a["reseau"] == "linkedin"]
+    if not autos:
+        empty("Créez d'abord une automatisation LinkedIn (menu Automatisations › Nouvelle automatisation › LinkedIn).")
+        st.page_link(PG_DM, label="Créer une automatisation", icon=":material/add:")
+        return
+    pick = st.selectbox("Automatisation", autos, format_func=lambda a: a["nom"], key="dm_li_auto")
+    contacts = [c for c in data["contacts"] if c["automation_id"] == pick["id"]]
+    clicks = dm.per_person(contacts, data["clics"])
+    todo = [c for c in clicks if c.get("statut") == "a_envoyer"]
+    done = [c for c in clicks if c.get("statut") == "lien_envoye"]
+    kpi_cards(items=[
+        {"titre": "À envoyer", "valeur": brand.num(len(todo), 0)},
+        {"titre": "Envoyés", "valeur": brand.num(len(done), 0)},
+        {"titre": "Ont cliqué", "valeur": brand.num(sum(1 for c in done if c["clics"]), 0),
+         "aide": f"taux de clic {100 * sum(1 for c in done if c['clics']) / len(done):.0f} %" if done else ""},
+    ])
+    section("Ajouter les personnes qui ont commenté", "Copiez-les depuis les commentaires du post : une personne par ligne, "
+            "« Nom | adresse du profil | commentaire » (adresse et commentaire facultatifs).", icon="person_add")
+    raw = st.text_area("Personnes", height=110, key="dm_li_raw", label_visibility="collapsed",
+                       placeholder="Sophie Dubois | https://www.linkedin.com/in/sophie-dubois | AIACT\nThomas Peeters | https://www.linkedin.com/in/tpeeters")
+    people = dm.parse_people(raw)
+    if st.button(f"Préparer {len(people)} message{'s' if len(people) > 1 else ''}" if people else "Préparer les messages",
+                 type="primary", icon=":material/auto_fix_high:", disabled=not people, key="dm_li_add"):
+        added = []
+        base = dm_link_base()
+        if dm_write(lambda db: added.extend(r for p in people if (r := dm.add_linkedin_person(db, pick, p["nom"], p["profil_url"],
+                                                                                                 p["commentaire"], base)))):
+            st.toast(f"{len(added)} message(s) préparé(s)" + (f", {len(people) - len(added)} déjà dans la liste" if len(added) < len(people) else ""),
+                     icon=":material/check:")
+            ss.pop("dm_li_raw", None)
+            st.rerun()
+
+    section(f"À envoyer · {len(todo)}", "Copiez le message (icône en haut à droite du cadre), ouvrez le profil, envoyez, puis marquez-le comme envoyé.",
+            icon="send")
+    if not todo:
+        empty("Rien à envoyer pour l'instant.")
+    for c in todo:
+        with st.container(border=True, key=f"dm_li_{c['id']}"):
+            h, b1, b2, b3 = st.columns([3, 1.2, 1.3, .5], vertical_alignment="center")
+            h.markdown(f"**{esc(c['nom'] or '')}**" + (f"  \n<span class='fl-muted'>a commenté : {esc(c['commentaire'])}</span>" if c.get("commentaire") else ""),
+                       unsafe_allow_html=True)
+            if c.get("profil_url"):
+                b1.link_button("Ouvrir le profil", c["profil_url"], icon=":material/open_in_new:", width="stretch")
+            if b2.button("Marquer envoyé", type="primary", icon=":material/done:", key=f"dm_li_s_{c['id']}", width="stretch"):
+                if dm_write(lambda db, i=c["id"]: dm.mark_sent(db, i)):
+                    st.rerun()
+            if b3.button("", icon=":material/delete:", key=f"dm_li_x_{c['id']}", help="Retirer de la liste"):
+                if dm_write(lambda db, i=c["id"]: dm.delete_contact(db, i)):
+                    st.rerun()
+            st.code(c.get("message") or "", language=None, wrap_lines=True)
+    if done:
+        section(f"Déjà envoyés · {len(done)}", "Les clics arrivent ici dès que la personne ouvre le lien.", icon="history")
+        st.dataframe(pd.DataFrame([{"nom": c["nom"], "envoye": str(c.get("envoye_le") or "")[:10], "clics": c["clics"],
+                                    "dernier": str(c.get("dernier_clic") or "")[:16].replace("T", " "), "profil": c.get("profil_url")} for c in done]),
+                     hide_index=True, width="stretch", column_config={
+                         "nom": "Nom", "envoye": "Envoyé le", "clics": st.column_config.NumberColumn("Clics"),
+                         "dernier": "Dernier clic", "profil": st.column_config.LinkColumn("Profil", display_text="Ouvrir")})
+
+
+def page_dm_rapport():
+    dm = _dm()
+    dm_css()
+    page_header(DM_STAGE, "Rapport des clics", "Qui a reçu le lien, qui a cliqué, et quelles automatisations rapportent le plus de visites.",
+                sup="Clics humains uniquement (aperçus des réseaux exclus)", cta=(PG_DM, "Automatisations", ":material/bolt:"))
+    with st.container(key="fl_pr_toolbar"):
+        f1, f2, f3 = st.columns([1.2, 2, 1.4])
+        days = f1.segmented_control("Période", [7, 30, 90, 0], default=30, key="dm_r_days",
+                                    format_func=lambda d: f"{d} j" if d else "Tout") 
+        days = 30 if days is None else days
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds") if days else None
+        data = load_dm(DB_URL, since)
+        autos = data["automations"]
+        names = {a["id"]: a["nom"] for a in autos}
+        sel = f2.multiselect("Automatisations", list(names), format_func=names.get, placeholder="Toutes", key="dm_r_autos")
+        nets = f3.multiselect("Réseaux", list(dm.RESEAUX), format_func=lambda r: dm.RESEAUX[r].split(" ")[0], placeholder="Tous", key="dm_r_nets")
+    keep = lambda r: (not sel or r.get("automation_id", r.get("id")) in sel) and (not nets or r.get("reseau") in nets)  # noqa: E731
+    contacts = [c for c in data["contacts"] if keep(c)]
+    cids = {c["id"] for c in contacts}
+    clics_all = [c for c in data["clics"] if (not sel or c["automation_id"] in sel)]
+    robots = sum(1 for c in clics_all if int(c.get("robot") or 0))
+    human = [c for c in clics_all if not int(c.get("robot") or 0) and (not nets or c.get("contact_id") in cids)]
+    rows = [r for r in dm.summary(autos, contacts, human) if (not sel or r["id"] in sel) and (not nets or r["reseau"] in nets) and r["personnes"]]
+    sent = sum(r["liens_envoyes"] for r in rows)
+    clickers = len({c["contact_id"] for c in human})
+    kpi_cards(hero=True, hero_label=("Tout l'historique" if not days else f"{days} derniers jours"), items=[
+        {"titre": "Commentaires déclencheurs", "valeur": brand.num(len(contacts), 0)},
+        {"titre": "Liens envoyés", "valeur": brand.num(sent, 0), "aide": f"{100 * sent / len(contacts):.0f} % des personnes" if contacts else ""},
+        {"titre": "Clics", "valeur": brand.num(len(human), 0), "aide": f"{robots} aperçus de réseau exclus"},
+        {"titre": "Personnes qui ont cliqué", "valeur": brand.num(clickers, 0)},
+        {"titre": "Taux de clic", "valeur": f"{100 * clickers / sent:.0f} %" if sent else "—", "aide": "cliqueurs / liens envoyés"},
+    ])
+    if not contacts:
+        empty("Pas encore de données sur la période. Les chiffres arrivent dès le premier commentaire avec un mot-clé.")
+        return
+    left, right = st.columns([1.5, 1], gap="large")
+    with left:
+        section("Évolution", "Liens envoyés et clics par jour.", icon="show_chart")
+        ev = pd.DataFrame([{"jour": str(c.get("envoye_le") or "")[:10], "serie": "Liens envoyés"} for c in contacts if c.get("envoye_le")]
+                          + [{"jour": str(c["clique_le"])[:10], "serie": "Clics"} for c in human])
+        if not ev.empty:
+            ev = ev.groupby(["jour", "serie"]).size().reset_index(name="n")
+            ev["jour"] = pd.to_datetime(ev["jour"])
+            fig = px.line(ev, x="jour", y="n", color="serie", markers=False,
+                          color_discrete_map={"Liens envoyés": "#C9D3DF", "Clics": STAGE_COLORS[DM_STAGE]})
+            st.plotly_chart(style(fig, height=300), width="stretch", config={"displayModeBar": False})
+    with right:
+        att = sum(r["attente_abonnement"] for r in rows)
+        section("Parcours", "Du commentaire au clic." + (f" {att} personne(s) n'ont pas encore confirmé leur abonnement." if att else ""),
+                icon="filter_alt")
+        steps = [("Commentaires", len(contacts)), ("Liens envoyés", sent), ("Ont cliqué", clickers)]
+        fig = go.Figure(go.Funnel(y=[s_[0] for s_ in steps], x=[s_[1] for s_ in steps],
+                                  marker={"color": ["#C9D3DF", "#4CC9F0", STAGE_COLORS[DM_STAGE]]}, textinfo="value+percent initial"))
+        st.plotly_chart(style(fig, height=300, legend=False), width="stretch", config={"displayModeBar": False})
+    section("Par automatisation", "Classées par nombre de personnes qui ont cliqué.", icon="leaderboard")
+    st.dataframe(pd.DataFrame(sorted(rows, key=lambda r: -r["cliqueurs"])), hide_index=True, width="stretch",
+                 column_order=["nom", "reseau", "personnes", "attente_abonnement", "liens_envoyes", "erreurs", "clics", "cliqueurs", "taux_clic"],
+                 column_config={"nom": "Automatisation", "reseau": st.column_config.TextColumn("Réseau"),
+                                "personnes": st.column_config.NumberColumn("Personnes"),
+                                "attente_abonnement": st.column_config.NumberColumn("Attente abonnement"),
+                                "liens_envoyes": st.column_config.NumberColumn("Liens envoyés"),
+                                "erreurs": st.column_config.NumberColumn("Erreurs"), "clics": st.column_config.NumberColumn("Clics"),
+                                "cliqueurs": st.column_config.NumberColumn("Cliqueurs"),
+                                "taux_clic": st.column_config.ProgressColumn("Taux de clic", format="%.0f %%", min_value=0, max_value=100)})
+    section("Par personne", "Chaque lien est unique : on sait qui a cliqué, combien de fois et quand.", icon="person_search")
+    pp = dm.per_person(contacts, human)
+    only = st.toggle("Seulement les personnes qui ont cliqué", key="dm_r_only")
+    df = pd.DataFrame([{"personne": ("@" + c["username"]) if c.get("username") else (c.get("nom") or c.get("user_id")),
+                        "automatisation": names.get(c["automation_id"], "(supprimée)"), "reseau": dm.RESEAUX.get(c["reseau"], c["reseau"]).split(" ")[0],
+                        "commentaire": c.get("commentaire"), "statut": dm.STATUTS.get(c.get("statut"), c.get("statut")),
+                        "recu": str(c.get("envoye_le") or c.get("cree_le") or "")[:16].replace("T", " "), "clics": c["clics"],
+                        "dernier": str(c.get("dernier_clic") or "")[:16].replace("T", " "),
+                        "profil": c.get("profil_url") or (f"https://www.instagram.com/{c['username']}" if c.get("username") and c["reseau"] == "instagram" else None)}
+                       for c in pp if not only or c["clics"]])
+    if df.empty:
+        empty("Personne n'a encore cliqué sur la période.")
+        return
+    st.dataframe(df, hide_index=True, width="stretch", column_config={
+        "personne": "Personne", "automatisation": "Automatisation", "reseau": "Réseau", "commentaire": "Commentaire", "statut": "Statut",
+        "recu": "Reçu le", "clics": st.column_config.NumberColumn("Clics"), "dernier": "Dernier clic",
+        "profil": st.column_config.LinkColumn("Profil", display_text="Ouvrir")})
+    st.download_button("Télécharger (CSV)", df.to_csv(index=False).encode("utf-8-sig"), "rapport-automatisations-dm.csv", "text/csv",
+                       icon=":material/download:", key="dm_r_csv")
 
 
 # ------------------------------------------------------------------ menu latéral

@@ -175,4 +175,6 @@ def seed(db: DB, days: int = 120) -> date:
     seed_demo(db)  # sujets presse fictifs (section Relations presse)
     from .journalistes import seed_demo as seed_journalists
     seed_journalists(db)  # journalistes fictifs (fichier presse)
+    from .dm import seed_demo as seed_dm
+    seed_dm(db)  # automatisations DM fictives (section Automatisations)
     return as_of

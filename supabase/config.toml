@@ -1,0 +1,7 @@
+# Fonctions appelées par Meta (webhook) et par les personnes qui cliquent (liens suivis) : pas de jeton Supabase.
+# meta-webhook vérifie lui-même la signature de Meta (META_APP_SECRET).
+[functions.meta-webhook]
+verify_jwt = false
+
+[functions.r]
+verify_jwt = false

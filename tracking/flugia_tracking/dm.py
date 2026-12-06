@@ -1,0 +1,430 @@
+"""Automatisations DM (façon ManyChat) : un commentaire avec un mot-clé déclenche un message privé avec un lien suivi.
+
+Fonctionnement :
+  - Instagram et Facebook : entièrement automatique. Meta envoie chaque nouveau commentaire à la fonction Supabase
+    `meta-webhook` (dossier supabase/functions), qui lit les automatisations ci-dessous, répond en public si demandé,
+    envoie le DM (réponse privée au commentaire) et, sur Instagram, vérifie l'abonnement au compte avant d'envoyer le lien.
+  - LinkedIn : mode assisté (LinkedIn n'autorise pas les messages automatiques). On saisit les personnes qui ont commenté,
+    le Pilotage prépare le message avec son lien suivi, on l'envoie soi-même depuis LinkedIn.
+  - Chaque lien envoyé est unique à la personne : la fonction Supabase `r` enregistre le clic puis redirige vers la page
+    (avec les UTM pour GA4). Les aperçus de lien générés par les réseaux (robots) ne comptent pas comme des clics.
+
+Ce module sert l'interface Streamlit (création, LinkedIn assisté, rapport) et les tests. La logique de déclenchement
+(normalisation, mots-clés, publication) est la même que dans supabase/functions/meta-webhook/index.ts.
+"""
+from __future__ import annotations
+
+import random
+import re
+import secrets
+import unicodedata
+import uuid
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+RESEAUX = {"instagram": "Instagram", "facebook": "Facebook", "linkedin": "LinkedIn (assisté)"}
+STATUTS = {
+    "a_envoyer": "À envoyer (LinkedIn)",
+    "attente_abonnement": "En attente d'abonnement",
+    "lien_envoye": "Lien envoyé",
+    "erreur": "Erreur d'envoi",
+}
+ROBOTS = ("facebookexternalhit", "facebot", "instagram", "linkedinbot", "twitterbot", "whatsapp", "telegrambot", "slackbot",
+          "discordbot", "googlebot", "bingbot", "applebot", "skypeuripreview", "embedly", "preview", "crawler", "spider", "bot/")
+
+SCHEMA = [
+    """CREATE TABLE IF NOT EXISTS ui_dm_automations (
+        id TEXT PRIMARY KEY,
+        nom TEXT NOT NULL,
+        reseau TEXT NOT NULL,
+        publication TEXT,
+        mots_cles TEXT,
+        exiger_abonnement INTEGER DEFAULT 0,
+        reponse_publique TEXT,
+        message TEXT,
+        bouton TEXT,
+        lien TEXT,
+        message_abonnement TEXT,
+        bouton_abonnement TEXT,
+        actif INTEGER DEFAULT 1,
+        cree_le TEXT,
+        maj_le TEXT
+    )""",
+    # Une personne touchée par une automatisation (une seule fois par automatisation, même si elle recommente).
+    """CREATE TABLE IF NOT EXISTS ui_dm_contacts (
+        id TEXT PRIMARY KEY,
+        automation_id TEXT NOT NULL,
+        reseau TEXT NOT NULL,
+        user_id TEXT,
+        username TEXT,
+        nom TEXT,
+        profil_url TEXT,
+        commentaire TEXT,
+        comment_id TEXT,
+        statut TEXT,
+        lien_code TEXT,
+        message TEXT,
+        relances INTEGER DEFAULT 0,
+        erreur TEXT,
+        cree_le TEXT,
+        maj_le TEXT,
+        envoye_le TEXT
+    )""",
+    """CREATE TABLE IF NOT EXISTS ui_dm_liens (
+        code TEXT PRIMARY KEY,
+        automation_id TEXT,
+        contact_id TEXT,
+        url TEXT NOT NULL,
+        cree_le TEXT
+    )""",
+    """CREATE TABLE IF NOT EXISTS ui_dm_clics (
+        id TEXT PRIMARY KEY,
+        code TEXT NOT NULL,
+        automation_id TEXT,
+        contact_id TEXT,
+        clique_le TEXT NOT NULL,
+        robot INTEGER DEFAULT 0,
+        agent TEXT,
+        referent TEXT
+    )""",
+    """CREATE TABLE IF NOT EXISTS ui_dm_evenements (
+        id TEXT PRIMARY KEY,
+        le TEXT NOT NULL,
+        automation_id TEXT,
+        contact_id TEXT,
+        type TEXT NOT NULL,
+        detail TEXT
+    )""",
+]
+
+DEFAULTS = {
+    "nom": "", "reseau": "instagram", "publication": "", "mots_cles": "", "exiger_abonnement": 0, "reponse_publique": "",
+    "message": "Hello {prenom} 👋 Merci pour ton commentaire ! Voici le lien promis :",
+    "bouton": "Recevoir le lien",
+    "lien": "https://flugia.com",
+    "message_abonnement": "Hello {prenom} 👋 Merci pour ton commentaire ! Pour recevoir le lien, abonne-toi à notre compte "
+                          "puis appuie sur le bouton ci-dessous.",
+    "bouton_abonnement": "C'est fait, je suis abonné",
+    "actif": 1,
+}
+COLS = ["id", "nom", "reseau", "publication", "mots_cles", "exiger_abonnement", "reponse_publique", "message", "bouton", "lien",
+        "message_abonnement", "bouton_abonnement", "actif", "cree_le", "maj_le"]
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def init(db) -> None:
+    try:
+        for sql in SCHEMA:
+            db.execute(sql)
+        db.commit()
+    except Exception:  # noqa: BLE001  (utilisateur sans droit de création : les tables existent déjà)
+        db.conn.rollback()
+
+
+# ------------------------------------------------------------------ déclenchement (identique à la fonction meta-webhook)
+def normalize(text: str) -> str:
+    """Minuscules, sans accents ni ponctuation, espaces simples."""
+    t = unicodedata.normalize("NFD", (text or "").lower())
+    t = "".join(c for c in t if unicodedata.category(c) != "Mn")
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", t).split())
+
+
+def keywords(raw: str) -> list[str]:
+    """Mots-clés séparés par des virgules ; « * » = n'importe quel commentaire."""
+    out = []
+    for x in re.split(r"[,;\n]", raw or ""):
+        k = "*" if x.strip() == "*" else normalize(x)
+        if k and k not in out:
+            out.append(k)
+    return out
+
+
+def keyword_hit(comment: str, raw_keywords: str) -> str | None:
+    """Le mot-clé trouvé dans le commentaire (mot entier, sans tenir compte des accents ni de la casse), sinon None."""
+    kws = keywords(raw_keywords)
+    if "*" in kws:
+        return "*"
+    text = f" {normalize(comment)} "
+    return next((k for k in kws if f" {k} " in text), None)
+
+
+def post_matches(publication: str, post_id: str | None, permalink: str | None = None) -> bool:
+    """publication vide = toutes ; sinon identifiant de la publication ou son adresse (Instagram : /p/ ou /reel/)."""
+    pub = (publication or "").strip()
+    if not pub:
+        return True
+    pid = post_id or ""
+    if pub == pid or (pid and pid.endswith("_" + pub)) or (pid and "_" in pid and pub == pid.split("_", 1)[1]):
+        return True
+    m = re.search(r"instagram\.com/(?:[^/]+/)?(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)", pub)
+    if m and permalink:
+        m2 = re.search(r"/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)", permalink)
+        return bool(m2 and m2.group(1) == m.group(1))
+    if "facebook.com" in pub and pid:
+        return pid.split("_")[-1] in pub
+    return False
+
+
+def first_name(nom: str | None, username: str | None) -> str:
+    n = (nom or "").strip().split()
+    return n[0] if n else (username or "").lstrip("@") or ""
+
+
+def render(template: str, nom: str | None = None, username: str | None = None) -> str:
+    out = (template or "").replace("{prenom}", first_name(nom, username)).replace("{username}", (username or "").lstrip("@"))
+    return re.sub(r"[ \t]+([,.])", r"\1", re.sub(r"[ \t]{2,}", " ", out)).strip()
+
+
+def public_reply(variants: str, rnd: random.Random | None = None) -> str | None:
+    opts = [v.strip() for v in (variants or "").split("\n") if v.strip()]
+    return (rnd or random).choice(opts) if opts else None
+
+
+def is_robot(agent: str | None) -> bool:
+    a = (agent or "").lower()
+    return not a or any(r in a for r in ROBOTS)
+
+
+def with_utm(url: str, reseau: str, campagne: str) -> str:
+    """Ajoute utm_source / utm_medium / utm_campaign (sans écraser ceux déjà présents) pour retrouver les visites dans GA4."""
+    try:
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https"):
+            return url
+        q = dict(parse_qsl(parts.query, keep_blank_values=True))
+        for k, v in (("utm_source", reseau), ("utm_medium", "dm"), ("utm_campaign", campagne)):
+            q.setdefault(k, v)
+        return urlunsplit(parts._replace(query=urlencode(q)))
+    except ValueError:
+        return url
+
+
+def slug(text: str) -> str:
+    return normalize(text).replace(" ", "-")[:60] or "automatisation"
+
+
+# ------------------------------------------------------------------ liens suivis
+def link_base(database_url: str = "", override: str | None = None) -> str:
+    """Adresse des liens suivis : fonction Supabase `r` du projet (déduite de DATABASE_URL), ou réglage manuel."""
+    if override:
+        return override.rstrip("/") + "/"
+    m = re.search(r"db\.([a-z0-9]{20})\.supabase\.co", database_url or "") or re.search(r"postgres\.([a-z0-9]{20})[:@]", database_url or "")
+    return f"https://{m.group(1)}.supabase.co/functions/v1/r/" if m else "https://VOTRE-PROJET.supabase.co/functions/v1/r/"
+
+
+def new_code() -> str:
+    return secrets.token_urlsafe(6).replace("-", "a").replace("_", "b")[:8]
+
+
+def create_link(db, auto: dict, contact_id: str, base: str) -> str:
+    code = new_code()
+    db.execute("INSERT INTO ui_dm_liens (code, automation_id, contact_id, url, cree_le) VALUES (?, ?, ?, ?, ?)",
+               (code, auto["id"], contact_id, auto.get("lien") or "", _now()))
+    return base + code
+
+
+# ------------------------------------------------------------------ automatisations
+def list_automations(db) -> list[dict]:
+    try:
+        return db.query("SELECT * FROM ui_dm_automations ORDER BY cree_le DESC")
+    except Exception:  # noqa: BLE001
+        db.conn.rollback()
+        return []
+
+
+def save_automation(db, a: dict) -> str:
+    row = {**DEFAULTS, **{k: v for k, v in a.items() if v is not None}}
+    row["id"] = row.get("id") or uuid.uuid4().hex[:10]
+    row["exiger_abonnement"] = int(bool(row["exiger_abonnement"])) if row["reseau"] == "instagram" else 0
+    row["actif"] = int(bool(row["actif"]))
+    now = _now()
+    row["cree_le"] = row.get("cree_le") or now
+    row["maj_le"] = now
+    vals = [row.get(c) for c in COLS]
+    upd = ", ".join(f"{c} = excluded.{c}" for c in COLS if c not in ("id", "cree_le"))
+    db.execute(f"INSERT INTO ui_dm_automations ({', '.join(COLS)}) VALUES ({', '.join('?' * len(COLS))}) "
+               f"ON CONFLICT (id) DO UPDATE SET {upd}", vals)
+    db.commit()
+    return row["id"]
+
+
+def set_active(db, auto_id: str, actif: bool) -> None:
+    db.execute("UPDATE ui_dm_automations SET actif = ?, maj_le = ? WHERE id = ?", (int(actif), _now(), auto_id))
+    db.commit()
+
+
+def delete_automation(db, auto_id: str) -> None:
+    """Supprime l'automatisation ; l'historique (personnes, clics) reste dans le rapport."""
+    db.execute("DELETE FROM ui_dm_automations WHERE id = ?", (auto_id,))
+    db.commit()
+
+
+def log(db, type_: str, auto_id: str | None = None, contact_id: str | None = None, detail: str = "") -> None:
+    db.execute("INSERT INTO ui_dm_evenements (id, le, automation_id, contact_id, type, detail) VALUES (?, ?, ?, ?, ?, ?)",
+               (uuid.uuid4().hex, _now(), auto_id, contact_id, type_, detail))
+
+
+# ------------------------------------------------------------------ LinkedIn assisté
+def parse_people(raw: str) -> list[dict]:
+    """Une personne par ligne : « Nom | adresse du profil | commentaire » (adresse et commentaire facultatifs)."""
+    people = []
+    for line in (raw or "").splitlines():
+        parts = [p.strip() for p in line.split("|")]
+        if not parts or not parts[0]:
+            continue
+        url = next((p for p in parts[1:] if "linkedin.com" in p or p.startswith("http")), "")
+        rest = [p for p in parts[1:] if p and p != url]
+        people.append({"nom": parts[0], "profil_url": url, "commentaire": rest[0] if rest else ""})
+    return people
+
+
+def add_linkedin_person(db, auto: dict, nom: str, profil_url: str, commentaire: str, base: str) -> dict | None:
+    """Ajoute une personne à contacter et prépare son message (lien suivi unique). None si elle est déjà dans la liste."""
+    key = (profil_url or normalize(nom)).strip().rstrip("/").lower()
+    cid = f"{auto['id']}:{key}"
+    if db.query("SELECT id FROM ui_dm_contacts WHERE id = ?", (cid,)):
+        return None
+    url = create_link(db, auto, cid, base)
+    msg = render(auto.get("message") or "", nom=nom) + "\n" + url
+    now = _now()
+    db.execute("INSERT INTO ui_dm_contacts (id, automation_id, reseau, user_id, username, nom, profil_url, commentaire, statut, "
+               "lien_code, message, cree_le, maj_le) VALUES (?, ?, 'linkedin', ?, ?, ?, ?, ?, 'a_envoyer', ?, ?, ?, ?)",
+               (cid, auto["id"], key, None, nom, profil_url, commentaire, url.rsplit("/", 1)[-1], msg, now, now))
+    log(db, "a_envoyer", auto["id"], cid, nom)
+    db.commit()
+    return {"id": cid, "message": msg}
+
+
+def mark_sent(db, contact_id: str, sent: bool = True) -> None:
+    now = _now()
+    db.execute("UPDATE ui_dm_contacts SET statut = ?, envoye_le = ?, maj_le = ? WHERE id = ?",
+               ("lien_envoye" if sent else "a_envoyer", now if sent else None, now, contact_id))
+    if sent:
+        auto = db.query("SELECT automation_id FROM ui_dm_contacts WHERE id = ?", (contact_id,))
+        log(db, "lien_envoye", auto[0]["automation_id"] if auto else None, contact_id, "envoyé à la main sur LinkedIn")
+    db.commit()
+
+
+def delete_contact(db, contact_id: str) -> None:
+    db.execute("DELETE FROM ui_dm_contacts WHERE id = ?", (contact_id,))
+    db.commit()
+
+
+# ------------------------------------------------------------------ rapport
+def load(db, since: str | None = None) -> dict:
+    """Automatisations, personnes, clics (robots compris, colonne robot) et derniers événements."""
+    out = {"automations": [], "contacts": [], "clics": [], "evenements": []}
+    try:
+        out["automations"] = db.query("SELECT * FROM ui_dm_automations ORDER BY cree_le DESC")
+        w, p = (" WHERE cree_le >= ?", (since,)) if since else ("", ())
+        out["contacts"] = db.query("SELECT * FROM ui_dm_contacts" + w + " ORDER BY cree_le DESC", p)
+        w, p = (" WHERE clique_le >= ?", (since,)) if since else ("", ())
+        out["clics"] = db.query("SELECT * FROM ui_dm_clics" + w + " ORDER BY clique_le", p)
+        out["evenements"] = db.query("SELECT * FROM ui_dm_evenements ORDER BY le DESC LIMIT 300")
+    except Exception:  # noqa: BLE001  (tables pas encore créées)
+        db.conn.rollback()
+    return out
+
+
+def summary(automations: list[dict], contacts: list[dict], clics: list[dict]) -> list[dict]:
+    """Une ligne par automatisation : personnes, DM, abonnements, liens envoyés, clics, cliqueurs, taux de clic."""
+    human = [c for c in clics if not int(c.get("robot") or 0)]
+    names = {a["id"]: a for a in automations}
+    ids = list(names) + sorted({c["automation_id"] for c in contacts if c["automation_id"] not in names})
+    rows = []
+    for aid in ids:
+        a = names.get(aid, {"nom": "(supprimée)", "reseau": next((c["reseau"] for c in contacts if c["automation_id"] == aid), "")})
+        cs = [c for c in contacts if c["automation_id"] == aid]
+        sent = [c for c in cs if c.get("statut") == "lien_envoye"]
+        ck = [c for c in human if c.get("automation_id") == aid]
+        clickers = {c.get("contact_id") for c in ck}
+        rows.append({
+            "id": aid, "nom": a["nom"], "reseau": a.get("reseau", ""), "actif": int(a.get("actif") or 0),
+            "personnes": len(cs),
+            "attente_abonnement": sum(1 for c in cs if c.get("statut") == "attente_abonnement"),
+            "a_envoyer": sum(1 for c in cs if c.get("statut") == "a_envoyer"),
+            "erreurs": sum(1 for c in cs if c.get("statut") == "erreur"),
+            "liens_envoyes": len(sent), "clics": len(ck), "cliqueurs": len(clickers),
+            "taux_clic": round(100 * len(clickers) / len(sent), 1) if sent else None,
+        })
+    return rows
+
+
+def per_person(contacts: list[dict], clics: list[dict]) -> list[dict]:
+    human = [c for c in clics if not int(c.get("robot") or 0)]
+    by: dict[str, list] = {}
+    for c in human:
+        by.setdefault(c.get("contact_id"), []).append(c["clique_le"])
+    rows = []
+    for c in contacts:
+        ts = sorted(by.get(c["id"], []))
+        rows.append({**c, "clics": len(ts), "premier_clic": ts[0] if ts else None, "dernier_clic": ts[-1] if ts else None})
+    return rows
+
+
+# ------------------------------------------------------------------ démonstration
+def seed_demo(db) -> None:
+    """Automatisations et résultats fictifs pour visualiser la section."""
+    init(db)
+    for t in ("ui_dm_automations", "ui_dm_contacts", "ui_dm_liens", "ui_dm_clics", "ui_dm_evenements"):
+        db.execute(f"DELETE FROM {t}")
+    rnd = random.Random(11)
+    now = datetime.now(timezone.utc)
+    autos = [
+        {"id": "demo-ig", "nom": "Guide IA pour PME (Reel)", "reseau": "instagram", "mots_cles": "GUIDE, guide ia",
+         "exiger_abonnement": 1, "reponse_publique": "Envoyé en DM 📩\nC'est dans tes messages ✨\nRegarde tes DM 👀",
+         "message": "Hello {prenom} 👋 Merci ! Voici le guide « 10 tâches à confier à l'IA dès lundi » :",
+         "bouton": "Télécharger le guide", "lien": "https://flugia.com/guide-ia"},
+        {"id": "demo-fb", "nom": "Démo gratuite (post Facebook)", "reseau": "facebook", "mots_cles": "DEMO",
+         "reponse_publique": "Je t'ai envoyé le lien en message privé 😉", "message": "Bonjour {prenom}, voici le lien pour réserver votre démo :",
+         "bouton": "Réserver ma démo", "lien": "https://flugia.com/demo"},
+        {"id": "demo-li", "nom": "Livre blanc AI Act (LinkedIn)", "reseau": "linkedin", "mots_cles": "AIACT",
+         "message": "Bonjour {prenom}, merci pour votre commentaire ! Comme promis, le livre blanc sur l'AI Act :",
+         "lien": "https://flugia.com/livre-blanc-ai-act"},
+    ]
+    for a in autos:
+        save_automation(db, a)
+        db.execute("UPDATE ui_dm_automations SET cree_le = ? WHERE id = ?", ((now - timedelta(days=40)).isoformat(timespec="seconds"), a["id"]))
+    prenoms = ["Sophie", "Thomas", "Julie", "Maxime", "Laura", "Nicolas", "Emma", "Lucas", "Camille", "Hugo", "Sarah", "Antoine",
+               "Manon", "Pieter", "Lien", "Wout", "Inès", "Karim", "Elise", "Bram"]
+    volumes = {"demo-ig": 140, "demo-fb": 45, "demo-li": 18}
+    for a in autos:
+        for i in range(volumes[a["id"]]):
+            t = now - timedelta(days=rnd.random() ** 1.4 * 35, minutes=rnd.randint(0, 600))
+            pn = rnd.choice(prenoms)
+            uname = f"{pn.lower()}.{rnd.choice(['be', 'pro', 'biz', 'conseil', 'immo', 'coach'])}{rnd.randint(1, 99)}"
+            cid = f"{a['id']}:{i}"
+            r = rnd.random()
+            if a["reseau"] == "linkedin":
+                statut = "a_envoyer" if i < 4 else "lien_envoye"
+            elif a["reseau"] == "instagram":
+                statut = "attente_abonnement" if r < 0.18 else ("erreur" if r < 0.21 else "lien_envoye")
+            else:
+                statut = "erreur" if r < 0.04 else "lien_envoye"
+            code = f"d{a['id'][-2:]}{i:04d}"
+            iso = t.isoformat(timespec="seconds")
+            db.execute("INSERT INTO ui_dm_contacts (id, automation_id, reseau, user_id, username, nom, profil_url, commentaire, comment_id, "
+                       "statut, lien_code, message, relances, erreur, cree_le, maj_le, envoye_le) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                       (cid, a["id"], a["reseau"], str(1000 + i), None if a["reseau"] == "linkedin" else uname,
+                        f"{pn} {rnd.choice(['Dubois', 'Peeters', 'Janssens', 'Lambert', 'Maes', 'Martin', 'Claes'])}",
+                        f"https://www.linkedin.com/in/{uname.replace('.', '-')}" if a["reseau"] == "linkedin" else None,
+                        rnd.choice(a["mots_cles"].split(",")).strip() + rnd.choice(["", " 🙏", " svp", " !"]), None, statut, code,
+                        render(a["message"], nom=pn) + "\n" + link_base() + code if a["reseau"] == "linkedin" else None, 0, "Message refusé par Meta (la personne n'accepte pas les messages)" if statut == "erreur" else None,
+                        iso, iso, iso if statut == "lien_envoye" else None))
+            db.execute("INSERT INTO ui_dm_liens (code, automation_id, contact_id, url, cree_le) VALUES (?, ?, ?, ?, ?)",
+                       (code, a["id"], cid, a["lien"], iso))
+            if statut == "lien_envoye":
+                db.execute("INSERT INTO ui_dm_clics (id, code, automation_id, contact_id, clique_le, robot, agent, referent) "
+                           "VALUES (?, ?, ?, ?, ?, 1, 'facebookexternalhit/1.1', NULL)",
+                           (uuid.uuid4().hex, code, a["id"], cid, (t + timedelta(seconds=3)).isoformat(timespec="seconds")))
+                p_click = {"instagram": 0.62, "facebook": 0.48, "linkedin": 0.55}[a["reseau"]]
+                if rnd.random() < p_click:
+                    for k in range(1 + (rnd.random() < 0.25)):
+                        db.execute("INSERT INTO ui_dm_clics (id, code, automation_id, contact_id, clique_le, robot, agent, referent) "
+                                   "VALUES (?, ?, ?, ?, ?, 0, 'Mozilla/5.0 (iPhone)', NULL)",
+                                   (uuid.uuid4().hex, code, a["id"], cid,
+                                    (t + timedelta(minutes=rnd.randint(1, 180) + 1440 * k)).isoformat(timespec="seconds")))
+    db.commit()
