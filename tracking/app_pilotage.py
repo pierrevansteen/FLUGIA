@@ -3367,27 +3367,6 @@ def phone_preview_html(a: dict, sample_name: str = "Sophie Dubois", sample_user:
     return out + "</div>"
 
 
-def dm_setup_help():
-    """Mise en place unique de l'app Meta (valable pour toutes les Pages)."""
-    base = dm_link_base()
-    hook = base.replace("/r/", "/meta-webhook")
-    st.markdown(
-        "**Une seule fois, pour toutes vos Pages** (environ 20 minutes, puis validation éventuelle par Meta) :\n\n"
-        "1. **Comptes Instagram** : chaque compte doit être *professionnel*, relié à sa Page Facebook, avec l'option "
-        "*Autoriser l'accès aux messages* activée (Instagram › Paramètres › Messages et réponses aux stories › Outils connectés).\n"
-        "2. Sur **developers.facebook.com**, une app de type *Business* (ex. « Automatisations FLUGIA ») avec les produits "
-        "**Messenger** et **Instagram**.\n"
-        "3. Dans Supabase (*FLUGIA - Data Marketing* › Edge Functions › Secrets) : `META_APP_ID` et `META_APP_SECRET` "
-        "(app Meta › Paramètres › Général).\n"
-        f"4. Webhook de l'app : adresse `{hook}`, jeton de vérification `flugia-automatisations` ; abonnements Instagram "
-        "`comments`, `messages` et Page `feed`, `messages`, `messaging_postbacks`.\n"
-        "5. Connexion Facebook de l'app : ajoutez l'adresse de retour `" + hook.replace("meta-webhook", "meta-connect") + "` "
-        "(Facebook Login › Paramètres › URI de redirection OAuth valides).\n"
-        "6. Ci-dessus, **Se connecter avec Facebook** : les Pages choisies sont abonnées automatiquement.\n"
-        "7. App en mode **Live**. Pour écrire à des personnes sans rôle dans l'app, Meta demande un *accès avancé* (App Review) "
-        "pour `instagram_manage_messages` et `pages_messaging` : quelques jours à quelques semaines.")
-
-
 def meta_connect(user_token: str) -> dict:
     import requests
 
@@ -3416,28 +3395,50 @@ def page_dm_comptes():
                 sup="Une seule app Meta pour toutes les Pages", cta=(PG_DM, "Automatisations", ":material/bolt:"))
     data = load_dm(DB_URL, None)
     comptes = data.get("comptes") or []
-    section("Pages connectées", "Mettez une Page en pause pour arrêter toutes ses automatisations sans les supprimer.", icon="hub")
+    section("Comptes à utiliser", "Toutes les Pages auxquelles votre compte Facebook a accès sont listées. Cochez uniquement "
+            "celles sur lesquelles les automatisations doivent tourner : les autres sont ignorées.", icon="hub")
     if not comptes:
-        empty("Aucune Page connectée pour l'instant.")
-    for c in comptes:
-        with st.container(border=True, key=f"dm_cpt_{c['id']}"):
-            h, b = st.columns([4, 1.2], vertical_alignment="center")
-            ok = (c.get("statut") or "") == "ok"
-            ig = f"Instagram @{c['ig_username']}" if c.get("ig_username") else "Pas de compte Instagram professionnel relié"
-            h.markdown(f"{net_chip('facebook')}{net_chip('instagram') if c.get('ig_id') else ''}"
-                       f"<div style='font-weight:700;font-size:1.0625rem;margin:2px 0'>{esc(c['nom'] or c['id'])}</div>"
-                       f"<span class='fl-muted'>{esc(ig)} · connectée le {esc(str(c.get('connecte_le') or '')[:10])}"
-                       f"{'' if ok else ' · ⚠️ ' + esc(c.get('statut') or '')}</span>", unsafe_allow_html=True)
-            on = int(c.get("actif") or 0)
-            if b.button("Mettre en pause" if on else "Réactiver", key=f"dm_cpt_t_{c['id']}", width="stretch",
-                        icon=":material/pause:" if on else ":material/play_arrow:"):
-                if dm_write(lambda db, i=c["id"], v=not on: dm.set_compte_active(db, i, v)):
+        empty("Aucune Page connectée pour l'instant. Cliquez sur « Se connecter avec Facebook » ci-dessous.")
+    else:
+        f1, f2 = st.columns([2, 1], vertical_alignment="bottom")
+        q = f1.text_input("Rechercher", placeholder="Nom de la Page ou du compte Instagram", key="dm_cpt_q", label_visibility="collapsed")
+        vue = f2.segmented_control("Afficher", ["Toutes", "Utilisées", "Non utilisées"], default="Toutes", key="dm_cpt_vue",
+                                   label_visibility="collapsed") or "Toutes"
+        qn = dm.normalize(q)
+        rows = [c for c in comptes if (not qn or qn in dm.normalize(f"{c.get('nom')} {c.get('ig_username') or ''}"))
+                and (vue == "Toutes" or (vue == "Utilisées") == bool(int(c.get("actif") or 0)))]
+        rows.sort(key=lambda c: (-int(c.get("actif") or 0), (c.get("nom") or "").lower()))
+        n_on = sum(1 for c in comptes if int(c.get("actif") or 0))
+        st.caption(f"{n_on} compte{'s' if n_on > 1 else ''} utilisé{'s' if n_on > 1 else ''} sur {len(comptes)} accessibles.")
+        df = pd.DataFrame([{"utiliser": bool(int(c.get("actif") or 0)), "page": (c.get("nom") or c["id"]).strip(),
+                            "instagram": f"@{c['ig_username']}" if c.get("ig_username") else "—",
+                            "etat": "OK" if (c.get("statut") or "") == "ok" else "À reconnecter", "id": c["id"]} for c in rows])
+        if not df.empty:
+            ed = st.data_editor(df, hide_index=True, width="stretch", key=f"dm_cpt_ed_{q}_{vue}", disabled=["page", "instagram", "etat", "id"],
+                                column_order=["utiliser", "page", "instagram", "etat"], column_config={
+                                    "utiliser": st.column_config.CheckboxColumn("Utiliser", width="small"),
+                                    "page": st.column_config.TextColumn("Page Facebook", width="large"),
+                                    "instagram": st.column_config.TextColumn("Compte Instagram"),
+                                    "etat": st.column_config.TextColumn("État", help="« À reconnecter » : Meta a refusé l'abonnement aux "
+                                                                        "notifications ; reconnectez-vous avec Facebook.")})
+            changes = {r["id"]: bool(r["utiliser"]) for _, r in ed.iterrows() if bool(r["utiliser"]) != bool(df.set_index("id").loc[r["id"], "utiliser"])}
+            c1, c2 = st.columns([1.3, 4], vertical_alignment="center")
+            if c1.button(f"Enregistrer ({len(changes)} changement{'s' if len(changes) > 1 else ''})", type="primary",
+                         icon=":material/save:", disabled=not changes, key="dm_cpt_save", width="stretch"):
+                def save(db):
+                    for i, v in changes.items():
+                        dm.set_compte_active(db, i, v)
+                if dm_write(save):
+                    st.toast("Sélection enregistrée", icon=":material/check:")
                     st.rerun()
-    section("Connecter des Pages", "Comme chez ManyChat : un clic, vous choisissez vos Pages et comptes Instagram dans la fenêtre "
-            "de Facebook, et elles sont prêtes. Pour un client, il suffit qu'il soit administrateur de sa Page.", icon="add_link")
+            if changes:
+                c2.caption("Modifications non enregistrées.")
+    section("Connecter des Pages", "Un clic : vous autorisez l'accès dans la fenêtre de Facebook, puis vous cochez ci-dessus les "
+            "comptes à utiliser. Les nouvelles Pages arrivent décochées. Pour un client, il suffit qu'il soit administrateur de sa Page.",
+            icon="add_link")
     qp = st.query_params
     if qp.get("connexion") == "ok":
-        st.success(f"{qp.get('pages', '0')} Page(s) connectée(s) ou mises à jour.", icon=":material/check_circle:")
+        st.success(f"{qp.get('pages', '0')} Page(s) accessibles. Cochez ci-dessus celles à utiliser.", icon=":material/check_circle:")
         if qp.get("manque"):
             st.warning("Autorisations non accordées : " + qp["manque"].replace(",", ", ") + ". Reconnectez-vous en les acceptant.",
                        icon=":material/warning:")
@@ -3473,8 +3474,6 @@ def page_dm_comptes():
                         if p_["statut"] != "ok":
                             st.warning(f"{p_['nom']} : {p_['statut']}", icon=":material/warning:")
                     load_dm.clear()
-    with st.expander("Mise en place de l'app Meta (une seule fois)", icon=":material/settings:", expanded=not app_id):
-        dm_setup_help()
 
 
 def automation_card(a: dict, stats: dict):
@@ -3540,7 +3539,10 @@ def automation_editor(a: dict | None):
             st.caption("LinkedIn n'autorise pas les messages automatiques : vous ajoutez les personnes dans « LinkedIn assisté », "
                        "le message et son lien suivi sont prêts, vous l'envoyez depuis LinkedIn.")
         reply = ""
-        if reseau != "linkedin":
+        if reseau == "facebook":
+            st.caption("Réponse publique sous le commentaire : pas encore disponible sur Facebook (autorisation Meta à obtenir). "
+                       "Le message privé est bien envoyé.")
+        if reseau == "instagram":
             reply = st.text_area("Réponse publique au commentaire (facultatif)", a["reponse_publique"] or "", height=90, key=f"dm_rep_{k}",
                                  help="Une variante par ligne, choisie au hasard (évite les réponses identiques, mal vues par l'algorithme).")
         st.markdown("**Message privé**")
@@ -3625,9 +3627,9 @@ def page_dm_automations():
         st.warning(f"Dernière erreur ({brand.day(str(errs[0]['le'])[:10])}) : {errs[0]['detail']}", icon=":material/error:")
     nc = sum(1 for c in data.get("comptes") or [] if int(c.get("actif") or 0))
     if not nc:
-        st.info("Aucune Page Facebook ni compte Instagram connecté : les automatisations Instagram et Facebook ne peuvent pas encore tourner.",
+        st.info("Aucun compte Facebook ou Instagram sélectionné : cochez les comptes à utiliser dans « Comptes connectés ».",
                 icon=":material/link_off:")
-    st.page_link(PG_DM_CPT, label=f"{nc} compte{'s' if nc > 1 else ''} connecté{'s' if nc > 1 else ''} · gérer" if nc else "Connecter des Pages",
+    st.page_link(PG_DM_CPT, label=f"{nc} compte{'s' if nc > 1 else ''} utilisé{'s' if nc > 1 else ''} · gérer" if nc else "Choisir les comptes",
                  icon=":material/hub:")
 
     ss["dm_comptes_cache"] = data.get("comptes") or []

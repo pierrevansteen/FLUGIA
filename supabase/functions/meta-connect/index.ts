@@ -20,7 +20,8 @@ const APP_SECRET = env("META_APP_SECRET");
 const CONFIG_ID = env("META_LOGIN_CONFIG_ID");
 const SELF = `${env("SUPABASE_URL")}/functions/v1/meta-connect`;
 const RETOURS = env("DM_RETOUR", "https://flugia-pilotage.streamlit.app/").split(",").map((s) => s.trim()).filter(Boolean);
-const SCOPES = ["pages_show_list", "pages_manage_metadata", "pages_read_engagement", "pages_messaging", "pages_manage_engagement",
+// Autorisations attendues (celles de la configuration « Connexion Pages DM » de l'app Meta).
+const SCOPES = ["pages_show_list", "pages_manage_metadata", "pages_read_engagement", "pages_messaging",
   "instagram_basic", "instagram_manage_comments", "instagram_manage_messages", "business_management"];
 const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json" } });
@@ -58,7 +59,7 @@ const back = (retour: string, params: Record<string, string>) => {
   return redirect(u.toString());
 };
 
-// Enregistre les Pages accessibles avec ce jeton utilisateur et les abonne aux webhooks.
+// Enregistre les Pages accessibles avec ce jeton utilisateur et les abonne aux webhooks (non utilisées par défaut).
 async function connect(userToken: string) {
   const long = await get("/oauth/access_token", { grant_type: "fb_exchange_token", client_id: APP_ID, client_secret: APP_SECRET, fb_exchange_token: userToken });
   const dbg = await get("/debug_token", { input_token: long.access_token, access_token: `${APP_ID}|${APP_SECRET}` });
@@ -73,10 +74,11 @@ async function connect(userToken: string) {
       if (!r.ok || j.error) statut = `abonnement refusé : ${j?.error?.message ?? r.status}`;
     } catch (e) { statut = `abonnement refusé : ${(e as Error).message}`; }
     const ig = p.instagram_business_account;
+    // Nouvelle Page : non utilisée tant qu'elle n'est pas cochée dans le Pilotage ; une Page déjà connue garde son choix.
     const { data: old } = await db.from("ui_dm_comptes").select("actif").eq("id", p.id).limit(1);
     await db.from("ui_dm_comptes").upsert({
       id: p.id, nom: p.name, page_id: p.id, ig_id: ig?.id ?? null, ig_username: ig?.username ?? null, page_token: p.access_token,
-      statut, actif: old?.[0]?.actif ?? 1, connecte_le: new Date().toISOString().slice(0, 19) + "+00:00",
+      statut, actif: old?.[0]?.actif ?? 0, connecte_le: new Date().toISOString().slice(0, 19) + "+00:00",
     });
     out.push({ id: p.id, nom: p.name, instagram: ig?.username ?? null, statut });
   }
