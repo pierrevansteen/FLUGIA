@@ -391,6 +391,13 @@ def update_contact(db, contact_id: str, **fields) -> None:
     db.commit()
 
 
+def delete_draft(db, contact_id: str) -> bool:
+    """Supprime un e-mail pré-rédigé (jamais un e-mail déjà envoyé, qui reste dans le suivi)."""
+    cur = db.execute("DELETE FROM ui_presse_contacts WHERE id = ? AND statut = 'brouillon'", (contact_id,))
+    db.commit()
+    return (getattr(cur, "rowcount", 1) or 0) > 0
+
+
 SMTP_KEYS = ("SMTP_USER", "SMTP_PASSWORD", "SMTP_HOST", "SMTP_PORT", "SMTP_FROM_NAME")
 
 
