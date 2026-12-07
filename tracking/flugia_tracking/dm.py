@@ -67,6 +67,8 @@ SCHEMA = [
         lien2_suivi INTEGER DEFAULT 1,
         message_abonnement TEXT,
         bouton_abonnement TEXT,
+        bouton_suivre TEXT,
+        message_non_abonne TEXT,
         actif INTEGER DEFAULT 1,
         cree_le TEXT,
         maj_le TEXT
@@ -121,6 +123,7 @@ SCHEMA = [
 ]
 # Colonnes ajoutées après la première version (bases déjà créées) : ajoutées si absentes.
 UPGRADES = [
+    ("ui_dm_automations", "bouton_suivre", "TEXT"), ("ui_dm_automations", "message_non_abonne", "TEXT"),
     ("ui_dm_comptes", "reseau", "TEXT DEFAULT 'meta'"), ("ui_dm_comptes", "org_urn", "TEXT"),
     ("ui_dm_comptes", "token_expire", "TEXT"), ("ui_dm_comptes", "refresh_token", "TEXT"),
     ("ui_dm_automations", "compte_id", "TEXT"),
@@ -139,12 +142,15 @@ DEFAULTS = {
     "lien2": "",
     "lien2_suivi": 1,
     "message_abonnement": "Hello {prenom} 👋 Merci pour ton commentaire ! Pour recevoir le lien, abonne-toi à notre compte "
-                          "puis appuie sur le bouton ci-dessous.",
-    "bouton_abonnement": "C'est fait, je suis abonné",
+                          "(bouton « S'abonner »), puis appuie sur « C'est fait ».",
+    "bouton_suivre": "S'abonner",
+    "bouton_abonnement": "C'est fait ✅",
+    "message_non_abonne": "Je ne vois pas encore ton abonnement 🙈 Abonne-toi avec le bouton ci-dessous, puis appuie à nouveau "
+                          "sur « C'est fait » pour recevoir le lien.",
     "actif": 1,
 }
 COLS = ["id", "nom", "reseau", "compte_id", "publication", "mots_cles", "exiger_abonnement", "reponse_publique", "message", "bouton", "lien",
-        "lien_suivi", "bouton2", "lien2", "lien2_suivi", "message_abonnement", "bouton_abonnement", "actif", "cree_le", "maj_le"]
+        "lien_suivi", "bouton2", "lien2", "lien2_suivi", "message_abonnement", "bouton_abonnement", "bouton_suivre", "message_non_abonne", "actif", "cree_le", "maj_le"]
 
 
 def _now() -> str:

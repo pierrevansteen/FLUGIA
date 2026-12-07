@@ -3451,9 +3451,16 @@ def phone_preview_html(a: dict, sample_name: str = "Sophie Dubois", sample_user:
         out += f'<div class="reply"><b>flugia</b> {esc(dm.render(reply, sample_name, sample_user))}</div>'
     out += '<div class="lbl">Message privé envoyé automatiquement</div>' if not li else '<div class="lbl">Message préparé, envoyé par vous</div>'
     if a.get("reseau") == "instagram" and int(a.get("exiger_abonnement") or 0):
-        out += (f'<div class="them">{esc(dm.render(a.get("message_abonnement") or "", sample_name, sample_user))}</div>'
-                f'<div class="qr"><span>{esc((a.get("bouton_abonnement") or "")[:20])}</span></div>'
-                f'<div class="lbl">Abonnement vérifié ✓</div>')
+        b_suivre = esc((a.get("bouton_suivre") or "S'abonner")[:20])
+        b_fait = esc((a.get("bouton_abonnement") or "C'est fait")[:20])
+        out += (f'<div class="lbl">Si la personne n\'est pas encore abonnée</div>'
+                f'<div class="them">{esc(dm.render(a.get("message_abonnement") or "", sample_name, sample_user))}</div>'
+                f'<div class="btn">{b_suivre}</div><div class="btn">{b_fait}</div>'
+                f'<div class="me" style="margin-top:8px">{b_fait}</div>'
+                f'<div class="lbl">Toujours pas abonnée : relance</div>'
+                f'<div class="them">{esc(dm.render(a.get("message_non_abonne") or "", sample_name, sample_user))}</div>'
+                f'<div class="btn">{b_suivre}</div><div class="btn">{b_fait}</div>'
+                f'<div class="lbl">Abonnement vérifié ✓ (ou déjà abonnée au commentaire) : message final</div>')
     msg = dm.render(a.get("message") or "", sample_name, sample_user)
     lks = dm.links(a)
     if li:
@@ -3689,12 +3696,24 @@ def automation_editor(a: dict | None):
             reply = st.text_area("Réponse publique au commentaire (facultatif)", a["reponse_publique"] or "", height=90, key=f"dm_rep_{k}",
                                  help="Une variante par ligne, choisie au hasard (évite les réponses identiques, mal vues par l'algorithme).")
         st.markdown("**Message privé**")
-        msg_ab = a["message_abonnement"]
-        btn_ab = a["bouton_abonnement"]
+        msg_ab, btn_ab = a["message_abonnement"], a["bouton_abonnement"]
+        btn_suivre, msg_non = a["bouton_suivre"], a["message_non_abonne"]
         if follow:
-            msg_ab = st.text_area("1er message : demande d'abonnement", a["message_abonnement"], height=90, key=f"dm_mab_{k}")
-            btn_ab = st.text_input("Bouton « c'est fait »", a["bouton_abonnement"], max_chars=20, key=f"dm_bab_{k}")
-        msg = st.text_area("Message avec le lien" if not follow else "2e message : le lien (après vérification)", a["message"], height=90,
+            st.caption("Si la personne suit déjà le compte au moment du commentaire, elle reçoit directement le message final. "
+                       "Sinon, elle reçoit la demande d'abonnement avec deux boutons : l'un ouvre votre profil Instagram, l'autre "
+                       "confirme. L'abonnement est alors vérifié avant d'envoyer le message final.")
+            with st.container(border=True, key=f"dm_follow_{k}"):
+                msg_ab = st.text_area("Message si la personne n'est pas abonnée", a["message_abonnement"] or dm.DEFAULTS["message_abonnement"],
+                                      height=90, key=f"dm_mab_{k}")
+                b1_, b2_ = st.columns(2)
+                btn_suivre = b1_.text_input("Bouton qui ouvre votre profil", (a["bouton_suivre"] or "S'abonner")[:20], max_chars=20,
+                                            key=f"dm_bsu_{k}")
+                btn_ab = b2_.text_input("Bouton « c'est fait »", (a["bouton_abonnement"] or "C'est fait ✅")[:20], max_chars=20,
+                                        key=f"dm_bab_{k}")
+                msg_non = st.text_area("Relance si, après « c'est fait », elle n'est toujours pas abonnée",
+                                       a["message_non_abonne"] or dm.DEFAULTS["message_non_abonne"],
+                                       height=80, key=f"dm_mna_{k}", help="Envoyée avec les deux mêmes boutons.")
+        msg = st.text_area("Message avec le lien" if not follow else "Message final : le lien (abonnement vérifié)", a["message"], height=90,
                            key=f"dm_msg_{k}", help="Variables : {prenom} et {username}.")
         st.markdown("**Liens** <span class='fl-muted'>· 2 au maximum</span>", unsafe_allow_html=True)
 
@@ -3717,7 +3736,8 @@ def automation_editor(a: dict | None):
         btn2, lien2, suivi2 = link_fields(2, "bouton2", "lien2", "lien2_suivi") if two else ("", "", True)
         actif = st.toggle("Active", bool(int(a["actif"] or 0)), key=f"dm_act_{k}")
     draft = {**a, "nom": nom, "reseau": reseau, "compte_id": compte_id, "mots_cles": mots, "publication": pub, "exiger_abonnement": int(follow),
-             "reponse_publique": reply, "message_abonnement": msg_ab, "bouton_abonnement": btn_ab, "message": msg, "bouton": btn,
+             "reponse_publique": reply, "message_abonnement": msg_ab, "bouton_abonnement": btn_ab, "bouton_suivre": btn_suivre,
+             "message_non_abonne": msg_non, "message": msg, "bouton": btn,
              "lien": lien, "lien_suivi": int(suivi1), "bouton2": btn2 if two else "", "lien2": lien2 if two else "",
              "lien2_suivi": int(suivi2), "actif": int(actif)}
     with right:
