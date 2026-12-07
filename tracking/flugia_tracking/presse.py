@@ -76,7 +76,9 @@ CRITERES = {
     "potentiel_debat": ("Potentiel de débat", "Le sujet divise-t-il ? Peut-on y défendre une position tranchée qui fera réagir ?"),
     "legitimite": ("Légitimité de FLUGIA", "Le CEO d'une entreprise belge de collaborateurs IA pour PME est-il crédible pour en parler ?"),
 }
-STATUTS = {"nouveau": "Nouveau", "selectionne": "Sélectionné", "ecarte": "Écarté", "position": "Position choisie", "communique": "Communiqué rédigé"}
+STATUTS = {"nouveau": "Nouveau", "selectionne": "Sélectionné", "ecarte": "Écarté", "position": "Position choisie", "communique": "Communiqué rédigé",
+           "envoye": "Envoyé", "archive": "Archivé"}
+CLOS = ("envoye", "archive")  # communiqués terminés : retirés des listes de travail, restaurables
 LANGUES = {"fr": "Français", "nl": "Néerlandais", "en": "Anglais"}
 
 # Valeurs par défaut ; le nom du porte-parole et le contact presse se saisissent dans Paramétrages.
@@ -1236,7 +1238,7 @@ def _decode(r: dict) -> dict:
 def load_subjects(db, days: int = 21) -> list[dict]:
     try:
         since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-        rows = db.query("SELECT * FROM ui_presse_sujets WHERE maj_le >= ? OR statut IN ('selectionne', 'position', 'communique') "
+        rows = db.query("SELECT * FROM ui_presse_sujets WHERE maj_le >= ? OR statut IN ('selectionne', 'position', 'communique', 'envoye', 'archive') "
                         "ORDER BY score DESC", (since,))
     except Exception:  # noqa: BLE001  (table pas encore créée)
         return []

@@ -112,3 +112,15 @@ def test_smtp_send_with_attachment():
     assert att[0].get_content() == b"%PDF-1.4 test"
     with pytest.raises(ValueError):
         jr.send_email(cfg, "pas-une-adresse", "o", "m", smtp_factory=lambda c: FakeSMTP())
+
+
+def test_delete_draft_only_removes_unsent(tmp_path):
+    from flugia_tracking import journalistes as jr
+    from flugia_tracking.db import DB
+    db = DB(f"sqlite:///{tmp_path / 'd.db'}")
+    jr.init(db)
+    db.execute("INSERT INTO ui_presse_contacts (id, journaliste_id, sujet_id, langue, objet, message, statut, cree_le, maj_le) "
+               "VALUES ('a', 'j1', 's1', 'fr', 'o', 'm', 'brouillon', 'x', 'x'), ('b', 'j2', 's1', 'fr', 'o', 'm', 'envoye', 'x', 'x')")
+    db.commit()
+    assert jr.delete_draft(db, "a") and not jr.delete_draft(db, "b")
+    assert [r["id"] for r in db.query("SELECT id FROM ui_presse_contacts")] == ["b"]

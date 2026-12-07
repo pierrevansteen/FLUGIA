@@ -2154,12 +2154,12 @@ def presse_steps(subs: list[dict], contacts: list[dict] | None = None) -> list[t
     """Étapes du parcours Relations presse : (page, numéro, nom, nombre en attente, libellé du nombre)."""
     cps = lambda s: s.get("communiques") or {}  # noqa: E731
     langs = lambda s: [l for l in cps(s) if l in ("fr", "nl", "en")]  # noqa: E731
+    a_publier = sum(1 for s in subs for l in langs(s) if cps(s)[l].get("valide_le") and not li_closed(s, l))
+    subs = [s for s in subs if s["statut"] not in _pr().CLOS]
     a_trier = sum(1 for s in subs if s["statut"] == "nouveau")
     a_choisir = sum(1 for s in subs if s["statut"] == "selectionne")
     a_rediger = sum(1 for s in subs if s["statut"] == "position" or
                     (s["statut"] == "communique" and not any(cps(s)[l].get("valide_le") for l in langs(s))))
-    a_publier = sum(1 for s in subs for l in langs(s) if cps(s)[l].get("valide_le")
-                    and not ((cps(s).get("linkedin") or {}).get(l) or {}).get("publie_le"))
     sent = {(c["sujet_id"], c["langue"]) for c in contacts or [] if c["statut"] != "brouillon"}
     a_envoyer = sum(1 for s in subs for l in langs(s) if cps(s)[l].get("valide_le") and (s["id"], l) not in sent)
     return [(PG_PR_SUJETS, 1, "Sujets", a_trier, "à trier"), (PG_PR_POSITIONS, 2, "Positions", a_choisir, "à choisir"),
@@ -2301,7 +2301,7 @@ def page_presse_sujets():
                 sources_expander(arts, s["id"])
 
 
-STATUS_ALL = ("nouveau", "selectionne", "ecarte", "position", "communique")
+STATUS_ALL = ("nouveau", "selectionne", "ecarte", "position", "communique", "envoye", "archive")
 
 
 def _pr():
@@ -2416,12 +2416,40 @@ def cp_checks(cp: dict, p: dict) -> list[tuple[bool, str]]:
     ]
 
 
+def closed_communiques(closed: list[dict]):
+    """Communiqués envoyés ou archivés : hors des listes de travail, restaurables."""
+    if not closed:
+        return
+    with st.expander(f"Communiqués envoyés ou archivés ({len(closed)})", icon=":material/inventory_2:"):
+        for c in sorted(closed, key=lambda x: x.get("decide_le") or "", reverse=True):
+            when = pd.to_datetime(c["decide_le"], utc=True).tz_convert("Europe/Brussels") if c.get("decide_le") else None
+            a, b = st.columns([5, 1.2], vertical_alignment="center")
+            a.markdown(f"**{esc(c['titre'])}**  \n<span style='color:var(--fl-muted,#6b7280)'>{_pr().STATUTS.get(c['statut'], c['statut'])}"
+                       + (f" le {esc(brand.day(when.date(), True))}" if when is not None else "") + "</span>", unsafe_allow_html=True)
+            if b.button("Restaurer", key=f"cp_restore_{c['id']}", icon=":material/unarchive:", type="secondary", width="stretch"):
+                back = "communique" if c.get("communiques") else ("position" if c.get("position_choisie") is not None else "selectionne")
+                if presse_write(lambda db, c=c, back=back: _pr().update_subject(db, c["id"], viewer(), statut=back)):
+                    st.session_state["cp_flash"] = f"« {c['titre']} » restauré."
+                    st.rerun()
+
+
+def delete_draft_button(col, c: dict, j: dict):
+    """Supprime l'e-mail pré-rédigé : le journaliste repasse dans les recommandations."""
+    if col.button("Supprimer", key=f"jr_del_{c['id']}", icon=":material/delete:", type="tertiary", width="stretch",
+                  help="Supprime cet e-mail pré-rédigé (le journaliste reste dans le fichier presse)."):
+        if presse_write(lambda db: _jr().delete_draft(db, c["id"])):
+            st.session_state["jr_flash"] = f"E-mail pour {j.get('nom')} supprimé."
+            st.rerun()
+
+
 def page_presse_communiques():
     data = load_presse(DB_URL)
     presse_header("Communiqués de presse", "Rédaction automatique d'un communiqué d'une page A4, à relire, ajuster et envoyer aux rédactions.",
                   data, 3)
-    ready = [s for s in data["sujets"] if s.get("position_choisie") is not None and s.get("positions")]
+    closed = [s for s in data["sujets"] if s["statut"] in _pr().CLOS]
+    ready = [s for s in data["sujets"] if s.get("position_choisie") is not None and s.get("positions") and s["statut"] not in _pr().CLOS]
     if not ready:
+        closed_communiques(closed)
         empty("Aucun sujet avec une position choisie. Choisissez d'abord une position dans « Prises de position ».")
         st.page_link(PG_PR_POSITIONS, label="Aller aux prises de position", icon=":material/arrow_forward:")
         return
@@ -2441,6 +2469,8 @@ def page_presse_communiques():
                           help="Désactivé (recommandé) : vous parlez en votre nom d'expert, FLUGIA n'apparaît que dans votre fonction et le bas "
                                "de page présente votre parcours. Activé : une ou deux phrases sobres sur l'approche de FLUGIA en fin de texte, "
                                "et « À propos de FLUGIA » en bas de page.")
+    if st.session_state.get("cp_flash"):
+        st.toast(st.session_state.pop("cp_flash"), icon=":material/check_circle:")
     pos = s["positions"][s["position_choisie"]]
     arts = data["articles"].get(s["id"], [])
     if go:
@@ -2454,7 +2484,14 @@ def page_presse_communiques():
             st.rerun()
     st.markdown(f'<div class="fl-focus">Position défendue : <b>{esc(pos.get("etiquette", ""))}</b> — {esc(pos.get("these", ""))}</div>',
                 unsafe_allow_html=True)
+    _sp, arch = st.columns([4.6, 1.4])
+    if arch.button("Archiver ce communiqué", key=f"cp_arch_{sid}", icon=":material/archive:", type="tertiary", width="stretch",
+                   help="Le retire des listes sans le supprimer (toutes langues). Restaurable en bas de page."):
+        if presse_write(lambda db: _pr().update_subject(db, s["id"], viewer(), statut="archive")):
+            st.session_state["cp_flash"] = f"« {s['titre']} » archivé."
+            st.rerun()
     if not exists:
+        closed_communiques(closed)
         empty("Choisissez la langue puis cliquez sur « Rédiger le communiqué ». Comptez une trentaine de secondes."
               if key else "Ajoutez ANTHROPIC_API_KEY aux secrets de l'application pour rédiger les communiqués.")
         return
@@ -2470,6 +2507,11 @@ def page_presse_communiques():
             with v2:
                 st.page_link(PG_PR_J, label="Envoyer aux journalistes", icon=":material/contact_mail:", width="stretch")
                 st.page_link(PG_PR_LI, label="Créer le post LinkedIn", icon=":material/share:", width="stretch")
+                if st.button("Marquer comme envoyé", key=f"cp_done_{sid}", icon=":material/done_all:", type="secondary", width="stretch",
+                             help="Le communiqué est terminé : il quitte les listes (Communiqués, Journalistes, LinkedIn). Restaurable en bas de page."):
+                    if presse_write(lambda db: _pr().update_subject(db, s["id"], viewer(), statut="envoye")):
+                        st.session_state["cp_flash"] = f"« {s['titre']} » marqué comme envoyé."
+                        st.rerun()
                 if st.button("Retirer la validation", key=f"cp_unval_{sid}_{lang}", type="tertiary", width="stretch"):
                     if presse_write(lambda db: _pr().update_subject(db, s["id"], viewer(), communiques={**cps, lang: {**cp, "valide_le": None}})):
                         st.rerun()
@@ -2516,8 +2558,11 @@ def page_presse_communiques():
                 st.toast("Communiqué mis à jour.", icon=":material/check_circle:")
                 st.rerun()
     sources_expander(arts, f"cp_{s['id']}")
+    closed_communiques(closed)
 
 # ---------- page : journalistes (fichier presse et envoi)
+
+
 def _jr():
     from flugia_tracking import journalistes as jr
 
@@ -2670,7 +2715,8 @@ def page_presse_journalistes():
     # ----- 1. envoyer un communiqué validé
     with tab_send:
         ready = [(s, lang) for s in data["sujets"] for lang, cp in (s.get("communiques") or {}).items()
-                 if lang in _pr().LANGUES and isinstance(cp, dict) and cp.get("valide_le") and not cp.get("traduit_de")]
+                 if lang in _pr().LANGUES and isinstance(cp, dict) and cp.get("valide_le") and not cp.get("traduit_de")
+                 and s["statut"] not in _pr().CLOS]
         if not ready:
             empty("Aucun communiqué validé. Validez d'abord un communiqué dans « Communiqués » : vous choisirez ensuite ici à qui l'envoyer.")
         elif not journalists:
@@ -2796,7 +2842,7 @@ def page_presse_journalistes():
                                 jr.save_journalist(db, {**j, "email": email})
 
                         if smtp:
-                            a1, a2, a3 = st.columns([1.6, 1, 1.1], vertical_alignment="center")
+                            a1, a2, a3, a4 = st.columns([1.6, 1, 1.1, 0.9], vertical_alignment="center")
                             fname = _pr().export_name(cp_c, "pdf")
                             if a1.button("Envoyer avec le PDF", key=f"jr_send_{c['id']}", icon=":material/send:", type="primary",
                                          width="stretch", disabled=not email, help=f"Envoyé depuis {smtp['user']} avec « {fname} » en pièce jointe."):
@@ -2822,12 +2868,13 @@ def page_presse_journalistes():
                                     st.rerun()
                             a3.link_button("Ouvrir dans Gmail", jr.gmail_url(email, subj, body), icon=":material/mail:", width="stretch",
                                            help="Sans pièce jointe : Gmail ne permet pas de joindre un fichier depuis un lien.")
+                            delete_draft_button(a4, c, j)
                         else:
                             st.info("Pour envoyer l'e-mail avec le PDF en pièce jointe directement d'ici, configurez l'envoi dans "
                                     "Paramétrages › Relations presse (une seule fois). En attendant, ouvrez l'e-mail dans Gmail et "
                                     "joignez le PDF téléchargé ci-dessus : Gmail ne permet pas de le joindre automatiquement.",
                                     icon=":material/info:")
-                            a1, a2, a3, a4 = st.columns([1.2, 1.2, 1, 1], vertical_alignment="center")
+                            a1, a2, a3, a4, a5 = st.columns([1.2, 1.2, 1, 1, 0.9], vertical_alignment="center")
                             a1.link_button("Ouvrir dans Gmail", jr.gmail_url(email, subj, body), icon=":material/mail:", width="stretch")
                             a2.link_button("Autre messagerie", jr.mailto_url(email, subj, body), icon=":material/forward_to_inbox:", width="stretch")
                             if a3.button("Enregistrer", key=f"jr_save_{c['id']}", type="secondary", width="stretch"):
@@ -2837,6 +2884,7 @@ def page_presse_journalistes():
                             if a4.button("Envoyé", key=f"jr_sent_{c['id']}", icon=":material/check:", type="primary", width="stretch"):
                                 if presse_write(lambda db: save_fields(db, statut="envoye")):
                                     st.rerun()
+                            delete_draft_button(a5, c, j)
 
     # ----- 2. fichier presse
     with tab_file:
@@ -3038,16 +3086,50 @@ def page_presse_x():
                      "lien": st.column_config.LinkColumn("Voir", display_text="Ouvrir")})
 
 
+def li_closed(s: dict, lang: str) -> bool:
+    """Post LinkedIn publié ou archivé : hors de la liste de travail."""
+    li = ((s.get("communiques") or {}).get("linkedin") or {}).get(lang) or {}
+    return bool(li.get("publie_le") or li.get("archive_le"))
+
+
+def closed_linkedin(closed: list[tuple]):
+    """Posts LinkedIn publiés ou archivés, restaurables."""
+    if not closed:
+        return
+    with st.expander(f"Posts publiés ou archivés ({len(closed)})", icon=":material/inventory_2:"):
+        for s, lang in closed:
+            cps = s["communiques"]
+            lis = cps.get("linkedin") or {}
+            li = lis.get(lang) or {}
+            stamp = li.get("publie_le") or li.get("archive_le")
+            when = pd.to_datetime(stamp, utc=True).tz_convert("Europe/Brussels")
+            a, b = st.columns([5, 1.2], vertical_alignment="center")
+            a.markdown(f"**{esc(s['titre'])}** ({_pr().LANGUES[lang]})  \n<span style='color:var(--fl-muted,#6b7280)'>"
+                       f"{'Publié' if li.get('publie_le') else 'Archivé'} le {esc(brand.day(when.date(), True))}</span>", unsafe_allow_html=True)
+            if b.button("Restaurer", key=f"li_restore_{s['id']}_{lang}", icon=":material/unarchive:", type="secondary", width="stretch"):
+                back = {k: v for k, v in li.items() if k not in ("publie_le", "archive_le")}
+                if presse_write(lambda db, s=s, cps=cps, lis=lis, lang=lang, back=back: _pr().update_subject(
+                        db, s["id"], viewer(), communiques={**cps, "linkedin": {**lis, lang: back}})):
+                    st.session_state["li_flash"] = "Post restauré."
+                    st.rerun()
+
+
 def page_presse_linkedin():
     data = load_presse(DB_URL)
     presse_header("Post LinkedIn", "À partir du communiqué validé, un post personnel qui respecte les codes de LinkedIn, prêt à publier.",
                   data, 5)
     p = data["params"]
-    ready = [(s, lang) for s in data["sujets"] for lang, cp in (s.get("communiques") or {}).items()
+    valid = [(s, lang) for s in data["sujets"] for lang, cp in (s.get("communiques") or {}).items()
              if lang in _pr().LANGUES and isinstance(cp, dict) and cp.get("valide_le")]
+    ready = [(s, lang) for s, lang in valid if not li_closed(s, lang)]
+    closed = [(s, lang) for s, lang in valid if li_closed(s, lang)]
+    if st.session_state.get("li_flash"):
+        st.toast(st.session_state.pop("li_flash"), icon=":material/check_circle:")
     if not ready:
-        empty("Aucun communiqué validé. Validez d'abord un communiqué dans « Communiqués » : le post LinkedIn en découle.")
+        empty("Aucun post LinkedIn à préparer : validez un communiqué dans « Communiqués », le post en découle."
+              if not closed else "Tous les posts sont publiés ou archivés.")
         st.page_link(PG_PR_CP, label="Aller aux communiqués", icon=":material/arrow_forward:")
+        closed_linkedin(closed)
         return
     ready.sort(key=lambda x: (x[0]["communiques"][x[1]].get("valide_le") or ""), reverse=True)
     opts = [f"{s['id']}|{lang}" for s, lang in ready]
@@ -3076,6 +3158,7 @@ def page_presse_linkedin():
         if new and presse_write(lambda db: _pr().update_subject(db, sid, viewer(), communiques={**cps, "linkedin": {**lis, lang: new}})):
             st.rerun()
     if not li:
+        closed_linkedin(closed)
         empty("Cliquez sur « Créer le post LinkedIn » : accroche, texte, question finale, hashtags, premier commentaire et idée de visuel."
               if key else "Ajoutez ANTHROPIC_API_KEY aux secrets de l'application pour créer le post.")
         return
@@ -3097,11 +3180,22 @@ def page_presse_linkedin():
                 icon="send")
         b1, b2 = st.columns(2)
         b1.link_button("Ouvrir LinkedIn (texte prérempli)", _pr().li_share_url(text), icon=":material/open_in_new:", width="stretch")
-        if li.get("publie_le"):
-            when = pd.to_datetime(li["publie_le"], utc=True).tz_convert("Europe/Brussels")
-            b2.markdown(f'<div class="fl-valid ok"><b>✓ Publié</b> le {esc(brand.day(when.date(), True))}</div>', unsafe_allow_html=True)
-        elif b2.button("Marquer comme publié", icon=":material/check_circle:", type="secondary", width="stretch", key=f"li_pub_{sid}_{lang}"):
+        if b2.button("Marquer comme publié", icon=":material/check_circle:", type="secondary", width="stretch", key=f"li_pub_{sid}_{lang}",
+                     help="Le post quitte la liste (restaurable en bas de page)."):
             if save(publie_le=_pr().now_iso(), texte=text):
+                st.session_state["li_flash"] = "Post marqué comme publié."
+                st.rerun()
+        b3, b4 = st.columns(2)
+        if b3.button("Archiver le post", icon=":material/archive:", type="tertiary", width="stretch", key=f"li_arch_{sid}_{lang}",
+                     help="Le retire de la liste sans le supprimer (restaurable en bas de page)."):
+            if save(archive_le=_pr().now_iso(), texte=text):
+                st.session_state["li_flash"] = "Post archivé."
+                st.rerun()
+        if b4.button("Supprimer le post", icon=":material/delete:", type="tertiary", width="stretch", key=f"li_del_{sid}_{lang}",
+                     help="Supprime ce post pré-rédigé. Le communiqué reste : vous pourrez recréer un post."):
+            rest = {k: v for k, v in lis.items() if k != lang}
+            if presse_write(lambda db: _pr().update_subject(db, sid, viewer(), communiques={**cps, "linkedin": rest})):
+                st.session_state["li_flash"] = "Post supprimé."
                 st.rerun()
         st.caption("Texte à copier (icône en haut à droite du bloc) :")
         st.code(text, language=None, wrap_lines=True)
@@ -3140,6 +3234,7 @@ def page_presse_linkedin():
                 st.toast("Post enregistré.", icon=":material/check_circle:")
                 st.rerun()
 
+    closed_linkedin(closed)
 
 @st.cache_data(show_spinner=False, max_entries=20)
 def pdf_bytes(cp_json: str, p_json: str) -> bytes | None:

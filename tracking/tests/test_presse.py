@@ -197,3 +197,12 @@ def test_cp_rules_opinion_and_two_sources_max():
     ok = {**cp, "paragraphes": ["D'après l'OCDE, 40 % des PME."],
           "sources_citees": [{"source": "Reuters", "role": "actualite"}, {"source": "OCDE", "role": "chiffre"}]}
     assert presse.cp_sources(ok) == 2
+
+
+def test_closed_subjects_stay_loadable(tmp_path):
+    from flugia_tracking.db import DB
+    db = DB(f"sqlite:///{tmp_path / 's.db'}")
+    presse.init(db)
+    db.execute("INSERT INTO ui_presse_sujets (id, cree_le, maj_le, titre, statut) VALUES ('s1', '2020-01-01', '2020-01-01', 'Vieux', 'archive')")
+    db.commit()
+    assert [s["statut"] for s in presse.load_subjects(db)] == ["archive"] and "archive" in presse.CLOS
