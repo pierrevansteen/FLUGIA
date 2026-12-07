@@ -185,3 +185,15 @@ def test_translate_and_fit_page():
     fake = FakeClient(dict(presse.DEMO_CP))
     out = presse._fit_page(fake, "s", long_cp, p)
     assert presse.word_count(out, p) <= presse.MAX_MOTS and len(fake.calls) == 1
+
+
+def test_cp_rules_opinion_and_two_sources_max():
+    rules = presse.CP_RULES
+    assert "DEUX AU MAXIMUM" in rules and "PRISE DE POSITION" in rules
+    assert "sources_citees" in presse.CP_TOOL["input_schema"]["required"]
+    cp = {"chapo": "Selon Reuters, X. Pour Jean, c'est une erreur.", "citation": "",
+          "paragraphes": ["D'après l'OCDE, 40 % des PME.", "Selon Le Soir, Y. Selon Les Echos, Z."]}
+    assert presse.cp_sources(cp) == 4
+    ok = {**cp, "paragraphes": ["D'après l'OCDE, 40 % des PME."],
+          "sources_citees": [{"source": "Reuters", "role": "actualite"}, {"source": "OCDE", "role": "chiffre"}]}
+    assert presse.cp_sources(ok) == 2

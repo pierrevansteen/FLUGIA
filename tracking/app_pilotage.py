@@ -2401,11 +2401,13 @@ def cp_checks(cp: dict, p: dict) -> list[tuple[bool, str]]:
         (wc <= pr.MAX_MOTS, f"Une page A4 : {wc} mots sur {pr.MAX_MOTS} maximum (après le titre, sans le footer)"),
         (title_w <= 14 and not (cp.get("titre") or "").rstrip().endswith(("!", "?")), f"Titre informatif de {title_w} mots (14 maximum), sans « ! » ni « ? »"),
         (35 <= chapo_w <= 80, f"Chapô de {chapo_w} mots (50 à 70 conseillés) avec qui, quoi, quand, où, pourquoi"),
-        (len(cp.get("paragraphes") or []) in (2, 3), f"Corps en pyramide inversée : {len(cp.get('paragraphes') or [])} paragraphes"),
+        (len(cp.get("paragraphes") or []) in (2, 3), f"Corps qui développe l'avis du porte-parole : {len(cp.get('paragraphes') or [])} paragraphes"),
         (bool(cp.get("citation")), "Une citation du porte-parole qui porte la position"),
         ((pr.flugia_mentions(cp) <= 1) if not cp.get("flugia") else (pr.flugia_mentions(cp) <= 3),
          f"FLUGIA citée {pr.flugia_mentions(cp)} fois dans le texte" + (" (1 maximum : présentation du porte-parole)" if not cp.get("flugia")
                                                                          else " (mise en avant activée : rester sobre)")),
+        (pr.cp_sources(cp) <= 2, f"{pr.cp_sources(cp)} source(s) nommée(s) (2 maximum : une pour l'actualité, une pour le chiffre "
+                                 "qui valide la position) : le texte défend un avis, il n'énumère pas qui a dit quoi"),
         (not pr.cp_unsourced(cp), "Chaque étude, article ou expert cité a sa source nommée" if not pr.cp_unsourced(cp) else
          f"Source manquante : {len(pr.cp_unsourced(cp))} référence(s) vague(s) — « {pr.cp_unsourced(cp)[0][:90]}… »"),
         (not p["presse.porte_parole"].startswith("["), "Nom du porte-parole renseigné (Paramétrages › Relations presse)"),
