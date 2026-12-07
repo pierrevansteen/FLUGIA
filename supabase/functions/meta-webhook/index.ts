@@ -4,8 +4,9 @@
 // 2. Si une automatisation active correspond (publication + mot-clé), on répond en public (facultatif) puis on envoie
 //    une réponse privée au commentaire (DM) :
 //      - sans condition : le message et le lien suivi ;
-//      - « abonnement exigé » (Instagram) : un message qui demande de s'abonner, avec un bouton. Quand la personne
-//        appuie (ou répond), on vérifie is_user_follow_business et on envoie le lien seulement si elle est abonnée.
+//      - « abonnement exigé » (Instagram) : si la personne suit déjà le compte, le message final part tout de suite ;
+//        sinon, un message avec deux boutons (« S'abonner » ouvre le profil, « C'est fait » confirme). À la confirmation,
+//        on vérifie is_user_follow_business : abonnée → message final ; pas encore → relance avec les mêmes boutons.
 // 3. Tout est enregistré dans les tables ui_dm_* lues par le Pilotage (rapport).
 //
 // Plusieurs Pages : chaque Page Facebook (et son compte Instagram) est connectée depuis le Pilotage
@@ -23,8 +24,8 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 const env = (k: string, d = "") => Deno.env.get(k) ?? d;
 const GRAPH = `https://graph.facebook.com/${env("GRAPH_VERSION", "v23.0")}`;
 const VERIFY = env("META_VERIFY_TOKEN", "flugia-automatisations");
-type Acct = { id: string; page_id: string; ig_id: string; token: string };
-const FALLBACK: Acct = { id: "", page_id: env("META_PAGE_ID"), ig_id: env("META_IG_ID"), token: env("META_PAGE_TOKEN") };
+type Acct = { id: string; page_id: string; ig_id: string; ig_username: string; token: string };
+const FALLBACK: Acct = { id: "", page_id: env("META_PAGE_ID"), ig_id: env("META_IG_ID"), ig_username: env("META_IG_USERNAME"), token: env("META_PAGE_TOKEN") };
 let ACCT: Acct = FALLBACK; // compte de l'événement en cours de traitement
 const LINK_BASE = `${env("SUPABASE_URL")}/functions/v1/r/`;
 const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
@@ -96,14 +97,35 @@ async function sendLinks(recipient: Record<string, string>, text: string, btns: 
     await send(recipient, { text: `${text}\n\n${btns.map((b) => (btns.length > 1 ? `${b.title} : ` : "") + b.url).join("\n")}` });
   }
 }
-// Demande d'abonnement avec bouton de réponse rapide ; repli : « réponds OK quand c'est fait ».
-async function sendFollowAsk(recipient: Record<string, string>, text: string, button: string, autoId: string) {
+// Demande d'abonnement : bouton « S'abonner » (ouvre le profil Instagram) + bouton « C'est fait » (confirmation).
+// Replis : réponse rapide avec le lien du profil dans le texte, puis texte simple (« réponds OK »).
+async function sendFollowAsk(recipient: Record<string, string>, text: string, a: Auto) {
+  const profile = ACCT.ig_username ? `https://www.instagram.com/${ACCT.ig_username}/` : "https://www.instagram.com/";
+  const done = (a.bouton_abonnement || "C'est fait").slice(0, 20);
+  const follow = (a.bouton_suivre || "S'abonner").slice(0, 20);
   try {
-    await send(recipient, { text, quick_replies: [{ content_type: "text", title: (button || "C'est fait").slice(0, 20), payload: `FOLLOW:${autoId}` }] });
+    await send(recipient, { attachment: { type: "template", payload: { template_type: "button", text: text.slice(0, 640), buttons: [
+      { type: "web_url", url: profile, title: follow },
+      { type: "postback", title: done, payload: `FOLLOW:${a.id}` },
+    ] } } });
   } catch (_e) {
-    await send(recipient, { text: `${text}\n\nRéponds « OK » à ce message quand c'est fait.` });
+    try {
+      await send(recipient, { text: `${text}\n\n👉 ${profile}`, quick_replies: [{ content_type: "text", title: done, payload: `FOLLOW:${a.id}` }] });
+    } catch (_e2) {
+      await send(recipient, { text: `${text}\n\n👉 ${profile}\nRéponds « OK » à ce message quand c'est fait.` });
+    }
   }
 }
+// Abonnement au compte (null si Meta ne permet pas encore de le savoir, par ex. avant tout échange en message privé).
+async function isFollower(userId: string): Promise<{ follows: boolean | null; name?: string; username?: string }> {
+  try {
+    const p = await graph("GET", `/${userId}?fields=is_user_follow_business,username,name`);
+    return { follows: typeof p.is_user_follow_business === "boolean" ? p.is_user_follow_business : null, name: p.name, username: p.username };
+  } catch (_e) {
+    return { follows: null };
+  }
+}
+const NON_ABONNE = "Je ne vois pas encore ton abonnement 🙈 Abonne-toi avec le bouton ci-dessous, puis appuie à nouveau sur « C'est fait » pour recevoir le lien.";
 
 // ------------------------------------------------------------ base
 async function log(type: string, autoId: string | null, contactId: string | null, detail = "") {
@@ -156,11 +178,13 @@ async function onComment(c: Comment) {
         } catch (e) { await log("erreur", a.id, cid, `réponse publique : ${(e as Error).message}`); }
       }
       const to = { comment_id: c.commentId };
-      if (a.reseau === "instagram" && Number(a.exiger_abonnement) === 1) {
-        await sendFollowAsk(to, render(a.message_abonnement, c.nom, c.username), a.bouton_abonnement, a.id);
+      const deja = a.reseau === "instagram" && Number(a.exiger_abonnement) === 1 ? (await isFollower(c.userId)).follows : null;
+      if (a.reseau === "instagram" && Number(a.exiger_abonnement) === 1 && deja !== true) {
+        await sendFollowAsk(to, render(a.message_abonnement, c.nom, c.username), a);
         await setContact(cid, { statut: "attente_abonnement" });
-        await log("demande_abonnement", a.id, cid);
+        await log("demande_abonnement", a.id, cid, deja === false ? "pas abonnée" : "abonnement non vérifiable avant échange");
       } else {
+        if (deja === true) await log("abonnement_deja", a.id, cid);
         const { btns, code } = await personLinks(a, cid);
         await sendLinks(to, render(a.message, c.nom, c.username), btns);
         await setContact(cid, { statut: "lien_envoye", lien_code: code, envoye_le: now() });
@@ -187,7 +211,7 @@ async function onMessage(reseau: string, userId: string, payload: string | null)
   const to = { id: userId };
   try {
     const p = await graph("GET", `/${userId}?fields=is_user_follow_business,username,name`);
-    if (p.is_user_follow_business) {
+    if (p.is_user_follow_business === true) {
       const { btns, code } = await personLinks(a, contact.id);
       await sendLinks(to, render(a.message, p.name ?? contact.nom, p.username ?? contact.username), btns);
       await setContact(contact.id, { statut: "lien_envoye", lien_code: code, envoye_le: now(), username: p.username ?? contact.username });
@@ -195,8 +219,7 @@ async function onMessage(reseau: string, userId: string, payload: string | null)
       await log("lien_envoye", a.id, contact.id, btns.map((b) => b.url).join(" "));
     } else {
       const relances = Number(contact.relances || 0) + 1;
-      await sendFollowAsk(to, "Je ne vois pas encore ton abonnement 🙈 Abonne-toi au compte puis appuie à nouveau sur le bouton.",
-        a.bouton_abonnement, a.id);
+      await sendFollowAsk(to, render(a.message_non_abonne || NON_ABONNE, p.name ?? contact.nom, p.username ?? contact.username), a);
       await setContact(contact.id, { relances });
       await log("abonnement_absent", a.id, contact.id, `relance ${relances}`);
     }
@@ -222,10 +245,10 @@ async function validSignature(raw: string, header: string | null): Promise<boole
 // ------------------------------------------------------------ compte de l'événement
 async function accountFor(entryId: string): Promise<Acct | null> {
   if (!/^\d+$/.test(entryId)) return null;
-  const { data } = await db.from("ui_dm_comptes").select("id, page_id, ig_id, page_token, actif")
+  const { data } = await db.from("ui_dm_comptes").select("id, page_id, ig_id, ig_username, page_token, actif")
     .or(`page_id.eq.${entryId},ig_id.eq.${entryId}`).limit(1);
   const c = data?.[0];
-  if (c) return Number(c.actif) === 1 ? { id: c.id, page_id: c.page_id, ig_id: c.ig_id ?? "", token: c.page_token } : null;
+  if (c) return Number(c.actif) === 1 ? { id: c.id, page_id: c.page_id, ig_id: c.ig_id ?? "", ig_username: c.ig_username ?? "", token: c.page_token } : null;
   if (FALLBACK.token && (entryId === FALLBACK.page_id || entryId === FALLBACK.ig_id)) return FALLBACK;
   return null;
 }
