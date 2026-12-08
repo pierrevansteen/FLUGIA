@@ -11,6 +11,7 @@ import json
 import os
 import random
 import re
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -500,6 +501,17 @@ st.markdown(
     .fl-side-card .track {{ margin-top: 8px; height: 6px; border-radius: 999px; background: var(--soft); overflow: hidden; }}
     .fl-side-card .track i {{ display: block; height: 100%; border-radius: 999px; background: var(--grad); }}
     .fl-side-card small {{ display: block; margin-top: 6px; font-size: .75rem; color: var(--muted); }}
+    .fl-jobs-title {{ margin: 14px 4px 6px; font-size: .6875rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }}
+    .fl-job {{ display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; margin-bottom: 4px; border: 1px solid var(--line);
+               border-radius: var(--r-sm); background: var(--soft); }}
+    .fl-job b {{ display: block; font-size: .8125rem; font-weight: 600; line-height: 1.3; }}
+    .fl-job small {{ display: block; font-size: .72rem; color: var(--muted); line-height: 1.35; margin-top: 2px; }}
+    .fl-job .dot, .fl-job-live .dot {{ flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: {C["cta"]};
+               animation: fl-pulse 1.2s ease-in-out infinite; }}
+    .fl-job-live {{ display: flex; gap: 10px; align-items: center; }}
+    .fl-job-live .dot {{ margin-top: 0; }}
+    .fl-job-live .t {{ margin-left: auto; font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; }}
+    @keyframes fl-pulse {{ 0%, 100% {{ opacity: 1; transform: scale(1); }} 50% {{ opacity: .35; transform: scale(.8); }} }}
     .fl-user {{ display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 8px; }}
     .fl-user .av {{ flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--soft);
         color: var(--cta); font-size: .75rem; font-weight: 700; }}
@@ -873,6 +885,136 @@ MENU = [
 ALL_PAGES = [x for item in MENU for x in (item[2] if isinstance(item, tuple) else [item])] + [PG_SETTINGS]
 # Menu dessiné à la main (comme l'app Appels) : sections dépliables, puis réglages et compte en bas
 nav = st.navigation(ALL_PAGES, position="hidden")
+PAGES_BY_PATH = {pg.url_path: pg for pg in ALL_PAGES}
+
+
+# ------------------------------------------------------------------ tâches de fond
+# Les générations IA tournent dans un fil du serveur (flugia_tracking/jobs.py) : on peut changer de page pendant
+# qu'elles travaillent. Le menu affiche « Tâches en cours », puis une notification quand le résultat est prêt.
+@st.cache_resource
+def job_manager():
+    from flugia_tracking.jobs import JobManager
+
+    return JobManager(workers=4)
+
+
+JOBS = job_manager()
+
+
+def short(text: str, n: int = 38) -> str:
+    text = str(text or "")
+    return text if len(text) <= n else text[:n - 1].rstrip() + "…"
+
+
+def start_job(key: str, label: str, fn, page=None, refresh: tuple = ()):
+    """Lance fn(job) en fond. refresh : fonctions en cache (st.cache_data) à vider quand la tâche se termine."""
+    def on_done(_job):
+        for f in refresh:
+            f.clear()
+
+    job = JOBS.submit(key, label, fn, page=page.url_path if page else None, owner=viewer(), on_done=on_done)
+    mine = st.session_state.setdefault("my_jobs", [])
+    if job.id not in mine:
+        mine.append(job.id)
+    return job
+
+
+def bg_write(action):
+    """Écriture en base depuis une tâche de fond (sans st.*) : les erreurs remontent dans la tâche."""
+    with JOBS.write_lock:
+        db = _write_db()
+        try:
+            return action(db)
+        finally:
+            db.close()
+
+
+def busy_job(key: str):
+    """Tâche en cours pour cette clé (ou None)."""
+    j = JOBS.latest(key)
+    return j if j and j.running else None
+
+
+@st.fragment(run_every=2)
+def job_live(job_id: str, title: str):
+    """Encadré de progression dans la page ; recharge la page quand la tâche se termine."""
+    job = JOBS.get(job_id)
+    if job is None:
+        return
+    if not job.running:
+        st.rerun(scope="app")
+    with st.container(border=True, key=f"fl_job_live_{job_id}"):
+        st.markdown(f'<div class="fl-job-live"><span class="dot"></span><b>{esc(title)}</b>'
+                    f'<span class="t">{int(job.elapsed)} s</span></div>', unsafe_allow_html=True)
+        st.caption((esc(job.last_line[:220]) + " · " if job.last_line else "")
+                   + "Vous pouvez changer de page : la tâche continue et le résultat s'affichera ici.")
+
+
+def job_error(key: str):
+    """Affiche une seule fois l'échec de la dernière tâche de cette clé."""
+    j = JOBS.latest(key)
+    seen = st.session_state.setdefault("jobs_err_seen", set())
+    if j and j.status == "erreur" and j.id not in seen:
+        seen.add(j.id)
+        st.error(f"La tâche « {j.label} » a échoué ({(j.error or '').split(':')[0]}). Réessayez dans un instant.", icon=":material/error:")
+
+
+def notify_finished() -> list:
+    """Notifie (une fois) les tâches lancées par cette session qui viennent de se terminer."""
+    seen = st.session_state.setdefault("jobs_seen", set())
+    fresh = []
+    for jid in st.session_state.get("my_jobs", []):
+        j = JOBS.get(jid)
+        if j and not j.running and jid not in seen:
+            seen.add(jid)
+            fresh.append(j)
+            if j.status == "termine":
+                st.toast(f"Terminé : {j.label}", icon=":material/task_alt:")
+            else:
+                st.toast(f"Échec : {j.label}", icon=":material/error:")
+    return fresh
+
+
+def jobs_panel_body(live: bool):
+    running = JOBS.running()
+    if live:
+        fresh = notify_finished()
+        if not running or any(j.page == nav.url_path for j in fresh):
+            st.rerun(scope="app")  # résultat à afficher dans la page ouverte, ou plus rien en cours : on rafraîchit
+    dismissed = st.session_state.setdefault("jobs_dismissed", set())
+    ready = [j for jid in st.session_state.get("my_jobs", []) if (j := JOBS.get(jid)) and j.status == "termine"
+             and jid not in dismissed and j.page and j.page != nav.url_path]
+    if not running and not ready:
+        return
+    st.markdown('<div class="fl-jobs-title">Tâches</div>', unsafe_allow_html=True)
+    for j in running:
+        st.markdown(f'<div class="fl-job"><span class="dot"></span><div><b>{esc(j.label)}</b>'
+                    f'<small>{int(j.elapsed)} s{" · " + esc(j.last_line[:70]) if j.last_line else ""}</small></div></div>',
+                    unsafe_allow_html=True)
+    for j in ready[:4]:
+        pg = PAGES_BY_PATH.get(j.page)
+        if pg is not None:
+            with st.container(key=f"fl_job_ready_{j.id}"):
+                st.page_link(pg, label=f"Prêt : {j.label}", icon=":material/task_alt:")
+
+
+@st.fragment(run_every=2)
+def jobs_panel_live():
+    jobs_panel_body(live=True)
+
+
+def jobs_panel():
+    # La page ouverte « consomme » les notifications « Prêt » qui la concernent
+    dismissed = st.session_state.setdefault("jobs_dismissed", set())
+    for jid in st.session_state.get("my_jobs", []):
+        j = JOBS.get(jid)
+        if j and not j.running and j.page == nav.url_path:
+            dismissed.add(jid)
+    notify_finished()
+    if JOBS.running():
+        jobs_panel_live()
+    else:
+        jobs_panel_body(live=False)
 
 # ------------------------------------------------------------------ barre de filtres (codes GA4 / Meta Ads)
 PRESETS = ["7 derniers jours", "14 derniers jours", "28 derniers jours", "30 derniers jours", "90 derniers jours",
@@ -1152,6 +1294,24 @@ def page_accueil():
     assistant_chat(shown)
 
 
+@st.fragment(run_every=1)
+def chat_live(job_id: str):
+    """Réponse de l'assistant en cours de rédaction (elle continue si l'on change de page)."""
+    job = JOBS.get(job_id)
+    if job is None:
+        return
+    if not job.running:
+        st.rerun(scope="app")
+    with st.chat_message("assistant", avatar=":material/insights:"):
+        if job.lines:
+            with st.expander(f"Données consultées ({len(job.lines)})", icon=":material/database:"):
+                st.markdown("\n".join(f"- {esc(x)}" for x in job.lines))
+        if job.partial:
+            st.markdown(job.partial + " ▍")
+        else:
+            st.caption("Analyse des données… vous pouvez changer de page, la réponse vous attendra ici.")
+
+
 def _anthropic_key() -> str | None:
     try:
         if "ANTHROPIC_API_KEY" in st.secrets:
@@ -1209,42 +1369,52 @@ def assistant_chat(alerts: list[dict]):
         for msg in ss["chat"]:
             with st.chat_message(msg["role"], avatar=":material/person:" if msg["role"] == "user" else ":material/insights:"):
                 st.markdown(msg["content"])
-        typed = st.chat_input("Ex. : comment se fait-il que le site a chuté en nombre de visites ?", key="chat_in")
+        cj = JOBS.get(ss.get("chat_job"))
+        if cj and not cj.running:  # réponse arrivée (éventuellement pendant qu'on était sur une autre page)
+            if cj.status == "termine":
+                text = cj.result or "_Réponse vide._"
+            else:
+                why = ("la clé ANTHROPIC_API_KEY est refusée : vérifiez-la dans les secrets de l'application"
+                       if (cj.error or "").startswith(("AuthenticationError", "PermissionDeniedError"))
+                       else f"{(cj.error or 'erreur').split(':')[0]}, réessayez dans un instant")
+                text = f"_L'assistant n'a pas pu répondre ({why})._"
+            ss["chat"].append({"role": "assistant", "content": text})
+            ss.pop("chat_job", None)
+            st.rerun()
+        if cj:
+            chat_live(cj.id)
+        typed = st.chat_input("Ex. : comment se fait-il que le site a chuté en nombre de visites ?", key="chat_in", disabled=bool(cj))
         question = typed or pick
-        if question:
+        if question and not cj:
             ss["chat_n"] += 1
             ss["chat"].append({"role": "user", "content": question})
-            with st.chat_message("user", avatar=":material/person:"):
-                st.markdown(question)
-            with st.chat_message("assistant", avatar=":material/insights:"):
-                status = st.status("Analyse des données…", expanded=False)
-                tools = ast_mod.DataTools(m_all, accounts, METRIC_NAMES, METRIC_STAGE, AVG_METRICS)
-                cbd = load_crunchbase(DB_URL)
-                context = ast_mod.context_block(
-                    date.today(), fmt_period(start, end),
-                    f"comparée à {brand.day(pstart.date())} – {brand.day(pend.date(), True)}" if COMPARE_ON else "sans comparaison",
-                    alerts, runs, cbd.get("changes", []), cbd.get("events", []), OBJ)
+            tools = ast_mod.DataTools(m_all, accounts, METRIC_NAMES, METRIC_STAGE, AVG_METRICS)
+            cbd = load_crunchbase(DB_URL)
+            context = ast_mod.context_block(
+                date.today(), fmt_period(start, end),
+                f"comparée à {brand.day(pstart.date())} – {brand.day(pend.date(), True)}" if COMPARE_ON else "sans comparaison",
+                alerts, runs, cbd.get("changes", []), cbd.get("events", []), OBJ)
+
+            def work(job, history=[dict(m_) for m_ in ss["chat"]]):
+                import anthropic
+
+                client = anthropic.Anthropic(api_key=key)
 
                 def on_tool(name, args):
                     detail = ", ".join(f"{v}" for k_, v in (args or {}).items() if k_ in ("indicateur", "group_by", "debut", "fin"))
-                    status.write(f"{TOOL_LABELS.get(name, name)}" + (f" · {detail}" if detail else ""))
+                    job.log(f"{TOOL_LABELS.get(name, name)}" + (f" · {detail}" if detail else ""))
 
-                try:
-                    import anthropic
-                    client = anthropic.Anthropic(api_key=key)
-                    text = st.write_stream(ast_mod.answer(client, ss["chat"], tools, context, on_tool))
-                    status.update(label="Données consultées", state="complete")
-                except Exception as e:  # noqa: BLE001
-                    status.update(label="Analyse impossible", state="error")
-                    why = ("la clé ANTHROPIC_API_KEY est refusée : vérifiez-la dans les secrets de l'application"
-                           if type(e).__name__ in ("AuthenticationError", "PermissionDeniedError") else f"{type(e).__name__}, réessayez dans un instant")
-                    text = f"_L'assistant n'a pas pu répondre ({why})._"
-                    st.markdown(text)
-            ss["chat"].append({"role": "assistant", "content": text if isinstance(text, str) else "".join(map(str, text))})
+                for chunk in ast_mod.answer(client, history, tools, context, on_tool):
+                    job.partial += str(chunk)
+                return job.partial
+
+            ss.setdefault("chat_sid", os.urandom(6).hex())
+            job = start_job(f"chat:{ss['chat_sid']}", "Réponse de l'assistant", work, page=PG_HOME)
+            ss["chat_job"] = job.id
             st.rerun()
     if ss["chat"]:
         st.button("Nouvelle conversation", icon=":material/restart_alt:", type="tertiary",
-                  on_click=lambda: ss.update(chat=[], chat_n=ss["chat_n"] + 1))
+                  on_click=lambda: (ss.update(chat=[], chat_n=ss["chat_n"] + 1), ss.pop("chat_job", None)))
 
 
 # ------------------------------------------------------------------ 2. Visibilité
@@ -2222,25 +2392,35 @@ def sources_expander(arts: list, key: str):
 
 
 def run_watch():
+    """Lance la veille en tâche de fond (1 à 2 minutes) : on peut naviguer pendant qu'elle tourne."""
     key = _anthropic_key()
     if not key:
         st.error("La clé ANTHROPIC_API_KEY manque dans les secrets de l'application : la notation des sujets en a besoin.", icon=":material/key:")
         return
-    from flugia_tracking import presse as pr
 
-    with st.status("Veille en cours : lecture de la presse internationale…", expanded=True) as status:
+    def work(job):
+        from flugia_tracking import presse as pr
+
+        job.log("Lecture de la presse internationale…")
         out = {}
+        bg_write(lambda db: out.update(pr.run(db, api_key=key, log=job.log)))
+        return out
 
-        def action(db):
-            out.update(pr.run(db, api_key=key, log=status.write))
+    start_job("presse:veille", "Veille presse", work, page=PG_PR_SUJETS, refresh=(load_presse,))
 
-        if presse_write(action):
-            status.update(label=f"Veille terminée : {out.get('nouveaux', 0)} nouveaux articles, {len(out.get('sujets', []))} sujets notés",
-                          state="complete", expanded=False)
-            if out.get("erreurs"):
-                st.caption("Sources indisponibles cette fois : " + ", ".join(out["erreurs"]))
-        else:
-            status.update(label="Veille interrompue", state="error")
+
+def watch_status():
+    """Progression de la veille, ou bilan de la dernière veille lancée depuis l'interface."""
+    j = JOBS.latest("presse:veille")
+    if not j:
+        return
+    if j.running:
+        job_live(j.id, "Veille en cours : lecture de la presse internationale")
+    elif j.status == "termine" and (j.finished or 0) > time.time() - 900:
+        out = j.result or {}
+        st.caption(f"Dernière veille : {out.get('nouveaux', 0)} nouveaux articles, {len(out.get('sujets', []))} sujets notés"
+                   + (" · sources indisponibles : " + ", ".join(out["erreurs"]) if out.get("erreurs") else ""))
+    job_error("presse:veille")
 
 
 # ---------- page 1 : sujets à traiter
@@ -2262,10 +2442,14 @@ def page_presse_sujets():
         c1, c2, c3 = st.columns([2.4, 1.6, 1.4], vertical_alignment="bottom", gap="medium")
         view = c1.segmented_control("Afficher", ["À trier", "Sélectionnés", "Écartés", "Tous"], default="À trier", key="pr_view")
         mini = c2.slider("Note minimale", 0, 100, 50, step=5, key="pr_min")
-        if c3.button("Lancer la veille maintenant", icon=":material/travel_explore:", type="primary", width="stretch",
-                     help="Lit les sources de presse, puis l'IA regroupe et note les nouveaux sujets (1 à 2 minutes)."):
+        watching = busy_job("presse:veille")
+        if c3.button("Veille en cours…" if watching else "Lancer la veille maintenant", icon=":material/travel_explore:", type="primary",
+                     width="stretch", disabled=bool(watching),
+                     help="Lit les sources de presse, puis l'IA regroupe et note les nouveaux sujets (1 à 2 minutes). "
+                          "Vous pouvez changer de page pendant ce temps."):
             run_watch()
             st.rerun()
+    watch_status()
     want = {"À trier": ("nouveau",), "Sélectionnés": ("selectionne", "position", "communique"), "Écartés": ("ecarte",),
             "Tous": tuple(STATUS_ALL)}.get(view or "À trier", ("nouveau",))
     shown = [s for s in subs if s["statut"] in want and (s["score"] or 0) >= mini]
@@ -2343,18 +2527,16 @@ def page_presse_positions():
         with st.container(border=True, key=f"pp_card_{s['id']}"):
             st.markdown(subject_html(s, arts, compact=True, status=STATUS_LABEL(s)), unsafe_allow_html=True)
             pos = s.get("positions") or []
-            if not pos:
+            pjob = busy_job(f"presse:positions:{s['id']}")
+            job_error(f"presse:positions:{s['id']}")
+            if pjob:
+                job_live(pjob.id, "Analyse du sujet et rédaction de deux positions opposées")
+            elif not pos:
                 c1, c2 = st.columns([1.4, 3], vertical_alignment="center")
                 if c1.button("Proposer 2 positions", key=f"pp_gen_{s['id']}", icon=":material/auto_awesome:", type="primary", width="stretch",
                              disabled=not key):
-                    with st.spinner("Analyse du sujet et rédaction de deux positions opposées…"):
-                        try:
-                            res = _pr().positions(s, arts, data["params"], api_key=key)
-                        except Exception as e:  # noqa: BLE001
-                            st.error(f"Proposition impossible ({type(e).__name__}). Réessayez dans un instant.")
-                            res = None
-                    if res and presse_write(lambda db, sid=s["id"]: _pr().update_subject(db, sid, viewer(), positions=res)):
-                        st.rerun()
+                    start_positions(s, arts, data["params"], key)
+                    st.rerun()
                 c2.caption("L'IA analyse les sources et propose deux avis nettement opposés, défendables par le CEO, avec arguments, "
                            "citation, objections attendues et risque d'image." if key else "Ajoutez ANTHROPIC_API_KEY aux secrets pour activer cette étape.")
             else:
@@ -2373,18 +2555,38 @@ def page_presse_positions():
                 if s.get("position_choisie") is not None:
                     r1.page_link(PG_PR_CP, label="Rédiger le communiqué", icon=":material/arrow_forward:")
                 if r2.button("Proposer d'autres positions", key=f"pp_regen_{s['id']}", icon=":material/refresh:", type="tertiary", disabled=not key):
-                    with st.spinner("Nouvelles positions…"):
-                        try:
-                            res = _pr().positions(s, arts, data["params"], api_key=key)
-                        except Exception as e:  # noqa: BLE001
-                            st.error(f"Proposition impossible ({type(e).__name__}).")
-                            res = None
-                    if res and presse_write(lambda db, sid=s["id"]: _pr().update_subject(db, sid, viewer(), positions=res, position_choisie=None,
-                                                                                         statut="selectionne")):
-                        st.rerun()
+                    start_positions(s, arts, data["params"], key, regen=True)
+                    st.rerun()
                 if r3.button("Retirer ce sujet", key=f"pp_drop_{s['id']}", type="tertiary"):
                     if presse_write(lambda db, sid=s["id"]: _pr().update_subject(db, sid, viewer(), statut="ecarte")):
                         st.rerun()
+
+
+def start_positions(s: dict, arts: list, params: dict, key: str, regen: bool = False):
+    sid, who = s["id"], viewer()
+
+    def work(job):
+        job.log("Lecture des sources et rédaction de deux avis opposés…")
+        res = _pr().positions(s, arts, params, api_key=key)
+        if not res:
+            raise RuntimeError("aucune position proposée")
+        kw = dict(positions=res, position_choisie=None, statut="selectionne") if regen else dict(positions=res)
+        bg_write(lambda db: _pr().update_subject(db, sid, who, **kw))
+        return res
+
+    start_job(f"presse:positions:{sid}", f"Positions · {short(s['titre'])}", work, page=PG_PR_POSITIONS, refresh=(load_presse,))
+
+
+def fresh_communiques(db, sid: str) -> dict:
+    """Communiqués du sujet tels qu'en base au moment d'écrire (une autre tâche a pu en ajouter entre-temps)."""
+    rows = db.query("SELECT communiques FROM ui_presse_sujets WHERE id = ?", (sid,))
+    raw = rows[0]["communiques"] if rows else None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raw = None
+    return raw if isinstance(raw, dict) else {}
 
 
 def STATUS_LABEL(s: dict) -> str:  # noqa: N802
@@ -2463,8 +2665,10 @@ def page_presse_communiques():
         s = next(x for x in ready if x["id"] == sid)
         cps = s.get("communiques") or {}
         exists = lang in cps
-        go = c3.button("Régénérer" if exists else "Rédiger le communiqué", icon=":material/refresh:" if exists else ":material/edit_note:",
-                       type="secondary" if exists else "primary", width="stretch", disabled=not key)
+        cp_job = busy_job(f"presse:cp:{sid}:{lang}")
+        go = c3.button("Rédaction en cours…" if cp_job else ("Régénérer" if exists else "Rédiger le communiqué"),
+                       icon=":material/refresh:" if exists else ":material/edit_note:",
+                       type="secondary" if exists else "primary", width="stretch", disabled=not key or bool(cp_job))
         promo = st.toggle("Mettre en avant FLUGIA dans le contenu", value=bool(cps.get(lang, {}).get("flugia", False)), key=f"cp_promo_{sid}_{lang}",
                           help="Désactivé (recommandé) : vous parlez en votre nom d'expert, FLUGIA n'apparaît que dans votre fonction et le bas "
                                "de page présente votre parcours. Activé : une ou deux phrases sobres sur l'approche de FLUGIA en fin de texte, "
@@ -2474,14 +2678,22 @@ def page_presse_communiques():
     pos = s["positions"][s["position_choisie"]]
     arts = data["articles"].get(s["id"], [])
     if go:
-        with st.spinner(f"Rédaction du communiqué ({_pr().LANGUES[lang].lower()})…"):
-            try:
-                cp = _pr().communique(s, pos, arts, p, lang, api_key=key, mettre_en_avant=promo)
-            except Exception as e:  # noqa: BLE001
-                st.error(f"Rédaction impossible ({type(e).__name__}). Réessayez dans un instant.")
-                cp = None
-        if cp and presse_write(lambda db: _pr().update_subject(db, s["id"], viewer(), communiques={**cps, lang: cp}, statut="communique")):
-            st.rerun()
+        who, lang_name = viewer(), _pr().LANGUES[lang].lower()
+
+        def work(job, s=s, pos=pos, arts=arts, p=p, lang=lang, promo=promo):
+            job.log(f"Rédaction du communiqué ({lang_name})…")
+            cp = _pr().communique(s, pos, arts, p, lang, api_key=key, mettre_en_avant=promo)
+            if not cp:
+                raise RuntimeError("communiqué vide")
+            bg_write(lambda db: _pr().update_subject(db, s["id"], who, communiques={**fresh_communiques(db, s["id"]), lang: cp},
+                                                     statut="communique"))
+            return True
+
+        start_job(f"presse:cp:{sid}:{lang}", f"Communiqué {lang} · {short(s['titre'])}", work, page=PG_PR_CP, refresh=(load_presse,))
+        st.rerun()
+    job_error(f"presse:cp:{sid}:{lang}")
+    if cp_job:
+        job_live(cp_job.id, f"Rédaction du communiqué ({_pr().LANGUES[lang].lower()})")
     st.markdown(f'<div class="fl-focus">Position défendue : <b>{esc(pos.get("etiquette", ""))}</b> — {esc(pos.get("these", ""))}</div>',
                 unsafe_allow_html=True)
     _sp, arch = st.columns([4.6, 1.4])
@@ -2699,6 +2911,47 @@ def journalist_fiche(j: dict, history: list[dict], titles: dict):
             journalist_delete_dialog(j)
 
 
+def start_pitches(s: dict, sid: str, lang: str, cp: dict, chosen: list, p: dict, key: str):
+    """Traduit le communiqué si besoin puis rédige un e-mail par journaliste, en tâche de fond."""
+    from flugia_tracking import journalistes as jr
+
+    langs_needed = sorted({jr.target_lang(j) for j in chosen})
+    others = [x for x in langs_needed if x != lang]
+    have_all = dict(s.get("communiques") or {})
+    who = viewer()
+
+    def work(job):
+        translated, batches = {}, []
+        for tl in langs_needed:
+            group = [j for j in chosen if jr.target_lang(j) == tl]
+            cp_tl = cp
+            if tl != lang:
+                have = have_all.get(tl)
+                if isinstance(have, dict) and have.get("traduit_de") == lang and have.get("source_valide_le") == cp.get("valide_le"):
+                    cp_tl = have
+                else:
+                    job.log(f"Traduction du communiqué ({_pr().LANGUES[tl].lower()})…")
+                    cp_tl = {**_pr().translate(cp, tl, p, api_key=key), "valide_le": cp.get("valide_le"),
+                             "source_valide_le": cp.get("valide_le")}
+                    translated[tl] = cp_tl
+            job.log(f"Rédaction de {len(group)} e-mail(s) en {_pr().LANGUES[tl].lower()}…")
+            batches.append((tl, jr.pitches(s, cp_tl, group, p, api_key=key)))
+
+        def act(db):
+            if translated:
+                _pr().update_subject(db, sid, who, communiques={**fresh_communiques(db, sid), **translated})
+            for tl, mails in batches:
+                jr.save_contacts(db, sid, tl, mails)
+
+        bg_write(act)
+        n = sum(len(m) for _tl, m in batches)
+        job.log(f"{n} e-mail(s) prêts")
+        return n
+
+    label = f"{len(chosen)} e-mail(s) journalistes" + (" + traduction" if others else "")
+    start_job(f"presse:pitch:{sid}:{lang}", label, work, page=PG_PR_J, refresh=(load_presse,))
+
+
 def page_presse_journalistes():
     data = load_presse(DB_URL)
     presse_header("Journalistes", "Les journalistes belges et français qui écrivent sur l'IA : à qui envoyer le communiqué, "
@@ -2755,46 +3008,17 @@ def page_presse_journalistes():
             chosen += [j for j in others if j["id"] in extra_ids]
             key = _anthropic_key()
             b1, b2 = st.columns([1.6, 3], vertical_alignment="center")
-            if b1.button(f"Préparer {len(chosen)} e-mail{'s' if len(chosen) > 1 else ''} personnalisé{'s' if len(chosen) > 1 else ''}",
-                         icon=":material/auto_awesome:", type="primary", width="stretch", disabled=not (key and chosen)):
-                langs_needed = sorted({jr.target_lang(j) for j in chosen})
-                others = [x for x in langs_needed if x != lang]
-                msg = ("Traduction du communiqué (" + ", ".join(_pr().LANGUES[x].lower() for x in others) + ") et rédaction des e-mails…"
-                       if others else "Rédaction d'un e-mail personnalisé pour chaque journaliste…")
-                with st.spinner(msg):
-                    try:
-                        cps_all = dict(s.get("communiques") or {})
-                        batches = []
-                        for tl in langs_needed:
-                            group = [j for j in chosen if jr.target_lang(j) == tl]
-                            cp_tl = cp
-                            if tl != lang:
-                                have = cps_all.get(tl)
-                                if isinstance(have, dict) and have.get("traduit_de") == lang and have.get("source_valide_le") == cp.get("valide_le"):
-                                    cp_tl = have
-                                else:
-                                    cp_tl = {**_pr().translate(cp, tl, p, api_key=key), "valide_le": cp.get("valide_le"),
-                                             "source_valide_le": cp.get("valide_le")}
-                                    cps_all[tl] = cp_tl
-                            batches.append((tl, jr.pitches(s, cp_tl, group, p, api_key=key)))
-                    except Exception as e:  # noqa: BLE001
-                        st.error(f"Traduction ou rédaction impossible ({type(e).__name__}). Réessayez dans un instant.")
-                        batches = []
-
-                def act(db, batches=batches, cps_all=cps_all if batches else None):
-                    if cps_all != (s.get("communiques") or {}):
-                        _pr().update_subject(db, sid, viewer(), communiques=cps_all)
-                    for tl, mails in batches:
-                        jr.save_contacts(db, sid, tl, mails)
-
-                n_mails = sum(len(m) for _tl, m in batches)
-                if n_mails and presse_write(act):
-                    st.toast(f"{n_mails} e-mail(s) prêts" + (" (communiqué traduit en " + ", ".join(_pr().LANGUES[x].lower() for x in others) + ")"
-                                                             if others else "") + " : relisez-les puis envoyez-les ci-dessous.",
-                             icon=":material/mail:")
-                    st.rerun()
+            pj = busy_job(f"presse:pitch:{sid}:{lang}")
+            if b1.button("Rédaction en cours…" if pj else
+                         f"Préparer {len(chosen)} e-mail{'s' if len(chosen) > 1 else ''} personnalisé{'s' if len(chosen) > 1 else ''}",
+                         icon=":material/auto_awesome:", type="primary", width="stretch", disabled=not (key and chosen) or bool(pj)):
+                start_pitches(s, sid, lang, cp, list(chosen), p, key)
+                st.rerun()
             b2.caption("Chaque e-mail cite un article récent du journaliste, résume l'actualité et votre avis en deux phrases, "
                        "et propose une interview. Vous relisez et envoyez vous-même depuis votre messagerie.")
+            job_error(f"presse:pitch:{sid}:{lang}")
+            if pj:
+                job_live(pj.id, "Rédaction des e-mails personnalisés")
 
             drafts = [c for c in mine if c["statut"] == "brouillon"]
             if drafts:
@@ -3031,12 +3255,20 @@ def page_presse_x():
     section("Ce qu'il faut en retenir", "Claude lit les posts de la période : formats et sujets qui marchent, et 5 idées de posts pour FLUGIA.",
             icon="lightbulb")
     key = _anthropic_key()
-    if st.button("Analyser la veille", icon=":material/auto_awesome:", type="primary", disabled=not key, key="x_analyse"):
-        with st.spinner("Analyse des posts…"):
-            try:
-                st.session_state["x_analyse_out"] = xw.analyse(posts, api_key=key)
-            except Exception as e:  # noqa: BLE001
-                st.error(f"Analyse impossible ({type(e).__name__}). Réessayez dans un instant.")
+    xj = JOBS.latest("x:analyse")
+    if st.button("Analyse en cours…" if xj and xj.running else "Analyser la veille", icon=":material/auto_awesome:", type="primary",
+                 disabled=not key or bool(xj and xj.running), key="x_analyse"):
+        def work(job, posts=posts):
+            job.log(f"Lecture de {len(posts)} posts…")
+            return xw.analyse(posts, api_key=key)
+
+        start_job("x:analyse", "Analyse de la veille X", work, page=PG_PR_X)
+        st.rerun()
+    job_error("x:analyse")
+    if xj and xj.running:
+        job_live(xj.id, "Analyse des posts")
+    elif xj and xj.status == "termine" and xj.result:
+        st.session_state["x_analyse_out"] = xj.result
     out = st.session_state.get("x_analyse_out")
     if out:
         a, b = st.columns([1.3, 1], gap="large")
@@ -3146,17 +3378,33 @@ def page_presse_linkedin():
         promo = st.toggle("Mettre en avant FLUGIA dans le post", value=bool((li or {}).get("flugia", False)), key=f"li_promo_{sid}_{lang}",
                           help="Désactivé (recommandé) : le post parle du sujet et de votre avis ; votre titre de CEO FLUGIA s'affiche "
                                "déjà sous votre nom. Activé : une mention naturelle de votre expérience chez FLUGIA.")
-        go = c2.button("Régénérer le post" if li else "Créer le post LinkedIn", icon=":material/refresh:" if li else ":material/auto_awesome:",
-                       type="secondary" if li else "primary", width="stretch", disabled=not key)
+        li_job = busy_job(f"presse:li:{sid}:{lang}")
+        go = c2.button("Rédaction en cours…" if li_job else ("Régénérer le post" if li else "Créer le post LinkedIn"),
+                       icon=":material/refresh:" if li else ":material/auto_awesome:",
+                       type="secondary" if li else "primary", width="stretch", disabled=not key or bool(li_job))
     if go:
-        with st.spinner("Rédaction du post LinkedIn…"):
-            try:
-                new = _pr().linkedin(s, cps[lang], p, lang, mettre_en_avant=promo, api_key=key)
-            except Exception as e:  # noqa: BLE001
-                st.error(f"Rédaction impossible ({type(e).__name__}). Réessayez dans un instant.")
-                new = None
-        if new and presse_write(lambda db: _pr().update_subject(db, sid, viewer(), communiques={**cps, "linkedin": {**lis, lang: new}})):
-            st.rerun()
+        who, cp_src = viewer(), cps[lang]
+
+        def work(job, s=s, sid=sid, lang=lang, promo=promo):
+            job.log("Rédaction du post LinkedIn…")
+            new = _pr().linkedin(s, cp_src, p, lang, mettre_en_avant=promo, api_key=key)
+            if not new:
+                raise RuntimeError("post vide")
+
+            def act(db):
+                cur = fresh_communiques(db, sid)
+                _pr().update_subject(db, sid, who, communiques={**cur, "linkedin": {**(cur.get("linkedin") or {}), lang: new}})
+
+            bg_write(act)
+            return True
+
+        start_job(f"presse:li:{sid}:{lang}", f"Post LinkedIn · {short(s['titre'])}", work, page=PG_PR_LI, refresh=(load_presse,))
+        st.rerun()
+    job_error(f"presse:li:{sid}:{lang}")
+    if li_job:
+        job_live(li_job.id, "Rédaction du post LinkedIn")
+        if not li:
+            return
     if not li:
         closed_linkedin(closed)
         empty("Cliquez sur « Créer le post LinkedIn » : accroche, texte, question finale, hashtags, premier commentaire et idée de visuel."
@@ -4046,6 +4294,7 @@ def sidebar():
             else:
                 with st.container(key="fl_nav_on" if item.url_path == nav.url_path else f"fl_nav_{i_}"):
                     st.page_link(item)
+        jobs_panel()
         with st.container(key="fl_side_bottom"):
             if all_n:
                 state = "à jour" if ok_n == all_n else f"{all_n - ok_n} en erreur"
