@@ -62,7 +62,36 @@ export type OutroScene = Base & {
   cta?: string;
 };
 
-export type Scene = TitleScene | ScreenshotScene | StatScene | ListScene | QuoteScene | OutroScene;
+/* ---- Scènes « signature » portées de la bibliothèque video-shotcraft (Apache-2.0), rendues paramétrables ---- */
+
+/** brand-ink-open : réticule tracé à l'encre, nom lettre par lettre (letterpress), accroche tapée à la machine */
+export type BrandScene = Base & { type: "brand"; name?: string; kicker?: string; tone?: "light" | "dark" | "brand" };
+
+/** glass-pill-dictation-typing : barre de saisie en verre dépoli, la phrase s'écrit, la lueur se retire */
+export type PromptScene = Base & { type: "prompt"; text: string; label?: string; tone?: "light" | "dark" };
+
+/** value-stagger-gradient : barres qui montent en cascade, dégradé de valeurs, pulsation depuis le centre */
+export type BarsScene = Base & { type: "bars"; title?: string; items: string[]; tone?: "light" | "dark" };
+
+/** before-after-slider-scrub : curseur avant/après lancé puis balayé lentement sur deux captures */
+export type CompareScene = Base & {
+  type: "compare";
+  before: string;
+  after: string;
+  beforeLabel?: string;
+  afterLabel?: string;
+  title?: string;
+};
+
+/** deck-deal-flyin : une pile de cartes distribuée en accélérant dans une grille */
+export type CardsScene = Base & { type: "cards"; title?: string; items: string[]; tone?: "light" | "dark" };
+
+/** integration-hub-map : pièce centrale qui se retourne, satellites reliés par des conduits lumineux */
+export type HubScene = Base & { type: "hub"; title?: string; center?: string; items: string[] };
+
+export type Scene =
+  | TitleScene | ScreenshotScene | StatScene | ListScene | QuoteScene | OutroScene
+  | BrandScene | PromptScene | BarsScene | CompareScene | CardsScene | HubScene;
 
 export type Storyboard = {
   title?: string;

@@ -51,11 +51,17 @@ SCHEMA = [
         rendu_le TEXT
     )""",
 ]
+# Colonnes ajoutées avec la réalisation sur mesure (réalisateur IA) : ajoutées à la volée si elles manquent
+COLONNES_AJOUTEES = {"mode": "TEXT NOT NULL DEFAULT 'studio'", "agent": "TEXT"}
+MODES = {"studio": "Studio rapide", "sur_mesure": "Réalisation sur mesure"}
 
 STATUTS = {
     "brouillon": "Brouillon",
     "en_file": "En attente de rendu",
     "rendu": "Rendu en cours",
+    "agent_storyboard": "Le réalisateur IA écrit le storyboard",
+    "a_valider": "Storyboard à valider",
+    "agent_realisation": "Réalisation en cours",
     "pret": "Prête",
     "erreur": "Erreur de rendu",
 }
@@ -83,11 +89,32 @@ SCENES = {
     "list": ("Liste", [("title", "Titre", "text"), ("items", "Éléments (un par ligne)", "lines")]),
     "quote": ("Citation", [("text", "Citation", "text"), ("author", "Auteur", "text"), ("role", "Fonction", "text")]),
     "outro": ("Clôture logo", [("tagline", "Signature", "text"), ("cta", "Appel à l'action", "text")]),
+    # Scènes « signature » portées de la bibliothèque video-shotcraft (moteur : video/src/scenes/*Scene.tsx)
+    "brand": ("Ouverture de marque", [("name", "Nom (FLUGIA par défaut)", "text"), ("kicker", "Accroche tapée à la machine", "text"),
+                                      ("tone", "Fond", "tone")]),
+    "prompt": ("Demande tapée", [("text", "Phrase tapée dans la barre (70 caractères max.)", "text"),
+                                 ("label", "Libellé sous la barre", "text"), ("tone", "Fond", "tone2")]),
+    "bars": ("Barres de chiffres", [("title", "Titre", "text"), ("items", "Barres « Libellé : valeur » (une par ligne, 2 à 8)", "lines"),
+                                    ("tone", "Fond", "tone2")]),
+    "compare": ("Avant / après", [("before", "Capture « avant »", "image"), ("after", "Capture « après »", "image"),
+                                  ("beforeLabel", "Étiquette avant", "text"), ("afterLabel", "Étiquette après", "text"),
+                                  ("title", "Titre", "text")]),
+    "cards": ("Cartes distribuées", [("title", "Titre", "text"), ("items", "Cartes « Titre — texte » (une par ligne, 2 à 6)", "lines"),
+                                     ("tone", "Fond", "tone2")]),
+    "hub": ("Carte des connexions", [("title", "Titre", "text"), ("center", "Texte central (logo FLUGIA si vide)", "text"),
+                                     ("items", "Outils ou partenaires (un par ligne, 3 à 8)", "lines")]),
 }
+# Plan video-shotcraft d'origine de chaque scène signature (affiché dans l'éditeur et la bibliothèque)
+SIGNATURE = {"brand": "brand-ink-open", "prompt": "glass-pill-dictation-typing", "bars": "value-stagger-gradient",
+             "compare": "before-after-slider-scrub", "cards": "deck-deal-flyin", "hub": "integration-hub-map"}
+MAX_LINES = {"list": 5, "bars": 8, "cards": 6, "hub": 8}
+MIN_LINES = {"bars": 2, "cards": 2, "hub": 2}
+BAR_RE = re.compile(r"^(.{1,40}?)\s*:\s*([-+]?\d[\d\s.,]*\s*[%€$hkKmM]?[\w%€$]{0,6})$")
 CHOICES = {
     "tone": {"light": "Clair", "dark": "Sombre", "brand": "Dégradé FLUGIA"},
     "move": {"push": "Poussée lente", "rise": "Redressement", "pan": "Défilement de page"},
     "frame": {"browser": "Navigateur", "phone": "Téléphone", "none": "Image seule"},
+    "tone2": {"light": "Clair", "dark": "Sombre"},
 }
 MAX_SCENES = 12
 
@@ -103,6 +130,26 @@ def init(db) -> None:
         db.commit()
     except Exception:  # noqa: BLE001  (utilisateur sans droit de création : la table existe déjà)
         db.conn.rollback()
+    try:
+        present = _columns(db)
+    except Exception:  # noqa: BLE001
+        db.conn.rollback()
+        return
+    for col, ddl in COLONNES_AJOUTEES.items():
+        if col in present:
+            continue
+        try:
+            db.execute(f"ALTER TABLE ui_videos ADD COLUMN {col} {ddl}")
+            db.commit()
+        except Exception:  # noqa: BLE001  (pas le droit d'altérer : la migration Supabase s'en charge)
+            db.conn.rollback()
+
+
+def _columns(db) -> set[str]:
+    if getattr(db, "kind", "") == "sqlite":
+        return {r["name"] for r in db.query("PRAGMA table_info(ui_videos)")}
+    return {r["column_name"] for r in db.query(
+        "SELECT column_name FROM information_schema.columns WHERE table_name = 'ui_videos'")}
 
 
 # ------------------------------------------------------------------ storyboard : validation
@@ -133,7 +180,7 @@ def validate(sb: dict) -> dict:
             v = raw.get(key)
             if kind_f == "lines":
                 items = v if isinstance(v, list) else str(v or "").splitlines()
-                s[key] = [_txt(x, 80) for x in items if _txt(x, 80)][:5]
+                s[key] = [_txt(x, 80) for x in items if _txt(x, 80)][:MAX_LINES.get(kind, 5)]
             elif kind_f in CHOICES:
                 if v in CHOICES[kind_f]:
                     s[key] = v
@@ -154,6 +201,16 @@ def validate(sb: dict) -> dict:
             s.setdefault("text", "")
         if kind == "screenshot" and not s.get("image"):
             continue  # une capture sans image n'est pas rendable
+        if kind == "compare" and not (s.get("before") and s.get("after")):
+            continue
+        if kind == "bars":
+            s["items"] = [x for x in s.get("items", []) if BAR_RE.match(x)]
+        if kind == "prompt":
+            s["text"] = _txt(s.get("text"), 90) or "Que puis-je faire pour vous ?"
+        if kind == "cards":
+            s.setdefault("tone", "dark")
+        if kind in MIN_LINES and len(s.get("items") or []) < MIN_LINES[kind]:
+            continue  # pas assez d'éléments pour animer la scène
         scenes.append(s)
     return {"title": _txt(sb.get("title"), 120), "format": fmt, "fps": 30, "music": music,
             "musicVolume": round(_num(sb.get("musicVolume"), 0.55, 0, 1), 2), "scenes": scenes}
@@ -180,6 +237,17 @@ utilise seulement ceux du brief ;
 - list : un titre + 3 à 4 éléments très courts (3 à 6 mots) ;
 - quote : une citation client fournie dans le brief (jamais inventée) ;
 - outro : clôture avec le logo, une signature et un appel à l'action.
+
+Scènes « signature », plus spectaculaires (animations de la bibliothèque video-shotcraft) — 1 à 3 par vidéo, aux moments \
+forts, jamais deux d'affilée :
+- brand : ouverture de marque (réticule tracé, FLUGIA lettre par lettre, accroche courte tapée à la machine) ; idéale en \
+première scène d'une vidéo de lancement, 3 à 3,5 s ; name vide = FLUGIA ;
+- prompt : une demande tapée dans une barre de saisie en verre (« text » : phrase à l'impératif, ≤ 60 caractères, ce qu'un \
+client demanderait à son AI Co-Worker) + label (nom du Co-Worker) ; 3 à 4 s ;
+- bars : 2 à 8 barres « Libellé : valeur » qui montent en cascade ; uniquement avec les chiffres du brief ;
+- compare : avant / après sur deux captures du brief (before, after) avec étiquettes ; 4 à 5 s ;
+- cards : 2 à 6 cartes « Titre — texte court » distribuées comme un jeu de cartes (fonctions, offres, étapes) ; 4 à 5 s ;
+- hub : la pièce FLUGIA au centre reliée à 3 à 8 outils ou partenaires cités dans le brief (jamais inventés) ; 4 à 5 s.
 
 Règles de mise en scène (méthode video-shotcraft) :
 1. Courbe d'énergie : ouverture calme et claire → scènes de démonstration alternées avec des respirations → clôture forte. \
@@ -221,6 +289,10 @@ TOOL = {
                         "items": {"type": "array", "items": {"type": "string"}},
                         "author": {"type": "string"}, "role": {"type": "string"},
                         "tagline": {"type": "string"}, "cta": {"type": "string"},
+                        "name": {"type": "string"}, "center": {"type": "string"},
+                        "before": {"type": "string", "description": "identifiant exact d'une capture du brief (état avant)"},
+                        "after": {"type": "string", "description": "identifiant exact d'une capture du brief (état après)"},
+                        "beforeLabel": {"type": "string"}, "afterLabel": {"type": "string"},
                     },
                     "required": ["type", "duration"],
                 },
@@ -230,6 +302,11 @@ TOOL = {
         "required": ["title", "scenes"],
     },
 }
+
+
+def image_fields(kind: str | None) -> list[str]:
+    """Champs « capture » d'un type de scène (screenshot : image ; compare : before, after)."""
+    return [k for k, _l, f in SCENES.get(kind or "", ("", []))[1] if f == "image"]
 
 
 def brief_prompt(brief: dict) -> str:
@@ -260,7 +337,7 @@ def generate_storyboard(brief: dict, api_key: str | None = None, log: Callable[[
     log("Composition du storyboard…")
     data = _tool_call(_client(api_key), SYSTEM, brief_prompt(brief), TOOL, max_tokens=8000)
     allowed = {c["ref"] for c in brief.get("captures") or []}
-    data["scenes"] = [s for s in data.get("scenes") or [] if s.get("type") != "screenshot" or s.get("image") in allowed]
+    data["scenes"] = [s for s in data.get("scenes") or [] if all(s.get(k) in allowed for k in image_fields(s.get("type")))]
     data["format"] = brief.get("format", "16:9")
     if brief.get("musique") in MUSIQUES:
         data["music"] = brief["musique"]
@@ -329,13 +406,15 @@ class Storage:
 
 
 # ------------------------------------------------------------------ base : vidéos
-def create(db, titre: str, brief: dict, storyboard: dict | None, owner: str | None) -> str:
+def create(db, titre: str, brief: dict, storyboard: dict | None, owner: str | None, mode: str = "studio",
+           agent: dict | None = None) -> str:
     vid = uuid.uuid4().hex[:12]
     t = now()
-    db.execute("INSERT INTO ui_videos (id, cree_le, maj_le, cree_par, titre, format, brief, storyboard, statut) "
-               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'brouillon')",
+    db.execute("INSERT INTO ui_videos (id, cree_le, maj_le, cree_par, titre, format, brief, storyboard, statut, mode, agent) "
+               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'brouillon', ?, ?)",
                (vid, t, t, owner, titre[:120] or "Nouvelle vidéo", brief.get("format", "16:9"),
-                json.dumps(brief, ensure_ascii=False), json.dumps(storyboard, ensure_ascii=False) if storyboard else None))
+                json.dumps(brief, ensure_ascii=False), json.dumps(storyboard, ensure_ascii=False) if storyboard else None,
+                mode if mode in MODES else "studio", json.dumps(agent, ensure_ascii=False) if agent else None))
     db.commit()
     return vid
 
@@ -343,7 +422,7 @@ def create(db, titre: str, brief: dict, storyboard: dict | None, owner: str | No
 def save(db, vid: str, **fields) -> None:
     if not fields:
         return
-    for k in ("brief", "storyboard"):
+    for k in ("brief", "storyboard", "agent"):
         if k in fields and not isinstance(fields[k], (str, type(None))):
             fields[k] = json.dumps(fields[k], ensure_ascii=False)
     fields["maj_le"] = now()
@@ -362,11 +441,12 @@ def listing(db) -> list[dict]:
 
 
 def _decode(r: dict) -> dict:
-    for k in ("brief", "storyboard"):
+    for k in ("brief", "storyboard", "agent"):
         try:
-            r[k] = json.loads(r[k]) if r.get(k) else ({} if k == "brief" else None)
+            r[k] = json.loads(r[k]) if r.get(k) else ({} if k in ("brief", "agent") else None)
         except ValueError:
-            r[k] = {} if k == "brief" else None
+            r[k] = {} if k in ("brief", "agent") else None
+    r["mode"] = r.get("mode") or "studio"
     return r
 
 
@@ -376,6 +456,8 @@ def delete(db, storage: Storage, vid: str) -> None:
         paths = [c["path"] for c in (v["brief"] or {}).get("captures", []) if c.get("path")]
         if v.get("fichier"):
             paths.append(v["fichier"])
+        if (v.get("agent") or {}).get("projet"):
+            paths.append(v["agent"]["projet"])
         try:
             storage.remove(paths)
         except Exception:  # noqa: BLE001  (fichiers déjà absents)
@@ -389,13 +471,14 @@ def queue(db, vid: str) -> None:
 
 
 # ------------------------------------------------------------------ déclenchement du rendu (GitHub Actions)
-def dispatch(token: str | None, repo: str | None, ref: str | None, vid: str) -> bool:
-    """Lance le workflow video.yml pour cette vidéo. Sans jeton, le passage planifié du workflow la prendra en charge."""
+def dispatch(token: str | None, repo: str | None, ref: str | None, vid: str, workflow: str = "video.yml",
+             extra: dict | None = None) -> bool:
+    """Lance un workflow GitHub (video.yml : rendu studio ; video-agent.yml : réalisateur IA). Sans jeton : False."""
     if not (token and repo):
         return False
-    r = requests.post(f"https://api.github.com/repos/{repo}/actions/workflows/video.yml/dispatches",
+    r = requests.post(f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/dispatches",
                       headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
-                      json={"ref": ref or "main", "inputs": {"video_id": vid}}, timeout=30)
+                      json={"ref": ref or "main", "inputs": {"video_id": vid, **(extra or {})}}, timeout=30)
     if r.status_code >= 300:
         raise RuntimeError(f"Lancement du rendu sur GitHub impossible ({r.status_code}) : {r.text[:200]}")
     return True
@@ -408,19 +491,18 @@ def _props_for_render(sb: dict, captures: dict[str, str], storage: Storage, work
     inputs = VIDEO_DIR / "public" / "inputs"
     inputs.mkdir(parents=True, exist_ok=True)
     for s in props["scenes"]:
-        if s["type"] != "screenshot":
-            continue
-        path = captures.get(s["image"], s["image"])
-        if storage.remote:
-            url = storage.signed_url(path, 3 * 3600)
-            if not url:
-                raise RuntimeError(f"Capture introuvable dans le stockage : {path}")
-            s["image"] = url
-        else:
-            src = LOCAL_STORE / path
-            dest = inputs / f"{workdir.name}-{src.name}"
-            shutil.copyfile(src, dest)
-            s["image"] = f"inputs/{dest.name}"
+        for field in image_fields(s["type"]):
+            path = captures.get(s[field], s[field])
+            if storage.remote:
+                url = storage.signed_url(path, 3 * 3600)
+                if not url:
+                    raise RuntimeError(f"Capture introuvable dans le stockage : {path}")
+                s[field] = url
+            else:
+                src = LOCAL_STORE / path
+                dest = inputs / f"{workdir.name}-{src.name}"
+                shutil.copyfile(src, dest)
+                s[field] = f"inputs/{dest.name}"
     return props
 
 

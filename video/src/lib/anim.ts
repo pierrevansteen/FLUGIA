@@ -33,3 +33,16 @@ export const bezier = (x1: number, y1: number, x2: number, y2: number) => {
 export const stampEase = bezier(0.2, 0.75, 0.3, 1);
 /** Courbe « professionnelle, sans rebond » (pipeline shotcraft : fintech/B2B) */
 export const proEase = bezier(0, 0, 0.2, 1);
+
+/** Courbe avec léger dépassement (atterrissage « press » des cartes) */
+export const overshoot = bezier(0.34, 1.45, 0.64, 1);
+/** Fondu progressif d'une couleur hexadécimale vers une autre */
+export const mixHex = (a: string, b: string, t: number) => {
+  const p = (h: string) => { const n = parseInt(h.replace("#", ""), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+  const A = p(a), B = p(b);
+  return `rgb(${A.map((v, i) => Math.round(v + (B[i] - v) * clamp01(t))).join(",")})`;
+};
+export const alpha = (hex: string, a: number) => {
+  const n = parseInt(hex.replace("#", ""), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+};

@@ -4288,7 +4288,15 @@ OBJECTIFS_VIDEO = ["Présenter FLUGIA", "Lancer une fonctionnalité", "Témoigna
 TONS_VIDEO = ["Professionnel et chaleureux", "Énergique et moderne", "Sobre et premium", "Pédagogique", "Décalé"]
 LANGUES_VIDEO = {"français": "Français", "néerlandais": "Néerlandais", "anglais": "Anglais"}
 SCENE_ICONS = {"title": "title", "screenshot": "devices", "stat": "pin", "list": "format_list_numbered", "quote": "format_quote",
-               "outro": "flag"}
+               "outro": "flag", "brand": "auto_awesome", "prompt": "keyboard", "bars": "bar_chart", "compare": "compare",
+               "cards": "style", "hub": "hub"}
+AGENT_RUNNING = ("agent_storyboard", "agent_realisation")
+
+
+def _va():
+    from flugia_tracking import video_agent as va
+
+    return va
 
 
 def _vd():
@@ -4336,8 +4344,13 @@ def video_write(action):
         load_videos.clear()
 
 
+def mode_chip(v: dict) -> str:
+    return ' <span class="fl-chip" style="--c:#7A3FD1">Sur mesure</span>' if v.get("mode") == "sur_mesure" else ""
+
+
 def video_chip(statut: str) -> str:
-    color = {"brouillon": "#6B7280", "en_file": "#B87700", "rendu": "#008CFC", "pret": "#0A7D1E", "erreur": "#C62F30"}.get(statut, "#6B7280")
+    color = {"brouillon": "#6B7280", "en_file": "#B87700", "rendu": "#008CFC", "pret": "#0A7D1E", "erreur": "#C62F30",
+             "agent_storyboard": "#7A3FD1", "a_valider": "#B87700", "agent_realisation": "#7A3FD1"}.get(statut, "#6B7280")
     return f'<span class="fl-chip" style="--c:{color}">{esc(_vd().STATUTS.get(statut, statut))}</span>'
 
 
@@ -4361,6 +4374,25 @@ def launch_render(v: dict) -> None:
     else:
         st.session_state["vid_flash"] = ("Vidéo mise en file d'attente. Pour lancer le rendu, ouvrez GitHub › Actions › « Création vidéo (rendu) » "
                                          "› Run workflow (ou ajoutez le secret GITHUB_DISPATCH_TOKEN pour un lancement automatique).")
+
+
+def launch_agent(v: dict, phase: str, retours: str | None = None) -> None:
+    """Réalisation sur mesure : prépare la phase (storyboard ou réalisation) et déclenche le workflow video-agent.yml."""
+    va = _va()
+    if not video_write(lambda db: va.request(db, v["id"], phase, retours) and None):
+        return
+    try:
+        sent = _vd().dispatch(_secret("GITHUB_DISPATCH_TOKEN"), _secret("GITHUB_REPOSITORY") or "pierrevansteen/FLUGIA",
+                              _secret("GITHUB_REF") or "claude/laughing-bell-bxh91i", v["id"], workflow="video-agent.yml",
+                              extra={"phase": phase})
+    except Exception as e:  # noqa: BLE001
+        video_write(lambda db: _vd().save(db, v["id"], statut="erreur", erreur=f"Lancement impossible : {str(e)[:300]}"))
+        st.error(f"Le réalisateur IA n'a pas pu être lancé sur GitHub : {str(e)[:200]}", icon=":material/error:")
+        return
+    what = "écrit le storyboard (5 à 10 minutes)" if phase == "storyboard" else "réalise le film (20 à 60 minutes)"
+    st.session_state["vid_flash"] = (f"Le réalisateur IA {what}. Suivez son journal ici." if sent else
+                                     f"Phase « {phase} » prête. Pour la lancer : GitHub › Actions › « Création vidéo (réalisateur IA) » › Run "
+                                     f"workflow, identifiant {v['id']}, phase {phase} (ou ajoutez le secret GITHUB_DISPATCH_TOKEN).")
 
 
 def storyboard_strip(sb: dict) -> str:
@@ -4406,18 +4438,60 @@ def page_video_new():
         st.toast(st.session_state.pop("vid_flash"), icon=":material/movie:")
     v = video_by_id(st.session_state.get("vid_current"))
     if v is None:
-        video_brief_form()
+        mode = video_mode_choice()
+        video_brief_form(mode)
+    elif v.get("mode") == "sur_mesure":
+        video_agent_view(v)
     else:
         video_editor(v)
 
 
-def video_brief_form():
+def video_mode_choice() -> str:
+    """Deux façons de créer : le studio (scènes prêtes, quelques minutes) ou le réalisateur IA (skill shotcraft complet)."""
+    basket = st.session_state.get("vid_basket") or []
+    if not st.session_state.get("vid_mode"):
+        st.session_state["vid_mode"] = "sur_mesure" if basket else "studio"
+    st.markdown(
+        '<style>.fl-modes{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:4px 0 8px}'
+        '.fl-mode{border:1px solid var(--line);border-radius:16px;padding:16px 18px;background:var(--surface);position:relative}'
+        '.fl-mode.on{border-color:var(--cta);box-shadow:0 0 0 3px color-mix(in srgb,var(--cta) 18%,transparent)}'
+        '.fl-mode h4{margin:0 0 4px;font-size:1.02rem;display:flex;gap:8px;align-items:center}'
+        '.fl-mode p{margin:0 0 8px;color:var(--muted);font-size:.86rem;line-height:1.45}'
+        '.fl-mode ul{margin:0;padding-left:18px;font-size:.82rem;line-height:1.55}'
+        '.fl-mode .ico{font-size:22px;color:var(--cta)}'
+        '@media (max-width:760px){.fl-modes{grid-template-columns:1fr}}</style>', unsafe_allow_html=True)
+    mode = st.segmented_control("Mode de création", ["studio", "sur_mesure"], key="vid_mode",
+                                format_func=lambda m: _vd().MODES[m]) or "studio"
+    cards = {
+        "studio": ("bolt", "Studio rapide", "Claude compose un storyboard avec les scènes du studio, vous l'ajustez scène par scène, "
+                   "le rendu prend 3 à 6 minutes.",
+                   ["12 scènes prêtes, dont 6 animations signature shotcraft", "Modifiable à volonté, rendu illimité",
+                    "Coût : quelques centimes de Claude par storyboard"]),
+        "sur_mesure": ("movie_filter", "Réalisation sur mesure", "Un réalisateur IA (Claude Code + skill video-shotcraft complet) "
+                       "propose un storyboard que vous validez, puis écrit et rend un film unique.",
+                       ["Les 150 plans de la bibliothèque, adaptés à FLUGIA", "Storyboard à valider avant toute réalisation",
+                        "20 à 60 minutes · budget plafonné (12 $ ou 30 $)"]),
+    }
+    html = "".join(f'<div class="fl-mode{" on" if k == mode else ""}"><h4><span class="ico material-symbols-rounded">{ico}</span>{esc(t)}</h4>'
+                   f'<p>{esc(d)}</p><ul>{"".join(f"<li>{esc(x)}</li>" for x in pts)}</ul></div>'
+                   for k, (ico, t, d, pts) in cards.items())
+    st.markdown(f'<div class="fl-modes">{html}</div>', unsafe_allow_html=True)
+    return mode
+
+
+def video_brief_form(mode: str = "studio"):
     vd = _vd()
+    va = _va()
     key = _anthropic_key()
-    st.markdown('<div class="fl-focus">Méthode <b>video-shotcraft</b> : une idée par scène, ouverture calme, démonstrations '
-                'qui alternent avec des respirations, clôture sur le logo. Les chiffres et citations ne sont jamais inventés : '
-                'seuls ceux que vous fournissez sont utilisés.</div>', unsafe_allow_html=True)
-    with st.form("vid_brief", border=True):
+    custom = mode == "sur_mesure"
+    if not custom:
+        st.markdown('<div class="fl-focus">Méthode <b>video-shotcraft</b> : une idée par scène, ouverture calme, démonstrations '
+                    'qui alternent avec des respirations, clôture sur le logo. Les chiffres et citations ne sont jamais inventés : '
+                    'seuls ceux que vous fournissez sont utilisés.</div>', unsafe_allow_html=True)
+    plans_all = video_plans()["plans"]
+    plan_keys = [p["cle"] for p in plans_all]
+    plan_lbl = {p["cle"]: f"{p['cle']} · {p['categorie']}" for p in plans_all}
+    with st.form(f"vid_brief_{mode}", border=True):
         section("Le brief", "Plus il est précis, meilleur sera le premier storyboard.", icon="edit_note")
         c1, c2 = st.columns(2, gap="medium")
         titre = c1.text_input("Nom de la vidéo", placeholder="Ex. Présentation Co-Worker Marketing")
@@ -4433,7 +4507,7 @@ def video_brief_form():
         f1, f2, f3 = st.columns([1.4, 1, 1], gap="medium")
         fmt = f1.segmented_control("Format", list(vd.FORMATS), default="16:9", format_func=lambda k: k,
                                    help=" · ".join(f"{k} : {v}" for k, v in vd.FORMATS.items())) or "16:9"
-        duree = f2.slider("Durée visée", 10, 60, 30, step=5, format="%d s")
+        duree = f2.slider("Durée visée", 10, 90 if custom else 60, 30, step=5, format="%d s")
         ton = f3.selectbox("Ton", TONS_VIDEO)
         f4, f5 = st.columns(2, gap="medium")
         langue = f4.selectbox("Langue des textes", list(LANGUES_VIDEO), format_func=lambda k: LANGUES_VIDEO[k])
@@ -4443,9 +4517,25 @@ def video_brief_form():
         files = st.file_uploader("Captures", type=["png", "jpg", "jpeg", "webp"], accept_multiple_files=True, label_visibility="collapsed")
         descs = st.text_area("Ce que montre chaque capture (une ligne par capture, dans l'ordre)", height=70,
                              placeholder="Ex. tableau de bord des publications\nvalidation d'un post avant envoi")
-        go = st.form_submit_button("Composer le storyboard", icon=":material/auto_awesome:", type="primary", disabled=not key)
-    if not key:
+        plans, budget, intentions = [], "essentiel", ""
+        if custom:
+            section("Réalisation", "Choisissez des plans dans la bibliothèque (ou ajoutez-les depuis « Bibliothèque de plans ») et "
+                    "décrivez l'ambiance. Le réalisateur IA peut en écarter s'ils ne servent pas le propos.", icon="movie_filter")
+            basket = [k for k in st.session_state.get("vid_basket") or [] if k in plan_keys]
+            plans = st.multiselect("Plans souhaités", plan_keys, default=basket, format_func=lambda k: plan_lbl[k],
+                                   placeholder="Ex. brand-ink-open, deck-deal-flyin, logo-shrink-wordmark-lockup…")
+            intentions = st.text_area("Intentions de réalisation", height=80,
+                                      placeholder="Ex. vidéo de lancement très rythmée, ambiance nuit et néons bleus, "
+                                                  "ouverture sur le logo, montée en puissance jusqu'à l'offre d'essai")
+            budget = st.radio("Formule", list(va.BUDGETS), format_func=lambda b: va.BUDGETS[b][0], horizontal=True)
+        label = "Demander un storyboard au réalisateur IA" if custom else "Composer le storyboard"
+        go = st.form_submit_button(label, icon=":material/movie_filter:" if custom else ":material/auto_awesome:", type="primary",
+                                   disabled=not key and not custom)
+    if not key and not custom:
         st.caption("Ajoutez ANTHROPIC_API_KEY aux secrets de l'application pour composer les storyboards.")
+    if custom:
+        st.caption("Le réalisateur IA tourne sur GitHub Actions avec le secret ANTHROPIC_API_KEY du dépôt (workflow "
+                   "« Création vidéo (réalisateur IA) ») ; il ne reçoit ni la base de données ni les accès Supabase.")
     if not go:
         video_recent_strip()
         return
@@ -4457,7 +4547,8 @@ def video_brief_form():
     lines = [x.strip() for x in (descs or "").splitlines()]
     brief = {"titre": titre.strip(), "objectif": objectif, "public": public, "message": message, "points": points, "chiffres": chiffres,
              "citation": citation, "cta": cta, "format": fmt, "duree": duree, "ton": ton, "langue": langue, "musique": musique, "captures": []}
-    vid = video_write(lambda db: vd.create(db, titre.strip(), brief, None, viewer()))
+    agent = va.new_agent(plans, budget, intentions) if custom else None
+    vid = video_write(lambda db: vd.create(db, titre.strip(), brief, None, viewer(), mode=mode, agent=agent))
     if not vid or vid is True:
         return
     try:
@@ -4471,7 +4562,11 @@ def video_brief_form():
         return
     video_write(lambda db: vd.save(db, vid, brief=brief))
     st.session_state["vid_current"] = vid
-    start_storyboard_job(vid, brief)
+    if custom:
+        st.session_state.pop("vid_basket", None)
+        launch_agent({"id": vid}, "storyboard")
+    else:
+        start_storyboard_job(vid, brief)
     st.rerun()
 
 
@@ -4495,7 +4590,7 @@ def video_recent_strip():
     cols = st.columns(len(vids), gap="medium")
     for c, v in zip(cols, vids):
         with c.container(border=True):
-            st.markdown(f"**{esc(v['titre'])}**  \n{video_chip(v['statut'])}", unsafe_allow_html=True)
+            st.markdown(f"**{esc(v['titre'])}**  \n{video_chip(v['statut'])}{mode_chip(v)}", unsafe_allow_html=True)
             if st.button("Ouvrir", key=f"vid_open_{v['id']}", icon=":material/edit:", width="stretch"):
                 st.session_state["vid_current"] = v["id"]
                 st.rerun()
@@ -4558,6 +4653,8 @@ def video_editor(v: dict):
                 action = ("down", i)
             if r5.button("", key=f"{k}_{i}_del", icon=":material/delete:", help="Supprimer la scène"):
                 action = ("del", i)
+            if s["type"] in vd.SIGNATURE:
+                st.caption(f"Animation signature adaptée du plan « {vd.SIGNATURE[s['type']]} » de video-shotcraft.")
             for fkey, flabel, ftype in fields:
                 wkey = f"{k}_{i}_{fkey}"
                 if ftype == "text":
@@ -4580,7 +4677,9 @@ def video_editor(v: dict):
                     if img:
                         st.image(img, width=360)
     a1, a2 = st.columns([1.6, 3], vertical_alignment="bottom", gap="medium")
-    new_type = a1.selectbox("Ajouter une scène", list(vd.SCENES), format_func=lambda t: vd.SCENES[t][0], key=f"{k}_newtype")
+    new_type = a1.selectbox("Ajouter une scène", [t for t in vd.SCENES if caps or not vd.image_fields(t)],
+                            format_func=lambda t: vd.SCENES[t][0] + (" ✦" if t in vd.SIGNATURE else ""), key=f"{k}_newtype",
+                            help="✦ = animation signature portée de la bibliothèque video-shotcraft")
     if a2.button("Ajouter", icon=":material/add:", key=f"{k}_add"):
         action = ("add", new_type)
 
@@ -4597,7 +4696,13 @@ def video_editor(v: dict):
         elif kind == "add":
             default = {"title": {"text": "Nouveau *titre*"}, "screenshot": {"image": caps[0]["ref"] if caps else ""},
                        "stat": {"value": "10", "label": "Libellé"}, "list": {"title": "Titre", "items": ["Élément 1", "Élément 2", "Élément 3"]},
-                       "quote": {"text": "Citation"}, "outro": {"tagline": "Vos collaborateurs IA", "cta": brief.get("cta", "flugia.com")}}[arg]
+                       "quote": {"text": "Citation"}, "outro": {"tagline": "Vos collaborateurs IA", "cta": brief.get("cta", "flugia.com")},
+                       "brand": {"kicker": "Vos AI Co-Workers"},
+                       "prompt": {"text": "Réponds aux avis Google de la semaine", "label": "AI Co-Worker Marketing"},
+                       "bars": {"title": "Titre", "items": ["Libellé A : 10", "Libellé B : 20", "Libellé C : 15"]},
+                       "compare": {"before": caps[0]["ref"] if caps else "", "after": caps[-1]["ref"] if caps else ""},
+                       "cards": {"title": "Titre", "items": ["Marketing — posts et avis", "Service client — réponses 24/7", "Ventes — relances"]},
+                       "hub": {"title": "Branché sur vos outils", "items": ["Gmail", "Outlook", "Google Agenda"]}}[arg]
             pos = len(scenes) - 1 if scenes and scenes[-1]["type"] == "outro" and arg != "outro" else len(scenes)
             scenes.insert(pos, {"type": arg, "duration": 3.5, "transition": "fade", **default})
         for key_ in [x for x in st.session_state if str(x).startswith(f"{k}_") and x not in (f"{k}_fmt", f"{k}_music", f"{k}_vol")]:
@@ -4628,6 +4733,154 @@ def video_editor(v: dict):
         st.success("La vidéo est prête : retrouvez-la dans « Mes vidéos ». Relancez le rendu après vos modifications.", icon=":material/check_circle:")
 
 
+# ---------- réalisation sur mesure (réalisateur IA)
+AGENT_STEPS = [("brief", "Brief"), ("agent_storyboard", "Storyboard IA"), ("a_valider", "Votre validation"),
+               ("agent_realisation", "Réalisation"), ("pret", "Film prêt")]
+
+
+def agent_steps_html(v: dict) -> str:
+    order = [k for k, _ in AGENT_STEPS]
+    agent = v.get("agent") or {}
+    cur = v["statut"]
+    if cur == "erreur":
+        cur = "agent_realisation" if agent.get("phase") == "realisation" else "agent_storyboard"
+    if cur not in order:
+        cur = "brief"
+    at = order.index(cur)
+    cells = []
+    for i, (k, lbl) in enumerate(AGENT_STEPS):
+        state = "done" if i < at or (k == "pret" and cur == "pret") else ("now" if i == at else "")
+        if v["statut"] == "erreur" and i == at:
+            state = "err"
+        cells.append(f'<div class="st {state}"><i>{i + 1}</i><span>{esc(lbl)}</span></div>')
+    return ('<style>.fl-steps{display:flex;gap:6px;margin:4px 0 12px;flex-wrap:wrap}.fl-steps .st{flex:1;min-width:120px;display:flex;'
+            'gap:8px;align-items:center;padding:9px 12px;border-radius:12px;border:1px solid var(--line);background:var(--surface);'
+            'font-size:.84rem;color:var(--muted)}.fl-steps i{font-style:normal;width:22px;height:22px;border-radius:11px;display:flex;'
+            'align-items:center;justify-content:center;background:var(--line);font-size:.75rem;font-weight:700;color:var(--ink)}'
+            '.fl-steps .done i{background:#0A7D1E;color:#fff}.fl-steps .now{border-color:var(--cta);color:var(--ink);font-weight:600}'
+            '.fl-steps .now i{background:var(--cta);color:#fff}.fl-steps .err{border-color:#C62F30}.fl-steps .err i{background:#C62F30;'
+            'color:#fff}</style><div class="fl-steps">' + "".join(cells) + "</div>")
+
+
+@st.fragment(run_every=12)
+def agent_journal(vid: str, statut: str):
+    """Journal en direct du réalisateur IA ; recharge la page quand la phase change d'état."""
+    load_videos.clear()
+    v = video_by_id(vid)
+    if not v:
+        return
+    if v["statut"] != statut:
+        st.rerun(scope="app")
+    lines = (v.get("agent") or {}).get("journal") or []
+    st.markdown(f'<div class="fl-journal">{"<br>".join(esc(x) for x in lines[-40:]) or "En attente du démarrage sur GitHub Actions…"}</div>',
+                unsafe_allow_html=True)
+
+
+def video_agent_view(v: dict):
+    vd, va = _vd(), _va()
+    storage = video_storage()
+    agent = v.get("agent") or {}
+    brief = v.get("brief") or {}
+    st.markdown('<style>.fl-journal{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;background:#0B1020;color:#D6DEFF;'
+                'border-radius:14px;padding:14px 16px;max-height:360px;overflow:auto;white-space:pre-wrap}</style>', unsafe_allow_html=True)
+    top1, top2 = st.columns([4, 1.4], vertical_alignment="center", gap="medium")
+    cost = float(agent.get("cout") or 0)
+    top1.markdown(f'<div class="fl-head-mini"><b style="font-size:1.15rem">{esc(v["titre"])}</b> &nbsp; {video_chip(v["statut"])}{mode_chip(v)}'
+                  f'<span style="color:var(--muted);font-size:.85rem"> &nbsp;· {esc(v["format"])} · {esc(va.BUDGETS.get(agent.get("budget"), ("",))[0])}'
+                  f' · coût à ce jour {cost:.2f} $</span></div>', unsafe_allow_html=True)
+    if top2.button("Nouvelle vidéo", icon=":material/add:", type="tertiary", width="stretch"):
+        st.session_state.pop("vid_current", None)
+        st.rerun()
+    st.markdown(agent_steps_html(v), unsafe_allow_html=True)
+    statut = v["statut"]
+
+    if statut in AGENT_RUNNING:
+        what = "écrit le storyboard" if statut == "agent_storyboard" else "réalise le film"
+        section(f"Le réalisateur IA {what}", "Journal en direct (mis à jour toutes les 12 s). Vous pouvez quitter la page : "
+                "le travail continue sur GitHub Actions.", icon="smart_toy")
+        agent_journal(v["id"], statut)
+    if statut == "erreur":
+        st.error(f"Le réalisateur IA s'est arrêté : {short(v.get('erreur') or 'erreur inconnue', 400)}", icon=":material/error:")
+        phase = agent.get("phase") or "storyboard"
+        c1, c2 = st.columns(2, gap="medium")
+        if c1.button(f"Relancer la phase « {phase} »", icon=":material/replay:", type="primary", width="stretch"):
+            launch_agent(v, phase)
+            st.rerun()
+        if agent.get("proposition") and c2.button("Revenir au storyboard proposé", icon=":material/undo:", width="stretch"):
+            video_write(lambda db: vd.save(db, v["id"], statut="a_valider", erreur=None))
+            st.rerun()
+
+    if agent.get("proposition") and statut in ("a_valider", "erreur", "agent_realisation", "pret"):
+        when_ = str(agent.get("propose_le") or "")[:16].replace("T", " ")
+        section("Storyboard proposé", (f"Proposé le {esc(when_)} UTC · " if when_ else "")
+                + ("relisez-le : rien n'est réalisé avant votre validation." if statut == "a_valider" else "version validée."),
+                icon="description")
+        with st.container(border=True, height=520 if statut == "a_valider" else 320):
+            st.markdown(agent["proposition"])
+    if statut == "a_valider":
+        with st.form(f"agent_ok_{v['id']}", border=True):
+            retours = st.text_area("Vos retours (facultatif)", height=90,
+                                   placeholder="Ex. raccourcir l'ouverture, garder le plan des cartes, finir sur l'essai gratuit")
+            c1, c2 = st.columns(2, gap="medium")
+            ok = c1.form_submit_button("Valider et réaliser le film", icon=":material/movie:", type="primary", width="stretch")
+            again = c2.form_submit_button("Demander une nouvelle proposition", icon=":material/refresh:", width="stretch")
+        st.caption(f"La réalisation est plafonnée à {va.BUDGETS.get(agent.get('budget'), va.BUDGETS['essentiel'])[1]:.0f} $ "
+                   "de Claude et dure 20 à 60 minutes.")
+        if ok:
+            launch_agent(v, "realisation", retours)
+            st.rerun()
+        if again:
+            if not (retours or "").strip():
+                st.warning("Indiquez ce qui doit changer pour la nouvelle proposition.", icon=":material/warning:")
+            else:
+                launch_agent(v, "storyboard", retours)
+                st.rerun()
+
+    if statut == "pret" and v.get("fichier"):
+        section("Le film", icon="movie")
+        url = storage.signed_url(v["fichier"], 3600)
+        if url:
+            st.video(url)
+        d1, d2 = st.columns(2, gap="medium")
+        name = re.sub(r"[^a-zA-Z0-9-]+", "-", v["titre"]).strip("-").lower() or "video"
+        if url and storage.remote:
+            d1.link_button("Télécharger le MP4", f"{url}&download={name}.mp4", icon=":material/download:", width="stretch")
+        elif url:
+            d1.download_button("Télécharger le MP4", storage.download(v["fichier"]), f"{name}.mp4", mime="video/mp4",
+                               icon=":material/download:", width="stretch")
+        if agent.get("projet"):
+            purl = storage.signed_url(agent["projet"], 3600)
+            if purl and storage.remote:
+                d2.link_button("Projet Remotion (zip)", f"{purl}&download={name}-projet.zip", icon=":material/folder_zip:", width="stretch")
+            elif purl:
+                d2.download_button("Projet Remotion (zip)", storage.download(agent["projet"]), f"{name}-projet.zip",
+                                   mime="application/zip", icon=":material/folder_zip:", width="stretch")
+        if agent.get("resume"):
+            with st.expander("Notes du réalisateur IA", icon=":material/notes:"):
+                st.markdown(agent["resume"])
+        with st.form(f"agent_again_{v['id']}", border=True):
+            retours = st.text_area("Une retouche ?", height=80, placeholder="Ex. ralentir la fin, changer la musique, plan 3 plus court")
+            if st.form_submit_button("Relancer la réalisation avec ces retours", icon=":material/replay:"):
+                if (retours or "").strip():
+                    launch_agent(v, "realisation", retours)
+                    st.rerun()
+                st.warning("Décrivez la retouche souhaitée.", icon=":material/warning:")
+
+    with st.expander("Brief et plans demandés", icon=":material/assignment:"):
+        st.markdown(f"**Objectif** : {esc(brief.get('objectif') or '—')}  \n**Message** : {esc(brief.get('message') or '—')}  \n"
+                    f"**Durée visée** : {brief.get('duree', '—')} s · **Langue** : {esc(brief.get('langue') or '—')}")
+        if agent.get("plans"):
+            st.markdown("**Plans** : " + ", ".join(f"`{p}`" for p in agent["plans"]))
+        if agent.get("intentions"):
+            st.markdown(f"**Intentions** : {esc(agent['intentions'])}")
+        for r in agent.get("retours") or []:
+            st.caption(f"Retour ({r.get('phase')}, {str(r.get('le', ''))[:16].replace('T', ' ')}) : {r['texte']}")
+    if statut not in AGENT_RUNNING and statut != "pret" and not agent.get("proposition") and statut != "erreur":
+        if st.button("Demander le storyboard au réalisateur IA", icon=":material/movie_filter:", type="primary"):
+            launch_agent(v, "storyboard")
+            st.rerun()
+
+
 # ---------- page : mes vidéos
 @st.fragment(run_every=15)
 def video_status_watch(pending: tuple):
@@ -4636,7 +4889,8 @@ def video_status_watch(pending: tuple):
     now_ = tuple((v["id"], v["statut"]) for v in load_videos(DB_URL) if v["id"] in {p[0] for p in pending})
     if now_ != pending:
         st.rerun(scope="app")
-    st.caption("Rendu en cours : cette page se mettra à jour d'elle-même (3 à 6 minutes par vidéo).")
+    st.caption("Travail en cours : cette page se mettra à jour d'elle-même (3 à 6 minutes par rendu studio, "
+               "davantage pour une réalisation sur mesure).")
 
 
 def page_video_list():
@@ -4649,7 +4903,7 @@ def page_video_list():
     if not vids:
         empty("Aucune vidéo pour l'instant. Créez-en une dans « Nouvelle vidéo ».")
         return
-    pending = tuple((v["id"], v["statut"]) for v in vids if v["statut"] in ("en_file", "rendu"))
+    pending = tuple((v["id"], v["statut"]) for v in vids if v["statut"] in ("en_file", "rendu", *AGENT_RUNNING))
     if pending:
         video_status_watch(pending)
     storage = video_storage()
@@ -4660,7 +4914,8 @@ def page_video_list():
                 sb = v.get("storyboard") or {}
                 meta = f"{esc(v['format'])}" + (f" · {brand.num(v['duree'] or vd.total_seconds(sb), 1)} s" if sb else "")
                 when = pd.to_datetime(v["cree_le"], utc=True).tz_convert("Europe/Brussels")
-                st.markdown(f"**{esc(v['titre'])}** &nbsp; {video_chip(v['statut'])}  \n"
+                custom = v.get("mode") == "sur_mesure"
+                st.markdown(f"**{esc(v['titre'])}** &nbsp; {video_chip(v['statut'])}{mode_chip(v)}  \n"
                             f"<span style='color:var(--muted);font-size:.82rem'>{meta} · créée le {esc(brand.day(when.date(), True))}"
                             f"{(' par ' + esc(v['cree_par'].split('@')[0])) if v.get('cree_par') else ''}</span>", unsafe_allow_html=True)
                 if v["statut"] == "pret" and v.get("fichier"):
@@ -4678,27 +4933,39 @@ def page_video_list():
                     st.error(short(v.get("erreur") or "Erreur inconnue", 240), icon=":material/error:")
                 elif v["statut"] in ("en_file", "rendu"):
                     st.info("Rendu en cours…" if v["statut"] == "rendu" else "En attente de rendu…", icon=":material/hourglass_top:")
+                elif v["statut"] in AGENT_RUNNING:
+                    st.info(_vd().STATUTS[v["statut"]] + "…", icon=":material/smart_toy:")
+                elif v["statut"] == "a_valider":
+                    st.warning("Le storyboard du réalisateur IA attend votre validation.", icon=":material/rate_review:")
                 else:
                     st.caption("Brouillon : ouvrez-la pour ajuster le storyboard et lancer le rendu.")
                 b1, b2, b3, b4 = st.columns(4)
                 if b1.button("Ouvrir", key=f"vid_edit_{v['id']}", icon=":material/edit:", width="stretch"):
                     st.session_state["vid_current"] = v["id"]
                     st.switch_page(PG_VID_NEW)
-                if b2.button("Relancer" if v.get("rendu_le") else "Rendu", key=f"vid_rerender_{v['id']}", icon=":material/replay:" if v.get("rendu_le") else ":material/movie:",
+                if custom:
+                    projet = (v.get("agent") or {}).get("projet")
+                    purl = storage.signed_url(projet, 3600) if projet and storage.remote else None
+                    if purl:
+                        b2.link_button("Projet", f"{purl}&download=projet-{v['id']}.zip", icon=":material/folder_zip:", width="stretch")
+                    b3.markdown(f"<span style='color:var(--muted);font-size:.8rem'>Coût IA {float((v.get('agent') or {}).get('cout') or 0):.2f} $</span>",
+                                unsafe_allow_html=True)
+                elif b2.button("Relancer" if v.get("rendu_le") else "Rendu", key=f"vid_rerender_{v['id']}", icon=":material/replay:" if v.get("rendu_le") else ":material/movie:",
                              width="stretch", disabled=not sb or v["statut"] in ("en_file", "rendu"),
                              help="Relancer le rendu" if v.get("rendu_le") else "Lancer le rendu"):
                     launch_render(v)
                     st.rerun()
-                with b3.popover("Décliner", icon=":material/aspect_ratio:", use_container_width=True):
-                    st.caption("Crée une copie dans un autre format (les textes et scènes sont conservés).")
-                    for f_ in [x for x in vd.FORMATS if x != v["format"]]:
-                        if st.button(f"Format {f_}", key=f"vid_dup_{v['id']}_{f_}", width="stretch"):
-                            nb = {**(v.get("brief") or {}), "format": f_}
-                            ns = vd.validate({**sb, "format": f_}) | {"notes": sb.get("notes", "")} if sb else None
-                            nid = video_write(lambda db: vd.create(db, f"{v['titre']} ({f_})", nb, ns, viewer()))
-                            if nid and nid is not True:
-                                st.session_state["vid_current"] = nid
-                                st.switch_page(PG_VID_NEW)
+                if not custom:
+                    with b3.popover("Décliner", icon=":material/aspect_ratio:", use_container_width=True):
+                        st.caption("Crée une copie dans un autre format (les textes et scènes sont conservés).")
+                        for f_ in [x for x in vd.FORMATS if x != v["format"]]:
+                            if st.button(f"Format {f_}", key=f"vid_dup_{v['id']}_{f_}", width="stretch"):
+                                nb = {**(v.get("brief") or {}), "format": f_}
+                                ns = vd.validate({**sb, "format": f_}) | {"notes": sb.get("notes", "")} if sb else None
+                                nid = video_write(lambda db: vd.create(db, f"{v['titre']} ({f_})", nb, ns, viewer()))
+                                if nid and nid is not True:
+                                    st.session_state["vid_current"] = nid
+                                    st.switch_page(PG_VID_NEW)
                 with b4.popover("", icon=":material/delete:", use_container_width=True, help="Supprimer"):
                     st.caption("Supprimer la vidéo, ses captures et le fichier rendu ?")
                     if st.button("Supprimer définitivement", key=f"vid_del_{v['id']}", type="primary"):
@@ -4719,9 +4986,21 @@ def page_video_library():
     plans = data["plans"]
     page_header(VID_STAGE, "Bibliothèque de plans", "150 animations de référence de video-shotcraft, pour trouver l'inspiration et "
                 "briefer une vidéo sur mesure.", sup="Studio vidéo", cta=(PG_VID_NEW, "Nouvelle vidéo", ":material/add_circle:"))
-    st.markdown('<div class="fl-focus">Les plans marqués <b>Dans le studio</b> ont inspiré les scènes du studio (titre, capture animée, '
-                'chiffre, liste, clôture, éclair). Les autres servent de référence : citez leur nom dans le brief ou pour une vidéo '
-                'sur mesure réalisée avec le skill video-shotcraft dans Claude Code.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="fl-focus">Deux façons de les utiliser : les plans marqués <b>Dans le studio</b> existent comme scènes du '
+                '<b>Studio rapide</b> (dont 6 animations signature) ; <b>tous</b> les plans peuvent être ajoutés à votre sélection '
+                'pour une <b>Réalisation sur mesure</b> par le réalisateur IA.</div>', unsafe_allow_html=True)
+    basket = st.session_state.setdefault("vid_basket", [])
+    if basket:
+        k1, k2, k3 = st.columns([3, 1.6, 0.9], vertical_alignment="center", gap="small")
+        k1.markdown(f"**Ma sélection · {len(basket)} plan(s)** : " + ", ".join(f"`{esc(b)}`" for b in basket[:8])
+                    + (" …" if len(basket) > 8 else ""))
+        if k2.button("Réaliser sur mesure", icon=":material/movie_filter:", type="primary", width="stretch", key="vlib_go"):
+            st.session_state["vid_mode"] = "sur_mesure"
+            st.session_state.pop("vid_current", None)
+            st.switch_page(PG_VID_NEW)
+        if k3.button("Vider", icon=":material/clear_all:", type="tertiary", width="stretch", key="vlib_clear"):
+            st.session_state["vid_basket"] = []
+            st.rerun()
     f1, f2, f3 = st.columns([2.2, 1.2, 1], vertical_alignment="bottom", gap="medium")
     q = f1.text_input("Rechercher", placeholder="Ex. logo, chart, typewriter, phone…", key="vlib_q")
     energies = f2.pills("Énergie", ["basse", "moyenne", "haute"], selection_mode="multi", key="vlib_en")
@@ -4745,6 +5024,11 @@ def page_video_library():
                             f"{esc(p['energie'])}{(' · ' + brand.num(p['duree'], 1) + ' s') if p.get('duree') else ''}</span>",
                             unsafe_allow_html=True)
                 st.caption(p["description"])
+                inside = p["cle"] in basket
+                if st.button("Retirer de ma sélection" if inside else "Ajouter à ma sélection", key=f"vlib_add_{p['cle']}",
+                             icon=":material/remove_circle:" if inside else ":material/add_circle:", type="tertiary"):
+                    st.session_state["vid_basket"] = [b for b in basket if b != p["cle"]] if inside else [*basket, p["cle"]][:24]
+                    st.rerun()
     if pages > 1:
         n1, n2, n3 = st.columns([1, 2, 1])
         if n1.button("Précédent", disabled=pg <= 1, icon=":material/chevron_left:", key="vlib_prev"):

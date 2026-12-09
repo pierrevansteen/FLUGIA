@@ -181,6 +181,20 @@ def cmd_presse(args):
         print("Sujets presse : " + (", ".join(sent) if sent else "affichés dans la console"))
 
 
+def cmd_video_agent(args):
+    """Phase du réalisateur IA (Claude Code + skill video-shotcraft) : lancé par le workflow video-agent.yml."""
+    from . import video, video_agent
+    from .db import DB
+
+    storage = video.Storage.from_secrets(os.environ.get)
+    db = DB()
+    try:
+        agent = video_agent.run_phase(db, storage, args.id, args.phase)
+    finally:
+        db.close()
+    print(f"Phase {args.phase} terminée · coût cumulé {agent.get('cout', 0):.2f} $")
+
+
 def cmd_video_render(args):
     """Rend les vidéos en attente (ou --id) : lancé par le workflow video.yml."""
     from . import video
@@ -231,6 +245,10 @@ def main(argv=None):
     sp.add_argument("--no-notify", action="store_true")
     sp.set_defaults(func=cmd_presse)
     sub.add_parser("dashboard").set_defaults(func=cmd_dashboard)
+    sp = sub.add_parser("video-agent", help="réalisateur IA : phase storyboard ou réalisation d'une vidéo sur mesure")
+    sp.add_argument("--id", required=True, help="identifiant de la vidéo")
+    sp.add_argument("--phase", required=True, choices=["storyboard", "realisation"])
+    sp.set_defaults(func=cmd_video_agent)
     sp = sub.add_parser("video-render", help="rendre les vidéos en attente (Création vidéo)")
     sp.add_argument("--id", help="identifiant d'une vidéo précise")
     sp.set_defaults(func=cmd_video_render)

@@ -11,6 +11,12 @@ import { StatScene } from "./scenes/StatScene";
 import { ListScene } from "./scenes/ListScene";
 import { QuoteScene } from "./scenes/QuoteScene";
 import { OutroScene } from "./scenes/OutroScene";
+import { BrandScene } from "./scenes/BrandScene";
+import { PromptScene } from "./scenes/PromptScene";
+import { BarsScene } from "./scenes/BarsScene";
+import { CompareScene } from "./scenes/CompareScene";
+import { CardsScene } from "./scenes/CardsScene";
+import { HubScene } from "./scenes/HubScene";
 import { bezier } from "./lib/anim";
 
 const renderScene = (scene: Scene, dur: number) => {
@@ -21,6 +27,12 @@ const renderScene = (scene: Scene, dur: number) => {
     case "list": return <ListScene scene={scene} dur={dur} />;
     case "quote": return <QuoteScene scene={scene} dur={dur} />;
     case "outro": return <OutroScene scene={scene} dur={dur} />;
+    case "brand": return <BrandScene scene={scene} dur={dur} />;
+    case "prompt": return <PromptScene scene={scene} dur={dur} />;
+    case "bars": return <BarsScene scene={scene} dur={dur} />;
+    case "compare": return <CompareScene scene={scene} dur={dur} />;
+    case "cards": return <CardsScene scene={scene} dur={dur} />;
+    case "hub": return <HubScene scene={scene} dur={dur} />;
     default: return null;
   }
 };

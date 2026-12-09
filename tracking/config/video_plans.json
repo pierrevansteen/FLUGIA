@@ -80,7 +80,7 @@
 "duree": 5.0,
 "description": "Before and after views share one frame while a fast-then-slow slider reveals the processed result.",
 "video": "https://vincentwei1021.github.io/video-shotcraft/media/before-after-slider-scrub.mp4",
-"studio": null
+"studio": "Avant / après"
 },
 {
 "cle": "bezier-source-converge-merge",
@@ -140,7 +140,7 @@
 "duree": 2.8,
 "description": "Ink crosshairs draw in, the wordmark stamps letter by letter, a subtitle types on, then the lockup holds and lifts away.",
 "video": "https://vincentwei1021.github.io/video-shotcraft/media/brand-ink-open.mp4",
-"studio": null
+"studio": "Ouverture de marque"
 },
 {
 "cle": "panel-to-canvas",
@@ -330,7 +330,7 @@
 "duree": 5.0,
 "description": "A physical card stack opens the scene, then cards accelerate into a live grid as the camera follows the growing page.",
 "video": "https://vincentwei1021.github.io/video-shotcraft/media/deck-deal-flyin.mp4",
-"studio": null
+"studio": "Cartes distribuées"
 },
 {
 "cle": "multiplane",
@@ -440,7 +440,7 @@
 "duree": 3.3,
 "description": "A fixed-width glass pill pops in slightly oversized and settles, glowing with an accent gradient inside that fades out as a placeholder sentence types across it.",
 "video": "https://vincentwei1021.github.io/video-shotcraft/media/glass-pill-dictation-typing.mp4",
-"studio": null
+"studio": "Demande tapée"
 },
 {
 "cle": "glitch-cycle",
@@ -580,7 +580,7 @@
 "duree": 0.5,
 "description": "A page flips 180 degrees into an integration hub where five app icons pop in together and rainbow light tubes connect with pulses flowing through them.",
 "video": "https://vincentwei1021.github.io/video-shotcraft/media/integration-hub-map.mp4",
-"studio": null
+"studio": "Carte des connexions"
 },
 {
 "cle": "lead-word-zoom-assemble",
@@ -1420,7 +1420,7 @@
 "duree": 5.0,
 "description": "Sixteen bars rise in a staggered sweep where height, hue, travel distance and blur are each spread as a gradient across the row, then a second beat re-origins the stagger at the center so the pulse amplitude fans out symmetrically.",
 "video": "https://vincentwei1021.github.io/video-shotcraft/media/value-stagger-gradient.mp4",
-"studio": "Chiffre clé"
+"studio": "Barres de chiffres"
 },
 {
 "cle": "vertical-word-roll-blur-cycle",

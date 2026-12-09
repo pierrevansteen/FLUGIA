@@ -1,0 +1,82 @@
+name: Création vidéo (réalisateur IA)
+
+# Réalisation sur mesure : Claude Code + skill video-shotcraft complet réalise une vidéo en deux phases, lancées depuis
+# l'interface de pilotage (Création vidéo > Nouvelle vidéo > « Réalisation sur mesure ») :
+#   storyboard  → Claude rédige le storyboard détaillé (≈ 5 à 10 min), la vidéo passe « à valider » ;
+#   realisation → après validation, Claude écrit le projet Remotion et rend le film (≈ 20 à 60 min).
+# Budget plafonné par phase (voir tracking/flugia_tracking/video_agent.py). Claude tourne avec un environnement réduit :
+# il ne reçoit que ANTHROPIC_API_KEY (pas la base de données, ni Supabase, ni de jeton GitHub).
+
+on:
+  workflow_dispatch:
+    inputs:
+      video_id:
+        description: "Identifiant de la vidéo sur mesure"
+        required: true
+      phase:
+        description: "Phase à exécuter"
+        required: true
+        type: choice
+        options: [storyboard, realisation]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: video-agent-${{ github.event.inputs.video_id }}
+  cancel-in-progress: false
+
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      SHOTCRAFT_REF: 24243efc76d8b73f5d21345f3bd077eb68ad7777   # identique à video_agent.SHOTCRAFT_REF
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # aucun jeton GitHub laissé sur le disque pendant que Claude travaille
+
+      - name: Vérifier la configuration
+        run: |
+          missing=""
+          for v in DATABASE_URL SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY ANTHROPIC_API_KEY; do
+            [ -z "${!v}" ] && missing="$missing $v"
+          done
+          if [ -n "$missing" ]; then echo "::error::Secrets manquants :$missing"; exit 1; fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: tracking/requirements.txt
+
+      - run: pip install -r tracking/requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Installer Claude Code et le skill video-shotcraft (version épinglée)
+        run: |
+          npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.337
+          mkdir -p "$HOME/.claude/skills"
+          git clone --filter=blob:none https://github.com/Vincentwei1021/video-shotcraft "$HOME/.claude/skills/video-shotcraft"
+          git -C "$HOME/.claude/skills/video-shotcraft" checkout --quiet "$SHOTCRAFT_REF"
+          claude --version
+
+      - name: Outils de rendu (navigateur, ffmpeg, polices)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-liberation fonts-noto-color-emoji libnss3 libgbm1 > /dev/null
+
+      - name: Exécuter la phase
+        working-directory: tracking
+        env:
+          VIDEO_ID: ${{ github.event.inputs.video_id }}   # passés par variables (jamais interpolés dans le script)
+          PHASE: ${{ github.event.inputs.phase }}
+        run: python -m flugia_tracking video-agent --id "$VIDEO_ID" --phase "$PHASE"
