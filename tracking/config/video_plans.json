@@ -1,0 +1,1506 @@
+{
+"source": "https://github.com/Vincentwei1021/video-shotcraft (Apache-2.0)",
+"galerie": "https://vincentwei1021.github.io/video-shotcraft/",
+"plans": [
+{
+"cle": "assemble-then-type-flyin",
+"carte": "assemble-then-type-flyin",
+"categorie": "Lumière et accents",
+"energie": "haute",
+"duree": 5.6,
+"description": "Textless component shells fly in from every direction onto an empty dark grid, then every character arrives from 3D space with its own large rotation and settles into position.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/assemble-then-type-flyin.mp4",
+"studio": null
+},
+{
+"cle": "aurora-bloom-bg-flip",
+"carte": "aurora-bloom-bg-flip",
+"categorie": "Lumière et accents",
+"energie": "haute",
+"duree": 5.2,
+"description": "A soft purple-orange aurora blob rises from the bottom of a light frame, then the whole background slams dark in under half a second while the copy blur-swaps to a new line.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/aurora-bloom-bg-flip.mp4",
+"studio": null
+},
+{
+"cle": "autolayout-gap-dial",
+"carte": "autolayout-gap-dial",
+"categorie": "Démonstration d'usage",
+"energie": "moyenne",
+"duree": 5.0,
+"description": "A gap value dial pushes a row of blocks apart in real time while badge digits tick, then everything springs back into place.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/autolayout-gap-dial.mp4",
+"studio": null
+},
+{
+"cle": "avatar-bracket-carousel",
+"carte": "avatar-bracket-carousel",
+"categorie": "Arrivée d'interface",
+"energie": "moyenne",
+"duree": 5.2,
+"description": "A four-corner focus bracket stays locked mid-sentence while a vertical queue of avatars springs through it three times, each one sharpening and growing as it enters the frame and shrinking, dimming and blurring as it leaves.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/avatar-bracket-carousel.mp4",
+"studio": null
+},
+{
+"cle": "basic-3d-scene",
+"carte": "basic-3d-scene",
+"categorie": "Mouvements de caméra",
+"energie": "moyenne",
+"duree": 7.5,
+"description": "Impress-style spatial slides: cards sit at scattered 3D poses and the camera flies to align with each one by inverting its transform, ending on a pulled-back overview where every card lights up.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/basic-3d-scene.mp4",
+"studio": null
+},
+{
+"cle": "paparazzi-flash",
+"carte": "beat-cut-moves",
+"categorie": "Rythme et montage",
+"energie": "haute",
+"duree": 4.7,
+"description": "Three white flashes each hard-cut to a different crop of the same subject (wide, card, digits), settling on the number.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/paparazzi-flash.mp4",
+"studio": "Transition éclair"
+},
+{
+"cle": "beat-step-list-theme-cycle",
+"carte": "beat-step-list-theme-cycle",
+"categorie": "Rythme et montage",
+"energie": "haute",
+"duree": 4.7,
+"description": "An adjective list steps up one row per beat while a fixed center pill catches each word and the background recolors on the same beat.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/beat-step-list-theme-cycle.mp4",
+"studio": null
+},
+{
+"cle": "before-after-slider-scrub",
+"carte": "before-after-slider-scrub",
+"categorie": "Données et chiffres",
+"energie": "moyenne",
+"duree": 5.0,
+"description": "Before and after views share one frame while a fast-then-slow slider reveals the processed result.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/before-after-slider-scrub.mp4",
+"studio": "Avant / après"
+},
+{
+"cle": "bezier-source-converge-merge",
+"carte": "bezier-source-converge-merge",
+"categorie": "Arrivée d'interface",
+"energie": "haute",
+"duree": 5.6,
+"description": "Four source nodes each draw a thin bezier curve toward one convergence point, then slide along their own curve and shrink as if swallowed, while accent data packets glide the paths and the curves erase backward.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/bezier-source-converge-merge.mp4",
+"studio": null
+},
+{
+"cle": "blur-slide",
+"carte": "blur-slide",
+"categorie": "Titres et textes",
+"energie": "basse",
+"duree": 4.0,
+"description": "Title words rise into place one after another as vertical offset, blur, and opacity converge on a single shared ease, with the subtitle following before the title settles.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/blur-slide.mp4",
+"studio": null
+},
+{
+"cle": "bottom-push-stack-wipe",
+"carte": "bottom-push-stack-wipe",
+"categorie": "Transitions",
+"energie": "moyenne",
+"duree": 5.7,
+"description": "Each new scene pushes up from the bottom edge with its own saturated background color, physically shoving the old scene out of frame.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/bottom-push-stack-wipe.mp4",
+"studio": null
+},
+{
+"cle": "brace-expand",
+"carte": "brace-expand",
+"categorie": "Titres et textes",
+"energie": "moyenne",
+"duree": 4.0,
+"description": "A tight pair of braces appears at center, then springs apart and scales up to title size, revealing the text through a clip width bound strictly to the brace gap.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/brace-expand.mp4",
+"studio": null
+},
+{
+"cle": "brand-frame-snap",
+"carte": "brand-frame-snap",
+"categorie": "Lumière et accents",
+"energie": "haute",
+"duree": 4.7,
+"description": "A thick brand-color frame grows around the screen before content arrives, then hard-flips its color on the same frame the inner layout switches.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/brand-frame-snap.mp4",
+"studio": null
+},
+{
+"cle": "brand-ink-open",
+"carte": "brand-ink-open",
+"categorie": "Ouverture et marque",
+"energie": "basse",
+"duree": 2.8,
+"description": "Ink crosshairs draw in, the wordmark stamps letter by letter, a subtitle types on, then the lockup holds and lifts away.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/brand-ink-open.mp4",
+"studio": "Ouverture de marque"
+},
+{
+"cle": "panel-to-canvas",
+"carte": "canvas-materialize-moves",
+"categorie": "Démonstration d'usage",
+"energie": "moyenne",
+"duree": 5.0,
+"description": "Checkboxes tick themselves, then table rows arc out of the panel and morph mid-flight into canvas cards, landing with casual tilts.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/panel-to-canvas.mp4",
+"studio": null
+},
+{
+"cle": "diagram-cascade",
+"carte": "canvas-materialize-moves",
+"categorie": "Démonstration d'usage",
+"energie": "moyenne",
+"duree": 5.0,
+"description": "A typed prompt sprouts a diagram tree: root, children, grandchildren pop layer by layer with connector lines drawing ahead of each node.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/diagram-cascade.mp4",
+"studio": null
+},
+{
+"cle": "card-flip-reveal",
+"carte": "card-flip-reveal",
+"categorie": "Transitions",
+"energie": "haute",
+"duree": 5.0,
+"description": "Feature cards rotate 180 degrees around the Y axis, flash at the edge, and reveal a large result on the back.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/card-flip-reveal.mp4",
+"studio": null
+},
+{
+"cle": "card-flock-tumble",
+"carte": "card-flock-tumble",
+"categorie": "Transitions",
+"energie": "haute",
+"duree": 1.5,
+"description": "Three UI cards tumble in 3D from edge-on to a stepped formation, keep slowly rotating, then collapse inward and burst into a smoke ring under a giant word.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/card-flock-tumble.mp4",
+"studio": null
+},
+{
+"cle": "card-stack",
+"carte": "card-stack",
+"categorie": "Arrivée d'interface",
+"energie": "haute",
+"duree": 5.0,
+"description": "Eight cards spring up from below the frame one after another and pile into a single stack, then the whole pile fans out into a 3D arc as each card rotates, slides sideways and steps back in depth.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/card-stack.mp4",
+"studio": null
+},
+{
+"cle": "carousel-3d",
+"carte": "carousel-3d",
+"categorie": "Arrivée d'interface",
+"energie": "moyenne",
+"duree": 5.6,
+"description": "Eight cards sit on a circular ring laid out with sin and cos, spinning through exactly one full revolution while each card billboards outward with matched front and back faces so it never reads as mirrored or upside down.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/carousel-3d.mp4",
+"studio": null
+},
+{
+"cle": "oscilloscope-stream",
+"carte": "chart-live-moves",
+"categorie": "Données et chiffres",
+"energie": "haute",
+"duree": 6.4,
+"description": "A live curve writes itself in at the right edge with sudden spikes, then brakes to a true standstill.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/oscilloscope-stream.mp4",
+"studio": null
+},
+{
+"cle": "unit-dot-swarm-regroup",
+"carte": "chart-live-moves",
+"categorie": "Données et chiffres",
+"energie": "haute",
+"duree": 6.4,
+"description": "A dot swarm migrates in three staggered spring acts and finally regroups into a number.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/unit-dot-swarm-regroup.mp4",
+"studio": null
+},
+{
+"cle": "axis-rescale-shock",
+"carte": "chart-live-moves",
+"categorie": "Données et chiffres",
+"energie": "haute",
+"duree": 6.4,
+"description": "A new value bursts 220px out of the chart frame, forcing the axis to rescale: ticks swap, the grid densifies, the old line flattens.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/axis-rescale-shock.mp4",
+"studio": null
+},
+{
+"cle": "chip-grid-single-select-blackout",
+"carte": "chip-grid-single-select-blackout",
+"categorie": "Démonstration d'usage",
+"energie": "moyenne",
+"duree": 5.5,
+"description": "Five option chips fade in, then a single grey press frame flashes before the chosen chip turns solid black with a tiny bounce while the others drop to eighteen percent without moving.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/chip-grid-single-select-blackout.mp4",
+"studio": null
+},
+{
+"cle": "circle-match-iris",
+"carte": "circle-match-iris",
+"categorie": "Transitions",
+"energie": "haute",
+"duree": 5.5,
+"description": "An iris expands from a circular UI element and lands on a matching circle in the next scene.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/circle-match-iris.mp4",
+"studio": null
+},
+{
+"cle": "cloner-depth-echo",
+"carte": "cloner-depth-echo",
+"categorie": "Arrivée d'interface",
+"energie": "moyenne",
+"duree": 4.6,
+"description": "A card duplicates into a diagonal depth trail, holds briefly, then accelerates back into one springy original.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/cloner-depth-echo.mp4",
+"studio": null
+},
+{
+"cle": "cast-ensemble",
+"carte": "collab-cursor-moves",
+"categorie": "Démonstration d'usage",
+"energie": "moyenne",
+"duree": 5.2,
+"description": "Five named cursors spring in staggered, drift on sine paths, one types a cameo line, and the whole cast gathers to watch at the end.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/cast-ensemble.mp4",
+"studio": null
+},
+{
+"cle": "countdown-arc-scatter",
+"carte": "countdown-arc-scatter",
+"categorie": "Titres et textes",
+"energie": "haute",
+"duree": 3.3,
+"description": "Numbers arranged tangentially along a large arc sweep past and brake to a stop, the winning digit sliding out of the dial to become the first character of the headline.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/countdown-arc-scatter.mp4",
+"studio": null
+},
+{
+"cle": "crane-rise-reveal",
+"carte": "crane-rise-reveal",
+"categorie": "Ouverture et marque",
+"energie": "haute",
+"duree": 5.5,
+"description": "The camera starts tight on one data row, rises and pulls back, then reveals a full dashboard filling the frame.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/crane-rise-reveal.mp4",
+"studio": "Capture animée"
+},
+{
+"cle": "crash-zoom-punch",
+"carte": "crash-zoom-punch",
+"categorie": "Mouvements de caméra",
+"energie": "haute",
+"duree": 0.5,
+"description": "A six-frame push races from a wide view to a target close-up, ending with either an elastic overshoot or a heavy impact stop.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/crash-zoom-punch.mp4",
+"studio": null
+},
+{
+"cle": "cursor-flyover",
+"carte": "cursor-flyover",
+"categorie": "Mouvements de caméra",
+"energie": "moyenne",
+"duree": 8.0,
+"description": "After an overview fade-in the camera flies to each of four screen corners in turn while an SVG cursor arrives with it, pointing and leaving a click ripple at every stop.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/cursor-flyover.mp4",
+"studio": null
+},
+{
+"cle": "dataviz-landscape-open",
+"carte": "dataviz-landscape-open",
+"categorie": "Ouverture et marque",
+"energie": "basse",
+"duree": 8.0,
+"description": "Streams of light merge across a dark data landscape while labels hover and a shallow-depth camera glides forward.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/dataviz-landscape-open.mp4",
+"studio": null
+},
+{
+"cle": "deck-deal-flyin",
+"carte": "deck-deal-flyin",
+"categorie": "Arrivée d'interface",
+"energie": "haute",
+"duree": 5.0,
+"description": "A physical card stack opens the scene, then cards accelerate into a live grid as the camera follows the growing page.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/deck-deal-flyin.mp4",
+"studio": "Cartes distribuées"
+},
+{
+"cle": "multiplane",
+"carte": "depth-layer-moves",
+"categorie": "Mouvements de caméra",
+"energie": "moyenne",
+"duree": 5.5,
+"description": "A multiplane parallax dolly: three layers slide at different speeds, pulling depth out of flat screenshots.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/multiplane.mp4",
+"studio": null
+},
+{
+"cle": "doc-park-left-pill-deal",
+"carte": "doc-park-left-pill-deal",
+"categorie": "Arrivée d'interface",
+"energie": "basse",
+"duree": 5.8,
+"description": "The source document slides left until only a sliver remains and keeps scrolling slowly, while three outlined pills are dealt one at a time, each followed by a caption that darkens word by word.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/doc-park-left-pill-deal.mp4",
+"studio": null
+},
+{
+"cle": "document-typewriter-reveal",
+"carte": "document-typewriter-reveal",
+"categorie": "Titres et textes",
+"energie": "haute",
+"duree": 5.0,
+"description": "A fully typeset document writes itself behind one accent-color caret, opens both side columns, and drops history entries into the rail.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/document-typewriter-reveal.mp4",
+"studio": null
+},
+{
+"cle": "draw-svg-trace",
+"carte": "draw-svg-trace",
+"categorie": "Arrivée d'interface",
+"energie": "moyenne",
+"duree": 4.4,
+"description": "An ink stroke traces an element outline, closes with a dark flash, and hands focus to the revealed content.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/draw-svg-trace.mp4",
+"studio": null
+},
+{
+"cle": "contact-shadow-lift",
+"carte": "element-body-moves",
+"categorie": "Arrivée d'interface",
+"energie": "moyenne",
+"duree": 5.0,
+"description": "A card lifts off the page with a growing, fading contact shadow beneath, then drops back with a tiny squash.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/contact-shadow-lift.mp4",
+"studio": null
+},
+{
+"cle": "flying-words",
+"carte": "flying-words",
+"categorie": "Titres et textes",
+"energie": "haute",
+"duree": 6.0,
+"description": "Keywords spawn deep in a perspective tunnel and rush past the camera along the z axis, fading in and out on a lifecycle curve across two seamless loops.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/flying-words.mp4",
+"studio": null
+},
+{
+"cle": "fracture",
+"carte": "fracture",
+"categorie": "Ouverture et marque",
+"energie": "haute",
+"duree": 5.2,
+"description": "Twenty-five 3D tiles fly in from scattered space and lock into a poster in a center-out ripple, hold for a beat, then accelerate outward off-screen in all directions.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/fracture.mp4",
+"studio": null
+},
+{
+"cle": "reticle-lock-on",
+"carte": "fui-hud-moves",
+"categorie": "Lumière et accents",
+"energie": "haute",
+"duree": 3.0,
+"description": "Four corner brackets fly in and clamp onto the target with an overshoot snap; the target brightens and its label pops.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/reticle-lock-on.mp4",
+"studio": null
+},
+{
+"cle": "needle-sweep-selftest",
+"carte": "gauge-readout-moves",
+"categorie": "Données et chiffres",
+"energie": "haute",
+"duree": 4.7,
+"description": "Ignition self-test: gauge needles slam to full arc, then swing back with overshoot to their true values, staggered across dials.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/needle-sweep-selftest.mp4",
+"studio": null
+},
+{
+"cle": "tape-scroll-fixed-pointer",
+"carte": "gauge-readout-moves",
+"categorie": "Données et chiffres",
+"energie": "haute",
+"duree": 4.7,
+"description": "The pointer holds still while a long scale tape crawls, sprints at 45px/f, and spring-brakes onto the final reading.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/tape-scroll-fixed-pointer.mp4",
+"studio": null
+},
+{
+"cle": "glass-pill-dictation-typing",
+"carte": "glass-pill-dictation-typing",
+"categorie": "Démonstration d'usage",
+"energie": "basse",
+"duree": 3.3,
+"description": "A fixed-width glass pill pops in slightly oversized and settles, glowing with an accent gradient inside that fades out as a placeholder sentence types across it.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/glass-pill-dictation-typing.mp4",
+"studio": "Demande tapée"
+},
+{
+"cle": "glitch-cycle",
+"carte": "glitch-cycle",
+"categorie": "Titres et textes",
+"energie": "haute",
+"duree": 5.6,
+"description": "Status phrases cycle through one monospace slot, each dissolving into noise at both ends with RGB split and jitter, while a progress bar tracks the whole run.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/glitch-cycle.mp4",
+"studio": null
+},
+{
+"cle": "glow-orb-ambient",
+"carte": "glow-flyline-moves",
+"categorie": "Lumière et accents",
+"energie": "haute",
+"duree": 5.7,
+"description": "Three huge blurred glow orbs drift on twin sine paths, driving edge-light on nearby cards by distance.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/glow-orb-ambient.mp4",
+"studio": null
+},
+{
+"cle": "flyline-arc",
+"carte": "glow-flyline-moves",
+"categorie": "Lumière et accents",
+"energie": "haute",
+"duree": 5.7,
+"description": "A glowing head draws a bezier flyline between cards in 22 frames, the tail fading behind it; the endpoint pulses on arrival.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/flyline-arc.mp4",
+"studio": null
+},
+{
+"cle": "orb-flyline-relay",
+"carte": "glow-flyline-moves",
+"categorie": "Lumière et accents",
+"energie": "haute",
+"duree": 5.7,
+"description": "Orbs and flylines welded together: a background orb surges on the exact frame its flyline lands, so backdrop answers foreground.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/orb-flyline-relay.mp4",
+"studio": null
+},
+{
+"cle": "gradient-transition",
+"carte": "gradient-transition",
+"categorie": "Transitions",
+"energie": "basse",
+"duree": 6.7,
+"description": "The background morphs smoothly through linear, radial, and conic CSS gradients — angle, color stops, center, and radius each interpolated per-parameter with narrow cross-fades between types.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/gradient-transition.mp4",
+"studio": null
+},
+{
+"cle": "gradient-word-sweep",
+"carte": "gradient-word-sweep",
+"categorie": "Titres et textes",
+"energie": "haute",
+"duree": 2.0,
+"description": "A gradient light sweeps left to right across a keyword, charging each character with glow that decays behind the wavefront until the whole word breathes.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/gradient-word-sweep.mp4",
+"studio": null
+},
+{
+"cle": "grain-dissolve",
+"carte": "grain-dissolve",
+"categorie": "Clôture",
+"energie": "haute",
+"duree": 2.0,
+"description": "A clean line of text boils into displaced grain noise inside a hatched selection frame, then the particle cloud condenses into a larger glowing wordmark that locks sharp.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/grain-dissolve.mp4",
+"studio": null
+},
+{
+"cle": "graze-face-tour",
+"carte": "graze-face-tour",
+"categorie": "Mouvements de caméra",
+"energie": "haute",
+"duree": 5.0,
+"description": "The camera skims low across the UI surface like terrain while page text hovers above the interface and settles down as the shot advances.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/graze-face-tour.mp4",
+"studio": null
+},
+{
+"cle": "hashtag-to-pill-materialize",
+"carte": "hashtag-to-pill-materialize",
+"categorie": "Démonstration d'usage",
+"energie": "moyenne",
+"duree": 4.0,
+"description": "A typed \"#word\" hard-cuts into a wide pill tag, holds, shrinks into its slot on the page, then hard-cuts again to reveal the finished view.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/hashtag-to-pill-materialize.mp4",
+"studio": null
+},
+{
+"cle": "icon-field-colorize",
+"carte": "icon-field-colorize",
+"categorie": "Ouverture et marque",
+"energie": "moyenne",
+"duree": 6.0,
+"description": "A grid of grayscale icons staggers in to fill the screen, holds a beat, then brand-color bands ripple down and light the whole field at once.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/icon-field-colorize.mp4",
+"studio": null
+},
+{
+"cle": "attention-bounce",
+"carte": "icon-performance-moves",
+"categorie": "Lumière et accents",
+"energie": "moyenne",
+"duree": 5.2,
+"description": "An icon bounces with growing height, squashing on each landing with dust puffs, until the camera leans in and a panel pops.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/attention-bounce.mp4",
+"studio": null
+},
+{
+"cle": "hit-counter",
+"carte": "impact-feedback",
+"categorie": "Lumière et accents",
+"energie": "haute",
+"duree": null,
+"description": "Three cards slam in one after another; every hit freezes 2 frames, floats damage digits, and bumps the combo counter.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/hit-counter.mp4",
+"studio": null
+},
+{
+"cle": "anime-impact",
+"carte": "impact-feedback",
+"categorie": "Lumière et accents",
+"energie": "haute",
+"duree": null,
+"description": "On the crash-zoom stop: 3 frames of full-screen negative, radial speed lines, and red-cyan fringing, all gone by frame 4.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/anime-impact.mp4",
+"studio": null
+},
+{
+"cle": "integration-hub-map",
+"carte": "integration-hub-map",
+"categorie": "Arrivée d'interface",
+"energie": "haute",
+"duree": 0.5,
+"description": "A page flips 180 degrees into an integration hub where five app icons pop in together and rainbow light tubes connect with pulses flowing through them.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/integration-hub-map.mp4",
+"studio": "Carte des connexions"
+},
+{
+"cle": "lead-word-zoom-assemble",
+"carte": "lead-word-zoom-assemble",
+"categorie": "Titres et textes",
+"energie": "haute",
+"duree": 2.8,
+"description": "The lead word fills the frame at 2.3x and keeps drifting toward the viewer, then a single curve recedes it to size while the line slides left and the trailing words are pushed into their slots — pivoting on the lead word centre and the measured baseline.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/lead-word-zoom-assemble.mp4",
+"studio": null
+},
+{
+"cle": "letterspace-materialize",
+"carte": "letterspace-materialize",
+"categorie": "Ouverture et marque",
+"energie": "basse",
+"duree": 4.0,
+"description": "Every letter of a widely tracked wordmark draws itself in parallel, growing like handwriting and finishing together on the same frame.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/letterspace-materialize.mp4",
+"studio": null
+},
+{
+"cle": "spotlight-sweep",
+"carte": "light-play-moves",
+"categorie": "Lumière et accents",
+"energie": "moyenne",
+"duree": 5.7,
+"description": "Two copies of the text: a dim one always on, a bright one revealed by a radial mask that sweeps twice before locking fully lit.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/spotlight-sweep.mp4",
+"studio": null
+},
+{
+"cle": "sheen-sweep",
+"carte": "light-play-moves",
+"categorie": "Lumière et accents",
+"energie": "moyenne",
+"duree": 5.7,
+"description": "A single 45-degree highlight band sweeps once across a dark card, clipped by its rounded corners.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/sheen-sweep.mp4",
+"studio": null
+},
+{
+"cle": "line-carry-transition",
+"carte": "line-carry-transition",
+"categorie": "Transitions",
+"energie": "moyenne",
+"duree": 6.3,
+"description": "A progress line exits scene A, guides the camera sideways, then turns corners to become the frame of scene B.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/line-carry-transition.mp4",
+"studio": null
+},
+{
+"cle": "list-reveal",
+"carte": "list-reveal",
+"categorie": "Arrivée d'interface",
+"energie": "basse",
+"duree": 4.0,
+"description": "Menu rows scale into place one after another with a faint overshoot while the whole list drifts slowly upward, keeping the per-item entrance and the group motion on two independent layers.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/list-reveal.mp4",
+"studio": null
+},
+{
+"cle": "list-stack-press",
+"carte": "list-stack-press",
+"categorie": "Arrivée d'interface",
+"energie": "moyenne",
+"duree": 3.0,
+"description": "List cards fly up from below, compress the growing stack on every landing, and advance a synchronized counter.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/list-stack-press.mp4",
+"studio": "Liste"
+},
+{
+"cle": "logo-shrink-wordmark-lockup",
+"carte": "logo-shrink-wordmark-lockup",
+"categorie": "Clôture",
+"energie": "moyenne",
+"duree": 4.4,
+"description": "A neon slit ring shrinks fast into a solid white O with an overshoot brake, slides left to make room, letters stagger in one by one, and an accent slogan fades in below.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/logo-shrink-wordmark-lockup.mp4",
+"studio": "Clôture logo"
+},
+{
+"cle": "magician-card-flourish",
+"carte": "magician-card-flourish",
+"categorie": "Ouverture et marque",
+"energie": "haute",
+"duree": 0.3,
+"description": "A blue starburst flashes on black for a third of a second, then a card shoots out of the flash, spinning along an arc toward camera before freezing near full frame.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/magician-card-flourish.mp4",
+"studio": null
+},
+{
+"cle": "marker-underline-title",
+"carte": "marker-underline-title",
+"categorie": "Titres et textes",
+"energie": "basse",
+"duree": 1.5,
+"description": "After the headline settles, a marker stroke draws itself under the keyword — tapered, rough-edged, and slightly tilted to follow the italic.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/marker-underline-title.mp4",
+"studio": null
+},
+{
+"cle": "mosaic-reframe",
+"carte": "mosaic-reframe",
+"categorie": "Transitions",
+"energie": "moyenne",
+"duree": 7.1,
+"description": "Twelve tiles morph continuously between a regular grid, a feature mosaic with one hero slot, and a rotated diagonal cascade, each tile interpolating position and size independently with a slight stagger.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/mosaic-reframe.mp4",
+"studio": null
+},
+{
+"cle": "neon-frame-forerun",
+"carte": "neon-frame-forerun",
+"categorie": "Arrivée d'interface",
+"energie": "haute",
+"duree": 0.7,
+"description": "A neon frame races ahead to outline the scene in steep perspective while components drop from above and the page brightens as they land.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/neon-frame-forerun.mp4",
+"studio": null
+},
+{
+"cle": "neon-frame-orbit-drop",
+"carte": "neon-frame-orbit-drop",
+"categorie": "Arrivée d'interface",
+"energie": "haute",
+"duree": 0.5,
+"description": "After a neon frame draws itself, the camera arcs left to right while every page component drops from the air and lands on the same frame.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/neon-frame-orbit-drop.mp4",
+"studio": null
+},
+{
+"cle": "neon-triple-marquee",
+"carte": "neon-triple-marquee",
+"categorie": "Clôture",
+"energie": "haute",
+"duree": 5.0,
+"description": "Three rows of outlined neon giants scroll in opposite directions across the full screen, lighting up in turn on a one-third phase offset.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/neon-triple-marquee.mp4",
+"studio": null
+},
+{
+"cle": "orbit-ring-title-open",
+"carte": "orbit-ring-title-open",
+"categorie": "Ouverture et marque",
+"energie": "moyenne",
+"duree": 5.0,
+"description": "Eight 16:9 content cards orbit an ellipse at a constant rate with their contents frozen on the first frame, then all start playing together while the centred headline de-blurs into place and a marker block sweeps across the key phrase.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/orbit-ring-title-open.mp4",
+"studio": null
+},
+{
+"cle": "outline-word-fill",
+"carte": "outline-word-fill",
+"categorie": "Titres et textes",
+"energie": "haute",
+"duree": 3.0,
+"description": "An outlined word snaps down from triple size while a dashed circle and horizontal guides close in, then the stroke flips to solid white in a single frame with one brief glow.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/outline-word-fill.mp4",
+"studio": null
+},
+{
+"cle": "outro-group-photo-launch",
+"carte": "outro-group-photo-launch",
+"categorie": "Clôture",
+"energie": "haute",
+"duree": 4.8,
+"description": "Elements from the film assemble around the wordmark as a crane settle, stage light, and gold dust create a launch-event finale.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/outro-group-photo-launch.mp4",
+"studio": null
+},
+{
+"cle": "tilt-reveal",
+"carte": "overhead-camera-moves",
+"categorie": "Mouvements de caméra",
+"energie": "haute",
+"duree": 4.0,
+"description": "The whole page lies flat at -80 degrees and tilts upright in one 43-frame ease-out with a slight overshoot at the end.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/tilt-reveal.mp4",
+"studio": null
+},
+{
+"cle": "overhead-tabletop-drop",
+"carte": "overhead-camera-moves",
+"categorie": "Mouvements de caméra",
+"energie": "haute",
+"duree": 4.0,
+"description": "A card array lies at 62 degrees overhead; the camera pans across the tabletop, then dives and lands on the layout.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/overhead-tabletop-drop.mp4",
+"studio": null
+},
+{
+"cle": "barn-door-split",
+"carte": "page-turn-transitions",
+"categorie": "Transitions",
+"energie": "haute",
+"duree": 5.0,
+"description": "The old page splits into two halves that accelerate out to both sides, edges glowing, while the new page rises to meet the gap.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/barn-door-split.mp4",
+"studio": null
+},
+{
+"cle": "page-waterfall-wall",
+"carte": "page-waterfall-wall",
+"categorie": "Arrivée d'interface",
+"energie": "moyenne",
+"duree": 6.0,
+"description": "Real page captures flow at different speeds across a tilted 3D wall, creating an endless field of content.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/page-waterfall-wall.mp4",
+"studio": null
+},
+{
+"cle": "comic-panel-split",
+"carte": "panel-grid-moves",
+"categorie": "Rythme et montage",
+"energie": "haute",
+"duree": 5.2,
+"description": "Three slanted comic panels show the same subject at three zooms, popping in 2 frames apart, each slowly pushing until the last panel eats the screen.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/comic-panel-split.mp4",
+"studio": null
+},
+{
+"cle": "paper-title-card",
+"carte": "paper-title-card",
+"categorie": "Titres et textes",
+"energie": "haute",
+"duree": 1.8,
+"description": "A sentence stamps onto paper word by word, highlights one amber italic term, and closes with a short rule.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/paper-title-card.mp4",
+"studio": "Titre"
+},
+{
+"cle": "picker-carousel-feature-cycle",
+"carte": "picker-carousel-feature-cycle",
+"categorie": "Démonstration d'usage",
+"energie": "moyenne",
+"duree": 3.6,
+"description": "A vertical mobile-style picker holds its focus pill still while the list passes through it, each item decelerating hard into place and resting for several frames before the next.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/picker-carousel-feature-cycle.mp4",
+"studio": null
+},
+{
+"cle": "pill-chip-slot-cycle-handled",
+"carte": "pill-chip-slot-cycle-handled",
+"categorie": "Titres et textes",
+"energie": "moyenne",
+"duree": 5.0,
+"description": "A dark chip inside the sentence rolls through feature words, its width easing to each word so the surrounding text is pushed apart while grey ghost items show above and below.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/pill-chip-slot-cycle-handled.mp4",
+"studio": null
+},
+{
+"cle": "pill-slot-cycle",
+"carte": "pill-slot-cycle",
+"categorie": "Titres et textes",
+"energie": "moyenne",
+"duree": 6.7,
+"description": "A fixed sentence keeps its trailing pill slot spinning like a slot machine through feature words until the final word locks the sentence.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/pill-slot-cycle.mp4",
+"studio": null
+},
+{
+"cle": "ink-bleed-reveal",
+"carte": "print-texture-transitions",
+"categorie": "Transitions",
+"energie": "moyenne",
+"duree": 4.5,
+"description": "A print-based reveal: ink bleeding outward from a drop point to consume the old scene.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/ink-bleed-reveal.mp4",
+"studio": null
+},
+{
+"cle": "product-card-progressive-assemble",
+"carte": "product-card-progressive-assemble",
+"categorie": "Arrivée d'interface",
+"energie": "moyenne",
+"duree": 5.7,
+"description": "A product card builds itself field by field as image, title and pills pop in, the old price gets struck through while an accent new price springs out, and highlighter blocks sweep across the copy.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/product-card-progressive-assemble.mp4",
+"studio": null
+},
+{
+"cle": "quad-split-parallel-scenes",
+"carte": "quad-split-parallel-scenes",
+"categorie": "Rythme et montage",
+"energie": "haute",
+"duree": 3.0,
+"description": "The frame hard-cuts into a 2×2 grid where four micro-scenes run in parallel — typing, a whip zoom, word pops, and a cursor interaction chain — with every beat offset by a few frames.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/quad-split-parallel-scenes.mp4",
+"studio": null
+},
+{
+"cle": "radial-ripple-phone-chips",
+"carte": "radial-ripple-phone-chips",
+"categorie": "Lumière et accents",
+"energie": "basse",
+"duree": 5.6,
+"description": "Four concentric grey circles breathe out of phase like water ripples while a centered phone mockup auto-scrolls its feed and two white feature chips spring in and hover.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/radial-ripple-phone-chips.mp4",
+"studio": null
+},
+{
+"cle": "radial-wave",
+"carte": "radial-wave",
+"categorie": "Arrivée d'interface",
+"energie": "haute",
+"duree": 3.8,
+"description": "A 17x9 dot grid lights up in rings that spread outward from the center, each dot overshooting its scale before settling into a steady glow, then a brighter pulse collapses back inward from the edges.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/radial-wave.mp4",
+"studio": null
+},
+{
+"cle": "research-card-stack-scroll",
+"carte": "research-card-stack-scroll",
+"categorie": "Arrivée d'interface",
+"energie": "haute",
+"duree": 4.8,
+"description": "Dark paper cards drop into the center every twelve frames and pile along a downward-right axis, squashing on landing while only the topmost card renders its full text as the rest blur into the stack.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/research-card-stack-scroll.mp4",
+"studio": null
+},
+{
+"cle": "jump-cut-punch-in",
+"carte": "rhythm-interrupt-moves",
+"categorie": "Rythme et montage",
+"energie": "moyenne",
+"duree": 4.5,
+"description": "Three zoom steps with zero tweening, origin pinned on the target, each jump landing with a darkening pulse like a tick.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/jump-cut-punch-in.mp4",
+"studio": null
+},
+{
+"cle": "misregistration-hit",
+"carte": "riso-print-hits",
+"categorie": "Lumière et accents",
+"energie": "haute",
+"duree": 4.0,
+"description": "The title slams in and splits into two color plates offset 32px, oscillating down until they snap back into register with a scale pulse.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/misregistration-hit.mp4",
+"studio": null
+},
+{
+"cle": "row-embed",
+"carte": "row-embed",
+"categorie": "Arrivée d'interface",
+"energie": "moyenne",
+"duree": 2.0,
+"description": "Content rows descend with perspective, flatten into the page, and flash a thin amber seam at the moment of insertion.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/row-embed.mp4",
+"studio": null
+},
+{
+"cle": "sakuga-timing-shift",
+"carte": "sakuga-timing-shift",
+"categorie": "Rythme et montage",
+"energie": "haute",
+"duree": 5.0,
+"description": "Movement begins in stepped, held drawings and suddenly switches to frame-by-frame acceleration at the climax.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/sakuga-timing-shift.mp4",
+"studio": null
+},
+{
+"cle": "scan-bracket-sweep",
+"carte": "scan-bracket-sweep",
+"categorie": "Lumière et accents",
+"energie": "moyenne",
+"duree": 5.0,
+"description": "A skeleton document pops to center, black L-shaped framing brackets drop into its corners, and a thin line with a gradient trail sweeps up and down across it five times.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/scan-bracket-sweep.mp4",
+"studio": null
+},
+{
+"cle": "scanline-annotate-focus",
+"carte": "scanline-annotate-focus",
+"categorie": "Lumière et accents",
+"energie": "moyenne",
+"duree": 5.0,
+"description": "A bright scanline travels down the page and, as it clears each block, camera framing brackets snap inward onto that region and a monospace caption types out beside it.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/scanline-annotate-focus.mp4",
+"studio": null
+},
+{
+"cle": "scanline-assemble-flyin",
+"carte": "scanline-assemble-flyin",
+"categorie": "Lumière et accents",
+"energie": "haute",
+"duree": 5.2,
+"description": "The page starts as an empty dark grid; a scanline descends and each component flies in from off-screen to snap into place behind it, with motion blur and a bright edge flash on landing.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/scanline-assemble-flyin.mp4",
+"studio": null
+},
+{
+"cle": "changelog-scroll-brake",
+"carte": "scroll-brake-moves",
+"categorie": "Données et chiffres",
+"energie": "haute",
+"duree": 5.0,
+"description": "A 2400px scroll decelerates exponentially over 50 frames, motion blur driven by per-frame speed, and the target row lifts lit while the rest dim.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/changelog-scroll-brake.mp4",
+"studio": null
+},
+{
+"cle": "brake-reticle-lock",
+"carte": "scroll-brake-moves",
+"categorie": "Données et chiffres",
+"energie": "haute",
+"duree": 5.0,
+"description": "The scroll overshoots 30px past the target and springs back, and on the brake frame corner brackets fly in and bite with a popping label.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/brake-reticle-lock.mp4",
+"studio": null
+},
+{
+"cle": "segmented-thumb-hero",
+"carte": "segmented-thumb-hero",
+"categorie": "Démonstration d'usage",
+"energie": "moyenne",
+"duree": 3.5,
+"description": "An oversized segmented control gets a close-up: a cursor slides in, presses, and the white thumb snaps to the other segment as icons swap with a spring.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/segmented-thumb-hero.mp4",
+"studio": null
+},
+{
+"cle": "flash-cut",
+"carte": "shot-transitions",
+"categorie": "Transitions",
+"energie": "moyenne",
+"duree": null,
+"description": "The camera pushes in and a white flash straddles the cut, hiding the page swap inside the flare.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/flash-cut.mp4",
+"studio": null
+},
+{
+"cle": "whip-pan",
+"carte": "shot-transitions",
+"categorie": "Transitions",
+"energie": "moyenne",
+"duree": null,
+"description": "The camera whips sideways so hard the middle frames smear illegible, and the new scene is waiting when it stops.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/whip-pan.mp4",
+"studio": null
+},
+{
+"cle": "mask-wipe",
+"carte": "shot-transitions",
+"categorie": "Transitions",
+"energie": "moyenne",
+"duree": null,
+"description": "A real element in the page — a card — scales up into a full-screen window, and the next scene grows out from inside it.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/mask-wipe.mp4",
+"studio": null
+},
+{
+"cle": "kanada-perspective-snap",
+"carte": "slam-entrance-moves",
+"categorie": "Lumière et accents",
+"energie": "haute",
+"duree": null,
+"description": "Kanada-style snap: perspective 300 to 1500, rotate3d 58 degrees to flat, scale 1.7 to 1 in 18 frames, with a 4-frame overshoot as long shadows settle.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/kanada-perspective-snap.mp4",
+"studio": null
+},
+{
+"cle": "score-slam",
+"carte": "slam-entrance-moves",
+"categorie": "Lumière et accents",
+"energie": "haute",
+"duree": null,
+"description": "A card drops from 2.5x scale and 5 degrees in six accelerating frames; the landing frame fires a shock ring, dust, and screen shake at once.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/score-slam.mp4",
+"studio": null
+},
+{
+"cle": "impact-burst-kit",
+"carte": "slam-entrance-moves",
+"categorie": "Lumière et accents",
+"energie": "haute",
+"duree": null,
+"description": "The full landing kit plus a physically-timed shockwave that shoves neighboring cards 30px outward with damped tilts as it passes.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/impact-burst-kit.mp4",
+"studio": null
+},
+{
+"cle": "exploded-view",
+"carte": "space-camera-moves",
+"categorie": "Mouvements de caméra",
+"energie": "haute",
+"duree": 5.7,
+"description": "The page tilts into 3D and its parts blast apart along Z, hover a beat, then reassemble in reverse with a closing shake.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/exploded-view.mp4",
+"studio": null
+},
+{
+"cle": "drone-dive-landing",
+"carte": "space-camera-moves",
+"categorie": "Mouvements de caméra",
+"energie": "haute",
+"duree": 5.7,
+"description": "From a near-vertical hover the camera plunges, then air-brakes to a stop on the hero card close-up.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/drone-dive-landing.mp4",
+"studio": null
+},
+{
+"cle": "freeze-annotate",
+"carte": "speed-ramp-freeze",
+"categorie": "Rythme et montage",
+"energie": "haute",
+"duree": 5.3,
+"description": "The stream freezes mid-flow, a circled annotation pops on the frozen frame, then everything thaws and keeps moving.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/freeze-annotate.mp4",
+"studio": null
+},
+{
+"cle": "spotlight-hero-card",
+"carte": "spotlight-hero-card",
+"categorie": "Ouverture et marque",
+"energie": "haute",
+"duree": 5.7,
+"description": "A spotlight selects one card, the camera pushes diagonally, the card lifts for two outline passes, then returns to the page.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/spotlight-hero-card.mp4",
+"studio": null
+},
+{
+"cle": "glow-wake-sleep-panel",
+"carte": "spotlight-sweep-moves",
+"categorie": "Lumière et accents",
+"energie": "moyenne",
+"duree": 4.5,
+"description": "Wake-and-sleep sweep: a reveal mask follows the light head left to right — lit where it passes, sinking back to dark behind it.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/glow-wake-sleep-panel.mp4",
+"studio": null
+},
+{
+"cle": "slide-spotlight-pan",
+"carte": "spotlight-sweep-moves",
+"categorie": "Lumière et accents",
+"energie": "moyenne",
+"duree": 4.5,
+"description": "Edge-hugging glow: the beam rounds the corner and rides the top edge, violet bleed seeping into the UI, while the panel slides opposite like a camera pan.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/slide-spotlight-pan.mp4",
+"studio": null
+},
+{
+"cle": "corner-spotlight-reveal",
+"carte": "spotlight-sweep-moves",
+"categorie": "Lumière et accents",
+"energie": "moyenne",
+"duree": 4.5,
+"description": "A radial spotlight expands from the corner at strictly linear speed — lit inside, black outside — until the full screen is on. Light as the transition.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/corner-spotlight-reveal.mp4",
+"studio": null
+},
+{
+"cle": "steep-tilt-glide",
+"carte": "steep-tilt-glide",
+"categorie": "Mouvements de caméra",
+"energie": "haute",
+"duree": 4.0,
+"description": "A page stands at a steep 60-degree perspective and glides across a fixed camera with speed ghosting while text settles onto the surface mid-flight.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/steep-tilt-glide.mp4",
+"studio": null
+},
+{
+"cle": "stroke-segment-build",
+"carte": "stroke-segment-build",
+"categorie": "Ouverture et marque",
+"energie": "moyenne",
+"duree": 5.5,
+"description": "Disconnected title strokes illuminate in a scrambled order and become readable only when the final segments snap into place.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/stroke-segment-build.mp4",
+"studio": null
+},
+{
+"cle": "glitch-displace",
+"carte": "tear-streak-transitions",
+"categorie": "Transitions",
+"energie": "haute",
+"duree": 4.5,
+"description": "A high-energy tear: horizontal glitch strips whose displacement hides the hard cut.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/glitch-displace.mp4",
+"studio": null
+},
+{
+"cle": "bullet-time-freeze-orbit",
+"carte": "tension-camera-moves",
+"categorie": "Mouvements de caméra",
+"energie": "haute",
+"duree": 6.0,
+"description": "A growing chart freezes mid-animation while the camera orbits the hovering UI plane 55 degrees and back, then time resumes.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/bullet-time-freeze-orbit.mp4",
+"studio": null
+},
+{
+"cle": "pull-back-isolation",
+"carte": "tension-camera-moves",
+"categorie": "Mouvements de caméra",
+"energie": "haute",
+"duree": 6.0,
+"description": "The camera pulls back from one glowing card while its siblings go dark by distance, leaving it alone in a black field.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/pull-back-isolation.mp4",
+"studio": null
+},
+{
+"cle": "terminal-3d",
+"carte": "terminal-3d",
+"categorie": "Mouvements de caméra",
+"energie": "moyenne",
+"duree": 8.2,
+"description": "Three terminal windows float at different poses in 3D space; the camera flies between them with a sine pull-back, and at each stop a command types out and its results slide in line by line.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/terminal-3d.mp4",
+"studio": null
+},
+{
+"cle": "text-as-mask",
+"carte": "text-as-mask",
+"categorie": "Ouverture et marque",
+"energie": "haute",
+"duree": null,
+"description": "Product footage moves inside oversized title letters before the type expands until the footage takes over the frame.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/text-as-mask.mp4",
+"studio": null
+},
+{
+"cle": "text-column-converge",
+"carte": "text-column-converge",
+"categorie": "Titres et textes",
+"energie": "moyenne",
+"duree": 6.0,
+"description": "Two words pinned at opposite screen edges hard-swap through options, then slide together exactly once to lock into the final phrase.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/text-column-converge.mp4",
+"studio": null
+},
+{
+"cle": "theme-sweep-toggle",
+"carte": "theme-switch-moves",
+"categorie": "Démonstration d'usage",
+"energie": "haute",
+"duree": 4.7,
+"description": "The dark theme sweeps across as a slanted clip-path edge with a glowing 4px line, recoloring everything it passes in one 38-frame pass.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/theme-sweep-toggle.mp4",
+"studio": null
+},
+{
+"cle": "palette-theme-ripple",
+"carte": "theme-switch-moves",
+"categorie": "Démonstration d'usage",
+"energie": "haute",
+"duree": 4.7,
+"description": "The command palette collapses to a bright point, and from that point a circular ripple floods the new theme across the screen.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/palette-theme-ripple.mp4",
+"studio": null
+},
+{
+"cle": "timeline-travel",
+"carte": "timeline-travel",
+"categorie": "Données et chiffres",
+"energie": "haute",
+"duree": 5.0,
+"description": "The camera accelerates along a horizontal version timeline, raises cards at each stop, then brakes sharply on the final milestone.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/timeline-travel.mp4",
+"studio": null
+},
+{
+"cle": "title-demote-to-label",
+"carte": "title-demote-to-label",
+"categorie": "Titres et textes",
+"energie": "moyenne",
+"duree": 3.7,
+"description": "A centered headline stands for a beat, then shrinks and slides to the top-left corner to become a section label as content grows beneath it.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/title-demote-to-label.mp4",
+"studio": null
+},
+{
+"cle": "trailer-bumper",
+"carte": "trailer-grammar-moves",
+"categorie": "Rythme et montage",
+"energie": "haute",
+"duree": 4.7,
+"description": "Three 9-frame shots hard-cut in strict time, each with a tiny internal push, then 6 frames of black silence before the title rises.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/trailer-bumper.mp4",
+"studio": null
+},
+{
+"cle": "invisible-cut",
+"carte": "transition-hidden-cut",
+"categorie": "Transitions",
+"energie": "moyenne",
+"duree": null,
+"description": "An oversized card sweeps past the lens with heavy motion blur, and the background swaps scenes inside the fully-covered frames.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/invisible-cut.mp4",
+"studio": null
+},
+{
+"cle": "versus-slam",
+"carte": "transition-hidden-cut",
+"categorie": "Transitions",
+"energie": "moyenne",
+"duree": null,
+"description": "Two half-screens with slanted edges charge from opposite sides and collide; the impact frame is the cut — white flash, shake, VS stamp.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/versus-slam.mp4",
+"studio": null
+},
+{
+"cle": "light-leak-burn",
+"carte": "transition-hidden-cut",
+"categorie": "Transitions",
+"energie": "moyenne",
+"duree": null,
+"description": "Three amber light blooms sweep the diagonal, and at peak coverage the old page hard-cuts away beneath the flare.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/light-leak-burn.mp4",
+"studio": null
+},
+{
+"cle": "letterform-zoom",
+"carte": "transition-travel",
+"categorie": "Transitions",
+"energie": "moyenne",
+"duree": null,
+"description": "The next page shows through a giant letterform cut as a mask; the camera zooms through the letter until it swallows the frame.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/letterform-zoom.mp4",
+"studio": null
+},
+{
+"cle": "type-and-filter",
+"carte": "type-and-filter",
+"categorie": "Démonstration d'usage",
+"energie": "haute",
+"duree": 2.5,
+"description": "A real interface types a search, collapses the grid to one result, then clicks through into the detail view.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/type-and-filter.mp4",
+"studio": null
+},
+{
+"cle": "split-text-stagger",
+"carte": "type-assembly-moves",
+"categorie": "Titres et textes",
+"energie": "haute",
+"duree": 5.5,
+"description": "Each character rises inside its own overflow box from 115% with a 10% overshoot, two frames apart, as the baseline grows beneath.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/split-text-stagger.mp4",
+"studio": null
+},
+{
+"cle": "drift-assembly",
+"carte": "type-assembly-moves",
+"categorie": "Titres et textes",
+"energie": "haute",
+"duree": 5.5,
+"description": "Characters drift in from seeded directions with blur, locking into place one by one, each lock landing a darkening pulse.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/drift-assembly.mp4",
+"studio": null
+},
+{
+"cle": "text-on-path",
+"carte": "type-assembly-moves",
+"categorie": "Titres et textes",
+"energie": "haute",
+"duree": 5.5,
+"description": "Characters slide in single-file along a bezier curve, rotating with the tangent, then straighten level over 12 frames.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/text-on-path.mp4",
+"studio": null
+},
+{
+"cle": "letter-drop-physics",
+"carte": "type-entrance-moves",
+"categorie": "Titres et textes",
+"energie": "haute",
+"duree": 5.0,
+"description": "Characters fall from above under gravity, bounce twice, land crooked, then square up together on the final beat.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/letter-drop-physics.mp4",
+"studio": "Titre"
+},
+{
+"cle": "font-weight-pump",
+"carte": "type-rhythm-sync",
+"categorie": "Titres et textes",
+"energie": "haute",
+"duree": null,
+"description": "On each hit the strokes jump bold and spring back thin over 10 frames; accent beats also widen the word 8%.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/font-weight-pump.mp4",
+"studio": null
+},
+{
+"cle": "karaoke-fill-sync",
+"carte": "type-rhythm-sync",
+"categorie": "Titres et textes",
+"energie": "haute",
+"duree": null,
+"description": "Each word fills dark-to-bright left to right at speech speed and stays lit, a reading underline tracking the active word.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/karaoke-fill-sync.mp4",
+"studio": null
+},
+{
+"cle": "error-retype",
+"carte": "typewriter-moves",
+"categorie": "Titres et textes",
+"energie": "moyenne",
+"duree": 5.3,
+"description": "Type, pause with a blinking cursor, backspace, retype without hesitation — a three-act correction that reads as human.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/error-retype.mp4",
+"studio": null
+},
+{
+"cle": "ui-strip-away-outro",
+"carte": "ui-strip-away-outro",
+"categorie": "Clôture",
+"energie": "moyenne",
+"duree": 4.8,
+"description": "After Publish is clicked the editor UI evaporates layer by layer from the edges inward, leaving one button to slide center, grow, and hand off to the wordmark.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/ui-strip-away-outro.mp4",
+"studio": null
+},
+{
+"cle": "icon-flip-bloom",
+"carte": "ui-to-brand-morph",
+"categorie": "Clôture",
+"energie": "haute",
+"duree": 4.3,
+"description": "The icon rocks twice, flips flat to a sliver with double ghosting, swaps identity at the thinnest frame, and unfolds into the video-shotcraft Frame Chisel mark — the amber cut slicing in on a second beat — as the wordmark lands.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/icon-flip-bloom.mp4",
+"studio": null
+},
+{
+"cle": "input-morph-assemble",
+"carte": "ui-to-brand-morph",
+"categorie": "Clôture",
+"energie": "haute",
+"duree": 4.3,
+"description": "Send is clicked, the text flies off, the input box spring-morphs into a capsule that becomes the frame stem of the mark; the top and bottom bars and the amber cut drop into dashed construction outlines to assemble the video-shotcraft mark.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/input-morph-assemble.mp4",
+"studio": null
+},
+{
+"cle": "value-stagger-gradient",
+"carte": "value-stagger-gradient",
+"categorie": "Arrivée d'interface",
+"energie": "haute",
+"duree": 5.0,
+"description": "Sixteen bars rise in a staggered sweep where height, hue, travel distance and blur are each spread as a gradient across the row, then a second beat re-origins the stagger at the center so the pulse amplitude fans out symmetrically.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/value-stagger-gradient.mp4",
+"studio": "Barres de chiffres"
+},
+{
+"cle": "vertical-word-roll-blur-cycle",
+"carte": "vertical-word-roll-blur-cycle",
+"categorie": "Titres et textes",
+"energie": "moyenne",
+"duree": 5.0,
+"description": "The closing word of a tagline rolls vertically through a three-line reel, neighbouring rows blurring into grey depth while the settled word takes the accent color.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/vertical-word-roll-blur-cycle.mp4",
+"studio": null
+},
+{
+"cle": "voice-waveform-live",
+"carte": "voice-waveform-live",
+"categorie": "Démonstration d'usage",
+"energie": "moyenne",
+"duree": 5.7,
+"description": "A recording capsule shows 64 live bars that surge with speech, shrink to a dotted line in pauses, and collapse on submit.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/voice-waveform-live.mp4",
+"studio": null
+},
+{
+"cle": "bento-light-up",
+"carte": "wall-reveal-moves",
+"categorie": "Arrivée d'interface",
+"energie": "moyenne",
+"duree": 5.0,
+"description": "A dark 3x2 bento wall waits dimmed; amber light traces each cell border and the content brightens and lifts, cell by cell, until a slow push seals it.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/bento-light-up.mp4",
+"studio": null
+},
+{
+"cle": "wireframe-draw-on",
+"carte": "wall-reveal-moves",
+"categorie": "Arrivée d'interface",
+"energie": "moyenne",
+"duree": 5.0,
+"description": "The interface draws itself as blueprint linework first, then a glowing amber scanline sweeps left to right, solidifying wireframe into real UI.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/wireframe-draw-on.mp4",
+"studio": null
+},
+{
+"cle": "white-flash-logo-simplify-cut",
+"carte": "white-flash-logo-simplify-cut",
+"categorie": "Transitions",
+"energie": "haute",
+"duree": 4.0,
+"description": "A liquid six-color gradient wordmark shimmers in place, the frame flash-burns to white with a blur-and-brightness pulse, and a flat gradient wordmark fades in and settles on the white.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/white-flash-logo-simplify-cut.mp4",
+"studio": null
+},
+{
+"cle": "blinds-slice",
+"carte": "wipe-transitions",
+"categorie": "Transitions",
+"energie": "moyenne",
+"duree": 4.4,
+"description": "Twelve vertical slats flip in a staggered wave — the old page collapsing at one edge as the new one expands from the other, a bright seam riding the wave.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/blinds-slice.mp4",
+"studio": null
+},
+{
+"cle": "word-relay-filmstrip",
+"carte": "word-relay-filmstrip",
+"categorie": "Titres et textes",
+"energie": "moyenne",
+"duree": 2.0,
+"description": "A filmstrip of page cards steps vertically while a serif word relay swaps only its verb, each swap aligned to the center of the current card.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/word-relay-filmstrip.mp4",
+"studio": null
+},
+{
+"cle": "word-relay-geometry",
+"carte": "word-relay-geometry",
+"categorie": "Titres et textes",
+"energie": "haute",
+"duree": 6.0,
+"description": "Three benefit words hand off in turn, each with its own geometry — a spinning dashed circle, three interlocking circles that trim into view, and a metallic sheen that resolves to pure white.",
+"video": "https://vincentwei1021.github.io/video-shotcraft/media/word-relay-geometry.mp4",
+"studio": null
+}
+]
+}

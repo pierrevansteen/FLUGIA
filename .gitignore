@@ -3,3 +3,6 @@ snapshots/
 renders/
 .hyperframes/
 .thumbnails/
+
+# Aperçus envoyés pendant le développement (non versionnés)
+apercus/
