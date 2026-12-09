@@ -150,6 +150,42 @@ Tables : `ui_dm_automations`, `ui_dm_contacts`, `ui_dm_liens`, `ui_dm_clics`, `u
 (Automatisations › « Connecter Instagram et Facebook »). Pour des liens plus courts (ex. `go.flugia.com/…`), définir le secret
 Streamlit `DM_LINK_BASE` une fois le domaine redirigé vers la fonction `r`.
 
+## Création vidéo (studio adapté de video-shotcraft)
+
+Section « Création vidéo » de l'interface : **Nouvelle vidéo** (brief → storyboard composé par Claude → ajustements →
+rendu), **Mes vidéos** (lecture, téléchargement MP4, déclinaison 16:9 / 9:16 / 1:1, relance) et **Bibliothèque de plans**
+(les 150 animations de référence de [video-shotcraft](https://github.com/Vincentwei1021/video-shotcraft)).
+
+- **Storyboard** : `flugia_tracking/video.py`. Claude suit la méthode shotcraft : une idée par scène, ouverture calme,
+  démonstrations et respirations en alternance, clôture logo ≥ 1 s, et jamais de chiffre ni de citation inventés.
+- **Moteur de rendu** : dossier `video/` (Remotion), adapté de video-shotcraft (Apache-2.0, voir `video/NOTICE`).
+  Six scènes aux couleurs FLUGIA (titre, capture animée, chiffre clé, liste, citation, clôture logo), transitions
+  fondu, glissement, éclair et coupe. Musiques Mixkit libres de droits, téléchargées au moment du rendu.
+- **Rendu** : workflow `.github/workflows/video.yml`, lancé par l'interface. Il faut 3 à 6 minutes par vidéo, ce qui est
+  trop lourd pour Streamlit Cloud.
+- **Fichiers** : bucket privé Supabase Storage `videos` (`inputs/<id>/` pour les captures, `outputs/<id>.mp4` pour les
+  vidéos). L'interface les affiche par des liens signés.
+
+Mise en place (une fois) :
+
+1. Appliquer `supabase/migrations/20261209_creation_video.sql`, qui crée la table `ui_videos`, accorde les droits et
+   crée le bucket privé `videos`.
+2. Secrets de l'interface (Streamlit) :
+   - `SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY`, pour envoyer les captures et lire les vidéos ;
+   - `GITHUB_DISPATCH_TOKEN`, un jeton GitHub à granularité fine limité au dépôt FLUGIA, avec la permission
+     *Actions : lecture et écriture*, pour lancer le rendu d'un clic ;
+   - facultatifs : `GITHUB_REPOSITORY` et `GITHUB_REF`.
+3. Secrets GitHub du dépôt : `SUPABASE_URL` (secret ou variable) et `SUPABASE_SERVICE_ROLE_KEY`. `DATABASE_URL` existe déjà.
+
+Sans `GITHUB_DISPATCH_TOKEN`, la vidéo est mise en file d'attente. On lance alors le rendu depuis GitHub, onglet
+Actions, « Création vidéo (rendu) », « Run workflow ». En local, sans Supabase, les fichiers vont dans
+`tracking/data/videos/` et le rendu se lance ainsi :
+
+```bash
+cd video && npm ci && cd ../tracking
+DATABASE_URL=... python -m flugia_tracking video-render
+```
+
 ## Interface de pilotage (consultation à la demande)
 
 `app_pilotage.py` est une application web (Streamlit) branchée en direct sur la base : vue d'ensemble, visibilité par canal,

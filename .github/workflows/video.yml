@@ -1,0 +1,70 @@
+name: Création vidéo (rendu)
+
+# Rend les vidéos demandées depuis l'interface de pilotage (Création vidéo > Nouvelle vidéo > « Lancer le rendu »).
+# L'interface déclenche ce workflow avec l'identifiant de la vidéo (secret GITHUB_DISPATCH_TOKEN côté interface).
+# Sans identifiant (lancement manuel depuis l'onglet Actions), toutes les vidéos en attente sont rendues.
+
+on:
+  workflow_dispatch:
+    inputs:
+      video_id:
+        description: "Identifiant de la vidéo (vide = toutes les vidéos en attente)"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: video-render
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL || vars.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Vérifier la configuration
+        run: |
+          missing=""
+          [ -z "$DATABASE_URL" ] && missing="$missing DATABASE_URL"
+          [ -z "$SUPABASE_URL" ] && missing="$missing SUPABASE_URL"
+          [ -z "$SUPABASE_SERVICE_ROLE_KEY" ] && missing="$missing SUPABASE_SERVICE_ROLE_KEY"
+          if [ -n "$missing" ]; then echo "::error::Secrets manquants :$missing"; exit 1; fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: tracking/requirements.txt
+
+      - run: pip install -r tracking/requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: video/package-lock.json
+
+      - name: Installer le moteur vidéo (Remotion)
+        working-directory: video
+        run: npm ci --no-audit --no-fund
+
+      - name: Polices et bibliothèques du navigateur de rendu
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-liberation fonts-noto-color-emoji libnss3 libgbm1 > /dev/null
+
+      - name: Rendre la ou les vidéos
+        working-directory: tracking
+        env:
+          VIDEO_ID: ${{ github.event.inputs.video_id }}   # passé par variable (jamais interpolé dans le script)
+        run: |
+          if [ -n "$VIDEO_ID" ]; then
+            python -m flugia_tracking video-render --id "$VIDEO_ID"
+          else
+            python -m flugia_tracking video-render
+          fi

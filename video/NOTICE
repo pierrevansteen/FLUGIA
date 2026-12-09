@@ -1,0 +1,16 @@
+Moteur vidéo FLUGIA
+
+Ce dossier adapte du code et des réglages d'animation du projet video-shotcraft
+(https://github.com/Vincentwei1021/video-shotcraft), © Vincent Wei, sous licence Apache 2.0
+(texte complet : LICENSE-video-shotcraft).
+
+Éléments repris et modifiés :
+- courbes d'animation et fonctions d'interpolation (workbench/src/cards/shared.tsx) ;
+- titre « Ink Press » à mots estampés et trait qui se trace (workbench/src/cards/inkpress/title-card.tsx) ;
+- compteur à rouleaux (workbench/src/cards/inkpress/digit-roll.tsx) ;
+- transition « flash » (workbench/src/cards/inkpress/flash-cut.tsx) ;
+- réglages de rendu Remotion (template/remotion.config.ts) ;
+- principes de mise en scène et de rythme (SKILL.md, references/aesthetic-rules.md).
+
+Modifications : textes, polices et couleurs FLUGIA ; nouvelles scènes (capture d'écran en mouvement, liste, citation,
+clôture logo) ; mise en page adaptée aux formats 16:9, 9:16 et 1:1 ; pilotage par un storyboard JSON.

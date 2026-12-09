@@ -3,3 +3,4 @@ data/*.db
 site/
 __pycache__/
 .pytest_cache/
+data/videos/

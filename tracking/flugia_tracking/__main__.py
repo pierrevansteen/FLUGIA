@@ -181,6 +181,22 @@ def cmd_presse(args):
         print("Sujets presse : " + (", ".join(sent) if sent else "affichés dans la console"))
 
 
+def cmd_video_render(args):
+    """Rend les vidéos en attente (ou --id) : lancé par le workflow video.yml."""
+    from . import video
+    from .db import DB
+
+    storage = video.Storage.from_secrets(os.environ.get)
+    db = DB()
+    try:
+        n = video.render_pending(db, storage, only=args.id or None)
+    finally:
+        db.close()
+    print(f"{n} vidéo(s) rendue(s)")
+    if args.id and n == 0:
+        sys.exit(1)
+
+
 def cmd_dashboard(args):
     db = DB()
     snap = kpis.compute(db)
@@ -215,6 +231,9 @@ def main(argv=None):
     sp.add_argument("--no-notify", action="store_true")
     sp.set_defaults(func=cmd_presse)
     sub.add_parser("dashboard").set_defaults(func=cmd_dashboard)
+    sp = sub.add_parser("video-render", help="rendre les vidéos en attente (Création vidéo)")
+    sp.add_argument("--id", help="identifiant d'une vidéo précise")
+    sp.set_defaults(func=cmd_video_render)
     sub.add_parser("test-notify").set_defaults(func=cmd_test_notify)
     sp = sub.add_parser("demo")
     sp.add_argument("--output")

@@ -1,0 +1,23 @@
+{
+  "name": "flugia-video",
+  "private": true,
+  "description": "Moteur de rendu des vidéos FLUGIA (Remotion), adapté de video-shotcraft (Apache-2.0).",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts FlugiaVideo",
+    "still": "remotion still src/index.ts FlugiaVideo",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.484",
+    "@remotion/google-fonts": "4.0.484",
+    "@remotion/transitions": "4.0.484",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
+    "remotion": "4.0.484"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.17",
+    "typescript": "~5.9.0"
+  }
+}
