@@ -855,6 +855,8 @@ def p_dm_cpt(): page_dm_comptes()
 def p_video_new(): page_video_new()
 def p_video_list(): page_video_list()
 def p_video_library(): page_video_library()
+def p_pubs(): page_pubs()
+def p_pubs_set(): page_pubs_settings()
 
 
 PG_HOME = st.Page(p_accueil, title="Vue d'ensemble", url_path="accueil", default=True, icon=":material/home:")
@@ -888,6 +890,10 @@ MENU = [
         PG_VID_NEW := st.Page(p_video_new, title="Nouvelle vidéo", url_path="video-nouvelle", icon=":material/video_call:"),
         PG_VID_LIST := st.Page(p_video_list, title="Mes vidéos", url_path="video-mes-videos", icon=":material/video_library:"),
         PG_VID_LIB := st.Page(p_video_library, title="Bibliothèque de plans", url_path="video-bibliotheque", icon=":material/theaters:"),
+    ]),
+    ("Pubs Meta", ":material/ads_click:", [
+        PG_PUBS := st.Page(p_pubs, title="Rapport du matin", url_path="pubs-meta", icon=":material/campaign:"),
+        PG_PUBS_SET := st.Page(p_pubs_set, title="Historique et réglages", url_path="pubs-meta-reglages", icon=":material/tune:"),
     ]),
 ]
 ALL_PAGES = [x for item in MENU for x in (item[2] if isinstance(item, tuple) else [item])] + [PG_SETTINGS]
@@ -1064,7 +1070,8 @@ chosen = [f for f in FAMILIES if ss.get(f"ch_{f}", True)]
 HEAD = st.container()  # l'en-tête de page s'affiche au-dessus de la barre de filtres
 PRESS_PAGES = {"presse-sujets", "presse-positions", "presse-communiques", "presse-journalistes", "presse-linkedin", "presse-veille-x",
                "automatisations", "automatisations-linkedin", "automatisations-rapport", "automatisations-comptes",  # + pages Automatisations (période propre)
-               "video-nouvelle", "video-mes-videos", "video-bibliotheque"}  # + Création vidéo (pas de période)
+               "video-nouvelle", "video-mes-videos", "video-bibliotheque",  # + Création vidéo (pas de période)
+               "pubs-meta", "pubs-meta-reglages"}  # + Pubs Meta (fenêtres 7 et 28 jours fixes)
 SHOW_FILTERS = nav.url_path not in PRESS_PAGES  # la barre période / canaux ne concerne que les pages marketing
 if SHOW_FILTERS:
     bar = st.container(key="fl_toolbar").columns([3.8, 2.2, 1.7, 2.3], gap="small", vertical_alignment="bottom")
@@ -5038,6 +5045,316 @@ def page_video_library():
             st.session_state["vlib_page"] = pg + 1
             st.rerun()
     st.caption(f"Source : {data['source']} · galerie complète : {data['galerie']}")
+
+
+# ================================================================== PUBS META (méthode claude-ads, MIT)
+# Rapport du matin, pubs à couper ou à pousser, nouvelle série. Les actions sur le compte sont proposées par des règles
+# avec garde-fous (flugia_tracking/pubs_meta.py) et ne sont appliquées qu'après validation ici.
+PUB_STAGE = "Pubs Meta"
+
+
+def _pm():
+    from flugia_tracking import pubs_meta
+
+    return pubs_meta
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def load_pubs(db_url: str) -> dict:
+    from flugia_tracking.db import DB
+
+    try:
+        db = DB(db_url, read_only=True)
+    except Exception:  # noqa: BLE001
+        return {"rapport": None, "actions": [], "reglages": dict(_pm().DEFAULTS)}
+    try:
+        pm = _pm()
+        try:
+            rep, acts = pm.latest_report(db), pm.actions(db)
+        except Exception:  # noqa: BLE001  (tables pas encore créées)
+            db.conn.rollback()
+            rep, acts = None, []
+        return {"rapport": rep, "actions": acts, "reglages": pm.settings(db)}
+    finally:
+        db.close()
+
+
+def pubs_write(action):
+    try:
+        db = _write_db()
+        try:
+            _pm().init(db)
+            res = action(db)
+            return True if res is None else res
+        finally:
+            db.close()
+    except Exception as e:  # noqa: BLE001
+        st.error(f"Enregistrement impossible ({type(e).__name__} : {str(e)[:160]}). Vérifiez que les tables ui_pubs_* existent "
+                 "(migration supabase/migrations/20261210_pubs_meta.sql).", icon=":material/error:")
+        return False
+    finally:
+        load_pubs.clear()
+
+
+def pubs_client():
+    """Client Meta si le jeton est dans les secrets de l'interface ; sinon les actions passent par GitHub Actions."""
+    return _pm().client_from_env(_secret)
+
+
+def pubs_launch(mode: str) -> None:
+    """Applique les actions validées (« appliquer ») ou refait le rapport (« rapport ») : ici si le jeton Meta est
+    disponible, sinon par le workflow pubs-meta.yml."""
+    pm, client = _pm(), pubs_client()
+    if client is not None:
+        def job(j):
+            if mode == "appliquer":
+                return bg_write(lambda db: pm.apply_validated(db, client, log=j.log))
+            return bg_write(lambda db: pm.run_report(db, client, _anthropic_key(), log=j.log))
+        start_job(f"pubs_{mode}", "Application des actions validées" if mode == "appliquer" else "Rapport Pubs Meta", job,
+                  page=PG_PUBS, refresh=(load_pubs,))
+        return
+    try:
+        sent = pm.dispatch(_secret("GITHUB_DISPATCH_TOKEN"), _secret("GITHUB_REPOSITORY") or "pierrevansteen/FLUGIA",
+                           _secret("GITHUB_REF") or "claude/laughing-bell-bxh91i", mode)
+    except Exception as e:  # noqa: BLE001
+        st.error(f"Lancement impossible sur GitHub : {str(e)[:200]}", icon=":material/error:")
+        return
+    st.session_state["pubs_flash"] = (
+        ("Actions envoyées : elles seront appliquées sur Meta d'ici une à deux minutes." if mode == "appliquer" else
+         "Rapport demandé : il sera prêt d'ici deux à trois minutes.") if sent else
+        "Pour lancer maintenant : GitHub › Actions › « Pubs Meta » › Run workflow (ou ajoutez le secret GITHUB_DISPATCH_TOKEN). "
+        "Sinon, le passage automatique de 6h40 s'en chargera.")
+
+
+def pubs_money(v, cur: str) -> str:
+    return "—" if v is None else f"{brand.num(v, 2)} {'€' if cur == 'EUR' else cur}"
+
+
+def decision_chip(d: str) -> str:
+    lbl, color = _pm().DECISIONS.get(d, (d, "#6B7280"))
+    return f'<span class="fl-chip" style="--c:{color}">{esc(lbl)}</span>'
+
+
+def action_chip(s: str) -> str:
+    color = {"proposee": "#B87700", "validee": "#008CFC", "appliquee": "#0A7D1E", "refusee": "#6B7280", "erreur": "#C62F30",
+             "annulee": "#7A3FD1"}.get(s, "#6B7280")
+    return f'<span class="fl-chip" style="--c:{color}">{esc(_pm().STATUTS.get(s, s))}</span>'
+
+
+def _pubs_state() -> tuple[dict, dict | None, list, bool]:
+    """(analyse, synthèse, actions, exemple ?) : données d'exemple tant qu'aucun rapport n'existe."""
+    data = load_pubs(DB_URL)
+    rep = data["rapport"]
+    if rep and rep.get("analyse"):
+        return rep["analyse"], rep.get("synthese"), data["actions"], False
+    pm = _pm()
+    return pm.analyze(pm.demo_raw(), pm.DEMO_SETTINGS), None, [], True
+
+
+def action_card(a: dict, cur: str, demo: bool) -> None:
+    pm = _pm()
+    why = (a.get("raison") or {})
+    with st.container(border=True):
+        st.markdown(f"**{esc(pm.ACTIONS.get(a['type'], a['type']))}** · {esc(a.get('cible_nom') or a['cible_id'])} &nbsp; "
+                    f"{action_chip(a.get('statut', 'proposee'))}", unsafe_allow_html=True)
+        if a["type"] == "set_budget":
+            st.caption(f"Budget quotidien : {pubs_money(a['avant'].get('daily_budget', 0) / 100, cur)} → "
+                       f"{pubs_money(a['apres'].get('daily_budget', 0) / 100, cur)}")
+        st.write(why.get("raison") or "")
+        gates = why.get("garde_fous") or []
+        if gates:
+            with st.expander(f"Garde-fous : {sum(g['ok'] for g in gates)}/{len(gates)} vérifiés", icon=":material/verified_user:"):
+                for g in gates:
+                    st.markdown(f"{'✅' if g['ok'] else '⚠️'} **{esc(g['nom'])}** · {esc(g['detail'])}")
+        if demo or a.get("statut") != "proposee":
+            if a.get("erreur"):
+                st.error(short(a["erreur"], 300), icon=":material/error:")
+            return
+        c1, c2 = st.columns(2)
+        with c1.popover("Valider", icon=":material/check_circle:", use_container_width=True):
+            st.caption("L'action sera appliquée sur le compte Meta, après une dernière vérification que rien n'a changé depuis "
+                       "la proposition. Vous pourrez revenir en arrière depuis l'historique.")
+            if st.button("Confirmer et appliquer", key=f"pub_ok_{a['id']}", type="primary", width="stretch"):
+                if pubs_write(lambda db: pm.decide(db, a["id"], True, viewer())):
+                    pubs_launch("appliquer")
+                    st.rerun()
+        if c2.button("Refuser", key=f"pub_no_{a['id']}", icon=":material/close:", width="stretch"):
+            pubs_write(lambda db: pm.decide(db, a["id"], False, viewer()))
+            st.rerun()
+
+
+def page_pubs():
+    pm = _pm()
+    page_header(PUB_STAGE, "Rapport du matin", "Quelles pubs couper, lesquelles pousser, et quoi tester ensuite ?",
+                sup="Publicités Facebook et Instagram", cta=(PG_PUBS_SET, "Historique et réglages", ":material/tune:"))
+    if st.session_state.get("pubs_flash"):
+        st.toast(st.session_state.pop("pubs_flash"), icon=":material/campaign:")
+    job_error("pubs_rapport")
+    job_error("pubs_appliquer")
+    for key, title in (("pubs_rapport", "Rapport Pubs Meta en cours"), ("pubs_appliquer", "Application des actions")):
+        if (j := busy_job(key)) is not None:
+            job_live(j.id, title)
+    a, syn, acts, demo = _pubs_state()
+    cur = a.get("devise", "EUR")
+    if demo:
+        st.markdown('<div class="fl-focus"><b>Exemple.</b> Aucun rapport pour l\'instant : voici le rendu sur un compte fictif. '
+                    'Le premier vrai rapport arrive demain vers 6h40, ou tout de suite avec « Refaire le rapport ».</div>',
+                    unsafe_allow_html=True)
+    head_l, head_r = st.columns([4, 1.3], vertical_alignment="center")
+    when = pd.to_datetime(a["genere_le"], utc=True).tz_convert("Europe/Brussels")
+    head_l.caption(f"{esc(a['compte'].get('name') or 'Compte publicitaire')} · analyse du {brand.day(when.date(), True)} à "
+                   f"{when:%H:%M} · conversion suivie : {esc(a['evenement_libelle'])}")
+    if head_r.button("Refaire le rapport", icon=":material/refresh:", width="stretch", disabled=busy_job("pubs_rapport") is not None):
+        pubs_launch("rapport")
+        st.rerun()
+
+    t7, t28 = a["totaux"]["7j"], a["totaux"]["28j"]
+    kpi_cards([
+        {"titre": "Dépense 7 jours", "valeur": pubs_money(t7["depense"], cur), "aide": f"28 jours : {pubs_money(t28['depense'], cur)}"},
+        {"titre": a["evenement_libelle"], "valeur": brand.num(t7["conversions"] or 0), "aide": f"28 jours : {brand.num(t28['conversions'] or 0)}"},
+        {"titre": "Coût par conversion", "valeur": pubs_money(t7["cpa"], cur),
+         "aide": "Cible : " + (pubs_money(a["seuils"]["cpa_cible"], cur) if a["seuils"].get("cpa_cible") else "à fixer")},
+        {"titre": "Taux de clic", "valeur": "—" if t7["ctr"] is None else f"{brand.num(t7['ctr'], 2)} %",
+         "aide": "28 jours : " + ("—" if t28["ctr"] is None else f"{brand.num(t28['ctr'], 2)} %")},
+        {"titre": "Actions à valider", "valeur": str(sum(x["statut"] == "proposee" for x in acts) if not demo else len(a["propositions"])),
+         "aide": "pause ou budget, jamais de suppression"},
+    ], hero=True, hero_label="Chiffres clés · 7 derniers jours")
+
+    if syn:
+        section("Synthèse", "Rédigée par Claude à partir des chiffres ci-dessus.", icon="summarize")
+        st.markdown(f'<div class="fl-focus">{esc(syn.get("resume", ""))}</div>', unsafe_allow_html=True)
+        for p in syn.get("points") or []:
+            color = {"haute": "#C62F30", "moyenne": "#B87700"}.get(p.get("priorite"), "#6B7280")
+            st.markdown(f'<span class="fl-chip" style="--c:{color}">{esc(p.get("priorite", ""))}</span> **{esc(p.get("titre", ""))}** · '
+                        f'{esc(p.get("detail", ""))}', unsafe_allow_html=True)
+
+    section("Actions à valider", "Calculées par les règles de claude-ads : une action n'est proposée que si ses cinq garde-fous passent.",
+            icon="task_alt")
+    pending = [{**p, "id": f"demo{i}", "statut": "proposee", "raison": {"raison": p["raison"], "garde_fous": p["garde_fous"]}}
+               for i, p in enumerate(a["propositions"])] if demo else [x for x in acts if x["statut"] == "proposee"]
+    if not pending:
+        empty("Rien à valider aujourd'hui." + ("" if a["seuils"].get("cpa_cible") else
+                                                " Fixez un coût par conversion cible dans les réglages pour recevoir des propositions."))
+    for row in range(0, len(pending), 2):
+        cols = st.columns(2, gap="medium")
+        for c, p in zip(cols, pending[row:row + 2]):
+            with c:
+                action_card(p, cur, demo)
+
+    checks = [c for c in a.get("controles", []) if not c["ok"]]
+    if checks:
+        section("Points d'attention du compte", "Contrôles du catalogue d'audit Meta de claude-ads.", icon="health_and_safety")
+        for c in checks:
+            st.markdown(f'<span class="fl-chip" style="--c:#B87700">{esc(c["id"])}</span> **{esc(c["titre"])}** · {esc(c["detail"])}',
+                        unsafe_allow_html=True)
+
+    section("Toutes les pubs", "Décision par pub, 7 jours comparés à 28 jours.", icon="table_rows")
+    order = {k: i for i, k in enumerate(["couper", "renouveler", "pousser", "surveiller", "garder", "attendre"])}
+    pubs = sorted(a["pubs"], key=lambda r: (order.get(r["decision"], 9), -r["7j"]["depense"]))
+    filt = st.segmented_control("Afficher", ["Toutes"] + [pm.DECISIONS[k][0] for k in order], default="Toutes", key="pubs_filter",
+                                label_visibility="collapsed")
+    for r in pubs:
+        if filt and filt != "Toutes" and pm.DECISIONS[r["decision"]][0] != filt:
+            continue
+        w7, w28 = r["7j"], r["28j"]
+        with st.container(border=True):
+            c1, c2 = st.columns([3, 2], vertical_alignment="top")
+            c1.markdown(f"**{esc(r['nom'])}** &nbsp; {decision_chip(r['decision'])}  \n<span style='color:var(--muted);font-size:.8rem'>"
+                        f"{esc(r.get('campagne') or '')} › {esc(r.get('ensemble') or '')}"
+                        f"{' · en pause' if r['statut'] != 'ACTIVE' else ''}</span>", unsafe_allow_html=True)
+            c1.caption(r["pourquoi"])
+            c2.markdown(
+                "<div style='font-size:.8rem;line-height:1.6'>"
+                f"Dépense <b>{pubs_money(w7['depense'], cur)}</b> <span style='color:var(--muted)'>/ {pubs_money(w28['depense'], cur)}</span><br>"
+                f"Conversions <b>{brand.num(w7['conversions'] or 0)}</b> <span style='color:var(--muted)'>/ {brand.num(w28['conversions'] or 0)}</span> · "
+                f"coût <b>{pubs_money(w7['cpa'], cur)}</b><br>"
+                f"Clic <b>{'—' if w7['ctr'] is None else brand.num(w7['ctr'], 2) + ' %'}</b> · fréquence "
+                f"<b>{'—' if w7['frequence'] is None else brand.num(w7['frequence'], 1)}</b>"
+                "<br><span style='color:var(--muted)'>7 jours / 28 jours</span></div>", unsafe_allow_html=True)
+
+    section("Nouvelle série à tester", "Proposée par Claude à partir de ce qui marche et de ce qui s'use.", icon="auto_awesome")
+    serie = (syn or {}).get("serie") or []
+    if not serie:
+        empty("La nouvelle série apparaît avec le rapport rédigé par Claude (clé ANTHROPIC_API_KEY dans les secrets GitHub).")
+    for row in range(0, len(serie), 2):
+        cols = st.columns(2, gap="medium")
+        for c, s in zip(cols, serie[row:row + 2]):
+            with c.container(border=True):
+                st.markdown(f'<span class="fl-chip" style="--c:#7A3FD1">{esc(s.get("format", ""))}</span> **{esc(s.get("angle", ""))}**',
+                            unsafe_allow_html=True)
+                st.markdown(f"> {esc(s.get('accroche', ''))}")
+                st.write(s.get("texte", ""))
+                st.caption(f"Titre : {s.get('titre', '')} · Bouton : {s.get('cta', '')}")
+                st.caption(f"À l'écran : {s.get('visuel', '')}")
+                st.caption(f"Pourquoi : {s.get('pourquoi', '')}")
+
+
+def page_pubs_settings():
+    pm = _pm()
+    page_header(PUB_STAGE, "Historique et réglages", "Ce qui a été appliqué, comment revenir en arrière, et les seuils des règles.",
+                sup="Publicités Facebook et Instagram", cta=(PG_PUBS, "Rapport du matin", ":material/campaign:"))
+    if st.session_state.get("pubs_flash"):
+        st.toast(st.session_state.pop("pubs_flash"), icon=":material/campaign:")
+    data = load_pubs(DB_URL)
+    rep = data["rapport"] or {}
+    cur = (rep.get("analyse") or {}).get("devise", "EUR")
+
+    section("Historique des actions", "Chaque action garde l'état d'avant : un clic suffit pour revenir en arrière.", icon="history")
+    hist = [x for x in data["actions"] if x["statut"] != "proposee"]
+    if not hist:
+        empty("Aucune action pour l'instant.")
+    for x in hist[:60]:
+        when = pd.to_datetime(x.get("applique_le") or x.get("decide_le") or x["cree_le"], utc=True).tz_convert("Europe/Brussels")
+        with st.container(border=True):
+            c1, c2 = st.columns([4, 1.3], vertical_alignment="center")
+            detail = ""
+            if x["type"] == "set_budget":
+                detail = (f" · {pubs_money((x['avant'].get('daily_budget') or 0) / 100, cur)} → "
+                          f"{pubs_money((x['apres'].get('daily_budget') or 0) / 100, cur)} par jour")
+            c1.markdown(f"**{esc(pm.ACTIONS.get(x['type'], x['type']))}** · {esc(x.get('cible_nom') or x['cible_id'])}{esc(detail)} &nbsp; "
+                        f"{action_chip(x['statut'])}  \n<span style='color:var(--muted);font-size:.8rem'>{brand.day(when.date(), True)} "
+                        f"{when:%H:%M}{(' · ' + esc(str(x['decide_par']).split('@')[0])) if x.get('decide_par') else ''}</span>",
+                        unsafe_allow_html=True)
+            if x.get("erreur"):
+                c1.caption("Erreur : " + short(x["erreur"], 240))
+            if x["statut"] == "appliquee" and not x.get("annule_action"):
+                with c2.popover("Revenir en arrière", icon=":material/undo:", use_container_width=True):
+                    st.caption("Remet la pub ou le budget dans l'état d'avant cette action.")
+                    if st.button("Confirmer le retour arrière", key=f"pub_undo_{x['id']}", type="primary"):
+                        if pubs_write(lambda db: pm.request_rollback(db, x, viewer())):
+                            pubs_launch("appliquer")
+                            st.rerun()
+            elif x["statut"] in ("erreur", "validee"):
+                if c2.button("Réessayer", key=f"pub_retry_{x['id']}", icon=":material/replay:", width="stretch"):
+                    pubs_write(lambda db: pm.retry(db, x["id"]))
+                    pubs_launch("appliquer")
+                    st.rerun()
+
+    section("Réglages des règles", "Seuils repris de claude-ads ; le coût cible est fixé par vous.", icon="tune")
+    p = data["reglages"]
+    with st.form("pubs_settings"):
+        c1, c2, c3 = st.columns(3)
+        cpa = c1.text_input(f"Coût par conversion cible ({cur})", p.get("pubs.cpa_cible", ""),
+                            help="Sans cible, aucune proposition de coupe ou de hausse de budget n'est faite.")
+        events = [""] + pm.EVENTS
+        ev = c2.selectbox("Conversion suivie", events, index=events.index(p["pubs.evenement"]) if p.get("pubs.evenement") in events else 0,
+                          format_func=lambda e: "Détection automatique" if not e else pm.EVENT_LABELS.get(e, e))
+        hausse = c3.slider("Hausse de budget proposée (%)", 5, int(pm.MAX_HAUSSE), int(float(p.get("pubs.hausse_pct") or 15)),
+                           help="Plafond 20 % : au-delà, Meta relance souvent la phase d'apprentissage.")
+        d1, d2, d3 = st.columns(3)
+        mind = d1.number_input(f"Dépense minimale sur 7 jours ({cur})", 0.0, 10000.0, float(p.get("pubs.min_depense") or 50), 10.0)
+        mini = d2.number_input("Impressions minimales sur 7 jours", 0, 1_000_000, int(float(p.get("pubs.min_impressions") or 1000)), 500)
+        minc = d3.number_input("Conversions minimales pour pousser", 1, 1000, int(float(p.get("pubs.min_conversions") or 10)), 1)
+        if st.form_submit_button("Enregistrer", icon=":material/save:", type="primary"):
+            if cpa and pm._f(cpa) is None:
+                st.error("Le coût cible doit être un nombre.")
+            elif pubs_write(lambda db: pm.save_settings(db, {"pubs.cpa_cible": cpa.strip(), "pubs.evenement": ev,
+                                                              "pubs.hausse_pct": str(hausse), "pubs.min_depense": str(mind),
+                                                              "pubs.min_impressions": str(mini), "pubs.min_conversions": str(minc)})):
+                st.success("Réglages enregistrés : ils s'appliquent au prochain rapport.", icon=":material/check:")
+    st.caption("Méthode : claude-ads de Daniel Agrici (licence MIT) — détection de fatigue 7 j / 28 j, contrôles d'audit Meta, "
+               "et cinq garde-fous avant toute action : délai de conversion, volume suffisant, hypothèse contraire, conditions limites, "
+               "retour arrière exact.")
 
 
 # ------------------------------------------------------------------ menu latéral

@@ -1,0 +1,15 @@
+Pubs Meta (pubs_meta.py)
+
+Ce module reprend et adapte la méthode du projet claude-ads (https://github.com/AgriciDaniel/claude-ads,
+commit 660b533), © 2026 Daniel Agrici, sous licence MIT (texte complet : LICENSE-claude-ads).
+
+Éléments repris :
+- détection de la fatigue des visuels et alerte de concentration des dépenses
+  (plugins/paid-ads/claude_ads_core/diagnostics.py, analyze_meta_creative_fatigue : mêmes règles et seuils) ;
+- contrôles du catalogue d'audit Meta (plugins/paid-ads/skills/ads/references/meta-audit.md : M13, M25, M26, M37)
+  et contrat « démarrage à froid » ;
+- garde-fous d'optimisation (plugins/paid-ads/skills/ads-optimize/SKILL.md) : délai de conversion, volume suffisant,
+  hypothèse contraire, conditions limites, retour arrière exact ; pause plutôt que suppression ; hausse de budget plafonnée.
+
+Modifications : réécriture en Python sans dépendance pour l'API Marketing de Meta, décisions par pub et par ensemble,
+seuils réglables dans l'interface, rapport rédigé par Claude en français, actions validées dans l'interface avant application.

@@ -211,6 +211,30 @@ def cmd_video_render(args):
         sys.exit(1)
 
 
+def cmd_pubs_meta(args):
+    """Pubs Meta : rapport du matin et propositions (« rapport »), ou application des actions validées (« appliquer »)."""
+    from . import pubs_meta
+
+    client = pubs_meta.client_from_env()
+    if client is None:
+        print("Pubs Meta : META_ACCESS_TOKEN ou META_AD_ACCOUNT_ID manquant, rien à faire.")
+        return
+    db = DB()
+    try:
+        pubs_meta.init(db)
+        if args.mode in ("appliquer", "les deux"):
+            print(f"{pubs_meta.apply_validated(db, client)} action(s) appliquée(s)")
+        if args.mode in ("rapport", "les deux"):
+            _rid, analysis, synthese = pubs_meta.run_report(db, client, ai=not args.no_ai)
+            if not args.no_notify and (analysis["propositions"] or synthese):
+                url = os.environ.get("DASHBOARD_URL")
+                sent = notify.send("Pubs Meta : rapport du matin", pubs_meta.slack_text(
+                    analysis, synthese, url.rstrip("/") + "/pubs-meta" if url else None))
+                print("Rapport pubs : " + (", ".join(sent) if sent else "affiché dans la console"))
+    finally:
+        db.close()
+
+
 def cmd_dashboard(args):
     db = DB()
     snap = kpis.compute(db)
@@ -252,6 +276,11 @@ def main(argv=None):
     sp = sub.add_parser("video-render", help="rendre les vidéos en attente (Création vidéo)")
     sp.add_argument("--id", help="identifiant d'une vidéo précise")
     sp.set_defaults(func=cmd_video_render)
+    sp = sub.add_parser("pubs-meta", help="Pubs Meta : rapport du matin (méthode claude-ads) ou application des actions validées")
+    sp.add_argument("mode", choices=["rapport", "appliquer", "les deux"])
+    sp.add_argument("--no-ai", action="store_true", help="ne pas faire rédiger le rapport par Claude")
+    sp.add_argument("--no-notify", action="store_true")
+    sp.set_defaults(func=cmd_pubs_meta)
     sub.add_parser("test-notify").set_defaults(func=cmd_test_notify)
     sp = sub.add_parser("demo")
     sp.add_argument("--output")

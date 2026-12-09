@@ -215,6 +215,39 @@ DATABASE_URL=... python -m flugia_tracking video-render
 DATABASE_URL=... ANTHROPIC_API_KEY=... python -m flugia_tracking video-agent --id <id> --phase storyboard
 ```
 
+## Pubs Meta (rapport du matin, méthode claude-ads)
+
+Page **Pubs Meta** du Pilotage : chaque matin vers 6h40, le compte publicitaire Meta est analysé pub par pub
+(7 jours comparés à 28 jours) avec la méthode de [claude-ads](https://github.com/AgriciDaniel/claude-ads) (MIT, voir
+`flugia_tracking/NOTICE-pubs-meta`) :
+
+- **décision par pub** : à couper, à pousser, visuel fatigué, à surveiller, stable, volume insuffisant ;
+- **actions proposées** (mettre une pub en pause, monter le budget d'un ensemble de 15 %, plafond 20 %) : elles ne sont
+  proposées que si cinq garde-fous passent (délai de conversion, volume, hypothèse contraire, conditions limites,
+  retour arrière). **Rien n'est appliqué sans validation dans la page**, jamais de suppression, retour arrière en un clic ;
+- **contrôles du compte** : apprentissage limité, diversité des visuels, fréquence, démarrage à froid ;
+- **rapport rédigé par Claude** et **nouvelle série** de 3 à 5 pubs à tester.
+
+Sans coût par conversion cible (réglage de la page « Historique et réglages »), aucune coupe ni hausse n'est proposée.
+
+Configuration :
+
+| Où | Quoi |
+|---|---|
+| Secrets GitHub | `META_ACCESS_TOKEN` (jeton utilisateur système avec `ads_read`, et `ads_management` pour appliquer les actions), `META_AD_ACCOUNT_ID`, `ANTHROPIC_API_KEY`, `DATABASE_URL` (déjà présents pour le tracking) |
+| Variable GitHub (facultatif) | `META_ADS_API_VERSION` (défaut `v26.0`) |
+| Secrets Streamlit | `GITHUB_DISPATCH_TOKEN` (déjà présent) : la validation lance aussitôt le workflow `pubs-meta.yml`. Si `META_ACCESS_TOKEN` et `META_AD_ACCOUNT_ID` sont aussi dans les secrets Streamlit, les actions s'appliquent directement depuis l'interface |
+| Supabase | migration `supabase/migrations/20261210_pubs_meta.sql` (tables `ui_pubs_rapports` et `ui_pubs_actions`) |
+
+En ligne de commande :
+
+```bash
+python -m flugia_tracking pubs-meta rapport      # analyse + rapport + propositions
+python -m flugia_tracking pubs-meta appliquer    # applique les actions validées dans l'interface
+```
+
+Avant d'écrire, l'état de la pub ou du budget est relu : s'il a changé depuis la proposition, rien n'est modifié.
+
 ## Interface de pilotage (consultation à la demande)
 
 `app_pilotage.py` est une application web (Streamlit) branchée en direct sur la base : vue d'ensemble, visibilité par canal,

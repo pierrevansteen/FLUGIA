@@ -1,0 +1,71 @@
+name: Pubs Meta
+
+# Rapport du matin des publicités Meta (méthode claude-ads, MIT) et application des actions validées dans le Pilotage.
+# - chaque matin vers 6h40 (Bruxelles) : applique les actions validées la veille, puis analyse le compte et propose ;
+# - depuis l'interface (page « Pubs Meta ») : « appliquer » juste après une validation, ou « rapport » pour rafraîchir.
+# Aucune action n'est appliquée sans validation dans l'interface. Jamais de suppression : pause et budget uniquement.
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Que lancer ?"
+        type: choice
+        options: [rapport, appliquer, les deux]
+        default: rapport
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pubs-meta
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tracking
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
+      META_AD_ACCOUNT_ID: ${{ vars.META_AD_ACCOUNT_ID || secrets.META_AD_ACCOUNT_ID }}
+      META_ADS_API_VERSION: ${{ vars.META_ADS_API_VERSION }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+      SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+      SLACK_CHANNEL_ID: ${{ vars.SLACK_CHANNEL_ID || secrets.SLACK_CHANNEL_ID }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+      SMTP_FROM: ${{ secrets.SMTP_FROM }}
+      ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+      DASHBOARD_URL: ${{ vars.DASHBOARD_URL || secrets.DASHBOARD_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Vérifier la configuration
+        run: |
+          missing=""
+          [ -z "$DATABASE_URL" ] && missing="$missing DATABASE_URL"
+          [ -z "$META_ACCESS_TOKEN" ] && missing="$missing META_ACCESS_TOKEN"
+          [ -z "$META_AD_ACCOUNT_ID" ] && missing="$missing META_AD_ACCOUNT_ID"
+          if [ -n "$missing" ]; then echo "::error::Secrets manquants :$missing"; exit 1; fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: tracking/requirements.txt
+
+      - run: pip install -r requirements.txt
+
+      - name: Pubs Meta
+        run: |
+          MODE="${{ github.event.inputs.mode }}"
+          if [ -z "$MODE" ]; then MODE="les deux"; fi
+          ARGS=""
+          if [ "$MODE" = "appliquer" ]; then ARGS="--no-notify"; fi
+          python -m flugia_tracking pubs-meta "$MODE" $ARGS
