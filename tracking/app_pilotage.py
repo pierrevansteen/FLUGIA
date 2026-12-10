@@ -554,6 +554,7 @@ st.markdown(
     div[data-baseweb="popover"] ul {{ border-radius: var(--r-sm); }}
     .stMain [data-testid="stWidgetLabel"] p {{ font-size: .8rem !important; font-weight: 600 !important; color: var(--ink-2) !important; }}
     div[data-baseweb="textarea"] textarea, div[data-baseweb="input"] input {{ background: var(--surface) !important; }}
+    [data-testid="InputInstructions"] {{ display: none !important; }}  /* « Press Enter to submit form » (en anglais) */
     .stCheckbox label span[role="checkbox"], [data-baseweb="checkbox"] > span {{ border-radius: 6px !important; }}
 
     /* ---------- Onglets : soulignés, comme l'app Appels ---------- */
@@ -6239,11 +6240,18 @@ def atl_form(tool: str, data: dict) -> dict | None:
             elif kind == "image":
                 up = st.file_uploader(flabel, type=["png", "jpg", "jpeg", "webp"], key=fk)
                 vals[k] = up.getvalue() if up else None
-            elif kind == "table":
-                df = st.data_editor(pd.DataFrame(default), num_rows="dynamic", hide_index=True, width="stretch", key=fk,
-                                    column_config={"nom": "Nom", "url": "Page (https://…)"})
-                vals[k] = [{"nom": str(r.get("nom") or "").strip(), "url": str(r.get("url") or "").strip()}
-                           for r in df.to_dict("records") if str(r.get("nom") or "").strip()]
+            elif kind == "table":  # champs simples (le tableau éditable dessine sa sélection hors de la charte)
+                st.markdown(f'<div class="fl-filterlabel">{esc(flabel)}</div>', unsafe_allow_html=True)
+                rows = []
+                for i in range(5):
+                    c_n, c_u = st.columns([1, 2], gap="small")
+                    d = default[i] if i < len(default) else {}
+                    nom = c_n.text_input("Nom", d.get("nom", ""), key=f"{fk}_nom_{i}", placeholder=f"Concurrent {i + 1}",
+                                         label_visibility="visible" if i == 0 else "collapsed")
+                    url = c_u.text_input("Page (https://…)", d.get("url", ""), key=f"{fk}_url_{i}", placeholder="https://…",
+                                         label_visibility="visible" if i == 0 else "collapsed")
+                    rows.append({"nom": nom.strip(), "url": url.strip()})
+                vals[k] = [r for r in rows if r["nom"]]
         go = st.form_submit_button("Lancer", icon=":material/play_arrow:", type="primary")
     return vals if go else None
 
