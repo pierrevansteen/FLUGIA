@@ -5612,7 +5612,7 @@ def pub_action_card(key: str, a: dict, cur: str, demo: bool, show_platform: bool
                     st.markdown(f"{'✅' if g['ok'] else '⚠️'} **{esc(g['nom'])}** · {esc(g['detail'])}")
         if a.get("statut") != "proposee":
             return
-        c1, c2 = st.columns(2)
+        c2, c1 = st.columns(2)  # Refuser à gauche, Appliquer à droite
         if demo:
             c1.button(f"Appliquer sur {mod.LABEL}", key=f"pub_demo_{key}_{a['id']}", icon=":material/check_circle:",
                       type="primary", width="stretch", disabled=True,
