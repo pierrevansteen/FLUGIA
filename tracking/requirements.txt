@@ -5,6 +5,8 @@ PyYAML>=6.0
 psycopg[binary]>=3.1
 # Comptes de service Google (GA4, Search Console)
 google-auth>=2.29
+# Chiffrement des jetons des comptes publicitaires connectés depuis l'app
+cryptography>=42
 # Rapport PDF (mise en page HTML -> PDF via Chromium)
 Jinja2>=3.1
 # Communiqués de presse au format Word

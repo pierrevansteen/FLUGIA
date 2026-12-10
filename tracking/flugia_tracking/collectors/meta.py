@@ -13,20 +13,26 @@ class MetaCollector(Collector):
     label = "Meta (Facebook / Instagram)"
     required_env = ["META_ACCESS_TOKEN"]  # + META_AD_ACCOUNT_ID et/ou META_IG_USER_ID
 
+    def enabled(self) -> bool:  # accès publicitaire connecté depuis l'app (META_ADS_ACCESS_TOKEN) ou jeton GitHub
+        return bool(os.environ.get("META_ACCESS_TOKEN") or (os.environ.get("META_ADS_ACCESS_TOKEN") and os.environ.get("META_AD_ACCOUNT_ID")))
+
+    def missing_env(self) -> list[str]:
+        return [] if self.enabled() else ["META_ACCESS_TOKEN"]
+
     def _base(self) -> str:
         return f"https://graph.facebook.com/{os.environ.get('META_API_VERSION', 'v23.0')}"
 
     def collect(self, start, end) -> CollectResult:
         result = CollectResult()
-        token = env("META_ACCESS_TOKEN")
+        token = os.environ.get("META_ACCESS_TOKEN") or ""
         if os.environ.get("META_AD_ACCOUNT_ID"):
-            self._ads(result, token, start, end)
-        if os.environ.get("META_IG_USER_ID"):
+            self._ads(result, os.environ.get("META_ADS_ACCESS_TOKEN") or env("META_ACCESS_TOKEN"), start, end)
+        if os.environ.get("META_IG_USER_ID") and token:
             try:
                 self._instagram(result, token, start, end)
             except Exception as exc:  # l'organique ne doit pas bloquer les publicités
                 result.warnings.append(f"Instagram organique : {exc}")
-        if os.environ.get("META_PAGE_ID"):
+        if os.environ.get("META_PAGE_ID") and token:
             try:
                 self._facebook_page(result, token, start, end)
             except Exception as exc:

@@ -40,6 +40,8 @@ jobs:
         working-directory: tracking
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      # Comptes publicitaires connectés depuis les Paramétrages de l'app (jetons chiffrés dans la base)
+      CONNEXIONS_KEY: ${{ secrets.CONNEXIONS_KEY }}
       # Meta
       META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
       META_AD_ACCOUNT_ID: ${{ vars.META_AD_ACCOUNT_ID || secrets.META_AD_ACCOUNT_ID }}
