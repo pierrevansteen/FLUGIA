@@ -5611,6 +5611,7 @@ def pub_action_card(key: str, a: dict, cur: str, demo: bool, show_platform: bool
                 for g in gates:
                     st.markdown(f"{'✅' if g['ok'] else '⚠️'} **{esc(g['nom'])}** · {esc(g['detail'])}")
         if a.get("statut") != "proposee":
+            pub_action_followup(key, a)
             return
         c2, c1 = st.columns(2)  # Refuser à gauche, Appliquer à droite
         if demo:
@@ -5629,6 +5630,39 @@ def pub_action_card(key: str, a: dict, cur: str, demo: bool, show_platform: bool
         if c2.button("Refuser", key=f"pub_no_{a['id']}", icon=":material/close:", width="stretch"):
             pub_write(lambda db: P.decide(db, a["id"], False, viewer()))
             st.rerun()
+
+
+def pub_action_followup(key: str, a: dict) -> None:
+    """Ce qui se passe après « Appliquer » : en cours de modification, modifié (et relu sur la plateforme), ou échec."""
+    P = _pubs()
+    mod = P.platform(key)
+    res = a.get("resultat") or {}
+    s = a.get("statut")
+    if s == "validee":
+        st.caption(f"{mod.LABEL} applique la modification : comptez une à deux minutes.")
+    elif s == "appliquee":
+        st.caption(f"Modification faite sur {mod.LABEL}" + (" et vérifiée : la plateforme affiche bien le nouvel état." if res.get("verifie")
+                                                       else ".") + " Retour arrière possible depuis Historique et réglages.")
+    elif s == "erreur":
+        st.markdown(f"<span style='color:#C62F30;font-size:.85rem'>{esc(short(a.get('erreur') or 'Erreur inconnue.', 300))}</span>",
+                    unsafe_allow_html=True)
+        if st.button("Réessayer", key=f"pub_retry_{a['id']}", icon=":material/replay:"):
+            pub_write(lambda db: P.retry(db, a["id"]))
+            pub_launch("appliquer", key)
+            st.rerun()
+
+
+def pub_recent_decided(acts: list, hours: int = 24) -> list:
+    """Actions approuvées récemment (en cours, faites ou en échec), pour les laisser visibles après le clic."""
+    lim = pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=hours)
+    out = []
+    for x in acts:
+        if x["statut"] not in ("validee", "appliquee", "erreur"):
+            continue
+        t = pd.to_datetime(x.get("decide_le") or x.get("applique_le"), utc=True, errors="coerce")
+        if x["statut"] == "validee" or (t is not pd.NaT and t >= lim):
+            out.append(x)
+    return out
 
 
 def pub_pending(key: str, a: dict, acts: list, demo: bool) -> list:
@@ -5767,16 +5801,16 @@ def pub_in_progress(key: str, acts: list, cur: str):
     if not (wait or fail or done):
         return
     section("Suivi des actions validées", "Chaque action est d'abord testée à blanc par la plateforme, puis appliquée, puis relue : "
-            "« vérifiée » veut dire que la plateforme affiche bien le nouvel état.", icon="published_with_changes")
+            "« vérifié » veut dire que la plateforme affiche bien le nouvel état.", icon="published_with_changes")
     for x in wait + fail + done:
         res = x.get("resultat") or {}
-        chip = (pub_chip("vérifiée sur la plateforme", "#0A7D1E") if x["statut"] == "appliquee" and res.get("verifie") else
+        chip = (pub_chip("Modifié · vérifié", "#0A7D1E") if x["statut"] == "appliquee" and res.get("verifie") else
                 pub_status_chip(x["statut"]))
         line = pub_budget_line(x, cur)
         st.markdown(f"**{esc(mod.ACTIONS.get(x['type'], x['type']))}** · {esc(x.get('cible_nom') or x['cible_id'])}"
                     f"{(' · ' + esc(line)) if line else ''} &nbsp; {chip}"
                     + (f"  \n<span style='color:#C62F30;font-size:.82rem'>{esc(short(x['erreur'], 300))}</span>" if x.get("erreur") else "")
-                    + ("  \n<span style='color:var(--muted);font-size:.82rem'>En attente d'application (une à deux minutes).</span>"
+                    + ("  \n<span style='color:var(--muted);font-size:.82rem'>Modification en cours (une à deux minutes).</span>"
                        if x["statut"] == "validee" else ""), unsafe_allow_html=True)
     if fail:
         if st.button("Réessayer les actions en échec", icon=":material/replay:", key=f"pub_retry_all_{key}"):
@@ -6140,7 +6174,9 @@ def page_pub_home():
     section("À décider ce matin", "Toutes les actions en attente, par plateforme.", icon="task_alt")
     any_ = False
     for k, (a, _s, acts, demo, _e) in use.items():
-        for p in pub_pending(k, a, acts, demo)[:6]:
+        if (j := busy_job(f"pub_appliquer_{k}")) is not None:
+            job_live(j.id, f"{P.platform(k).LABEL} : modification en cours")
+        for p in pub_pending(k, a, acts, demo)[:6] + ([] if demo else pub_recent_decided(acts)):
             any_ = True
             pub_action_card(k, p, a.get("devise", "EUR"), demo, show_platform=True)
     if not any_:

@@ -71,8 +71,8 @@ SCHEMA = [
         erreur TEXT
     )""",
 ]
-STATUTS = {"proposee": "À valider", "validee": "Validée, en cours d'application", "appliquee": "Appliquée", "refusee": "Refusée",
-           "erreur": "Erreur", "annulee": "Annulée (retour arrière)"}
+STATUTS = {"proposee": "À valider", "validee": "En cours de modification", "appliquee": "Modifié", "refusee": "Refusée",
+           "erreur": "Échec de la modification", "annulee": "Annulée (retour arrière)"}
 
 
 def platform(key: str):
