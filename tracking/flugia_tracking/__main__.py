@@ -34,6 +34,21 @@ def load_dotenv():
             os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
+def use_connexions(db) -> None:
+    """Comptes publicitaires connectés depuis les Paramétrages du Pilotage : prioritaires sur les secrets GitHub."""
+    try:
+        from . import connexions
+
+        names = connexions.apply_env(db)
+        if names:
+            print("Connexions de l'app appliquées : " + ", ".join(sorted(names)))
+        elif not os.environ.get("CONNEXIONS_KEY") and any((connexions.get(db, k) or {}).get("statut") == "connecte"
+                                                          for k in connexions.PLATFORMS):
+            print("Comptes connectés dans l'app ignorés : secret CONNEXIONS_KEY absent.", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001  (sans connexion lisible, les secrets GitHub restent valables)
+        print(f"Connexions de l'app non lues : {exc}", file=sys.stderr)
+
+
 def cmd_status(_args):
     print("Sources :")
     for cls in ALL_COLLECTORS:
@@ -80,6 +95,7 @@ def collect(db: DB, days: int, only: list[str] | None) -> list[str]:
 
 def cmd_collect(args):
     db = DB()
+    use_connexions(db)
     collect(db, args.days, args.only.split(",") if args.only else None)
 
 
@@ -118,9 +134,10 @@ def cmd_test_notify(_args):
 
 
 def cmd_run(args):
+    db = DB()
+    use_connexions(db)
     cmd_status(args)
     print()
-    db = DB()
     collect(db, args.days, args.only.split(",") if args.only else None)
     try:  # veille Crunchbase : relevé de flugia.com, comparé au relevé précédent
         from .crunchbase import watch_site
@@ -217,6 +234,7 @@ def cmd_pubs(args):
 
     keys = list(pubs.PLATFORMS) if args.plateforme == "toutes" else [args.plateforme]
     db = DB()
+    use_connexions(db)
     try:
         pubs.init(db)
         for key in keys:

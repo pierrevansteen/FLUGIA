@@ -12,6 +12,7 @@ import os
 import random
 import re
 import time
+import urllib.parse
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -1361,6 +1362,15 @@ def _anthropic_key() -> str | None:
 
 
 def _secret(name: str) -> str | None:
+    """Secret Streamlit ; pour Google Ads et Meta Ads, le compte connecté dans les Paramétrages passe d'abord."""
+    if name in CONN_NAMES:
+        ovr = _conn_state()["ovr"]
+        if name in ovr:
+            return ovr[name]
+    return _raw_secret(name)
+
+
+def _raw_secret(name: str) -> str | None:
     try:
         if name in st.secrets:
             return str(st.secrets[name])
@@ -2034,9 +2044,246 @@ def data_settings():
                      hide_index=True, width="stretch")
 
 
+# ------------------------------------------------------------------ comptes publicitaires (connexion depuis l'app)
+def _conn():
+    from flugia_tracking import connexions
+
+    return connexions
+
+
+CONN_NAMES = {n for names in (("GOOGLE_ADS_CUSTOMER_ID", "GOOGLE_ADS_LOGIN_CUSTOMER_ID", "GOOGLE_ADS_REFRESH_TOKEN"),
+                              ("META_AD_ACCOUNT_ID", "META_ADS_ACCESS_TOKEN")) for n in names}
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def load_connexions(db_url: str, key: str | None) -> dict:
+    """État des connexions (sans jeton) et variables qu'elles imposent à l'onglet Publicité."""
+    from flugia_tracking.db import DB
+
+    out = {"rows": {}, "ovr": {}}
+    try:
+        db = DB(db_url, read_only=True)
+    except Exception:  # noqa: BLE001
+        return out
+    try:
+        C = _conn()
+        for k in C.PLATFORMS:
+            row = C.get(db, k)
+            if row:
+                row.pop("jeton", None)
+                out["rows"][k] = row
+        out["ovr"] = C.overrides(db, key)
+    except Exception:  # noqa: BLE001
+        pass
+    finally:
+        db.close()
+    return out
+
+
+def _conn_state() -> dict:
+    try:
+        return load_connexions(DB_URL, _raw_secret("CONNEXIONS_KEY"))
+    except Exception:  # noqa: BLE001
+        return {"rows": {}, "ovr": {}}
+
+
+def conn_redirect() -> str | None:
+    base = _secret("APP_URL") or _secret("DASHBOARD_URL")
+    if not base:
+        try:
+            u = urllib.parse.urlsplit(st.context.url)
+            base = f"{u.scheme}://{u.netloc}" if u.netloc else None
+        except Exception:  # noqa: BLE001
+            base = None
+    return f"{base.rstrip('/')}/{PG_SETTINGS.url_path}" if base else None
+
+
+def conn_callback() -> None:
+    """Retour de Google / Meta sur la page Paramétrages : termine la connexion puis nettoie l'adresse."""
+    qp = st.query_params
+    if "state" not in qp or not ("code" in qp or "error" in qp):
+        return
+    code, state, err = qp.get("code"), qp.get("state"), qp.get("error_description") or qp.get("error")
+    st.query_params.clear()
+    C, key = _conn(), _raw_secret("CONNEXIONS_KEY")
+    if err:
+        ss["conn_flash"] = ("warn", f"Connexion annulée ({str(err)[:120]}).")
+        return
+    if not key:
+        ss["conn_flash"] = ("err", "Connexion impossible : le secret CONNEXIONS_KEY manque dans Streamlit.")
+        return
+    try:
+        db = _write_db()
+        try:
+            with st.spinner("Connexion du compte publicitaire…"):
+                k = C.handle_callback(db, key, code, state, _raw_secret, conn_redirect(), par=viewer())
+            row = C.get(db, k) or {}
+        finally:
+            db.close()
+        ss["conn_flash"] = ("ok", f"{C.PLATFORMS[k]} connecté : {row.get('compte_nom')}." if row.get("statut") == "connecte"
+                            else f"{C.PLATFORMS[k]} autorisé : choisissez le compte publicitaire à utiliser.")
+    except Exception as e:  # noqa: BLE001
+        ss["conn_flash"] = ("err", f"Connexion impossible : {str(e)[:220]}")
+    load_connexions.clear()
+    load_pub.clear()
+
+
+def conn_write(action) -> bool:
+    try:
+        db = _write_db()
+        try:
+            _conn().init(db)
+            action(db)
+        finally:
+            db.close()
+        return True
+    except Exception as e:  # noqa: BLE001
+        st.error(f"Enregistrement impossible ({type(e).__name__} : {str(e)[:160]}). Vérifiez que la table ui_connexions existe "
+                 "(migration supabase/migrations/20261211_connexions.sql).", icon=":material/error:")
+        return False
+    finally:
+        load_connexions.clear()
+        load_pub.clear()
+
+
+CONN_STATUS = {"connecte": ("Connecté", "var(--good)", "var(--good-bg)"), "a_choisir": ("Compte à choisir", "var(--warn)", "var(--warn-bg)"),
+               "deconnecte": ("Déconnecté", "var(--bad)", "var(--bad-bg)"), None: ("Accès GitHub", "var(--ink-2)", "var(--soft)")}
+
+
+def conn_card(k: str, row: dict | None, key: str | None, redirect: str | None):
+    C = _conn()
+    label = C.PLATFORMS[k]
+    statut = (row or {}).get("statut")
+    txt, fg, bg = CONN_STATUS.get(statut, CONN_STATUS[None])
+    with st.container(border=True, key=f"conn_{k}"):
+        st.markdown(f'<div class="fl-alert-head"><span class="fl-alert-title" style="margin:0">{esc(label)}</span>'
+                    f'<span class="fl-prio" style="--c:{fg};--b:{bg}">{esc(txt)}</span></div>', unsafe_allow_html=True)
+        if statut == "connecte":
+            acc = next((a for a in row.get("comptes") or [] if str(a["id"]) == str(row.get("compte_id"))), {})
+            st.markdown(f"**{esc(row.get('compte_nom') or row.get('compte_id'))}**  \n"
+                        f"<span class='fl-muted'>{esc(acc.get('detail') or row.get('compte_id') or '')}</span>", unsafe_allow_html=True)
+            when = pd.to_datetime(row.get("maj_le"), utc=True, errors="coerce")
+            meta_ = [f"par {row['connecte_par']}" if row.get("connecte_par") else None,
+                     f"le {brand.day(when.date(), True)}" if pd.notna(when) else None]
+            st.caption("Connecté " + " ".join(m for m in meta_ if m) + ". La collecte et l'onglet Publicité utilisent ce compte.")
+            exp = pd.to_datetime(row.get("expire_le"), utc=True, errors="coerce")
+            if pd.notna(exp):
+                days = (exp - pd.Timestamp.now(tz="UTC")).days
+                (st.warning if days < 10 else st.caption)(
+                    f"Accès Meta valable jusqu'au {brand.day(exp.date(), True)}" + (" : reconnectez le compte avant cette date." if days < 10 else "."),
+                    **({"icon": ":material/schedule:"} if days < 10 else {}))
+            others = [a for a in row.get("comptes") or [] if str(a["id"]) != str(row.get("compte_id"))]
+            if others:
+                with st.popover("Changer de compte", icon=":material/swap_horiz:", width="stretch"):
+                    pick = st.selectbox("Compte publicitaire", others, format_func=lambda a: f"{a['nom']} · {a['detail']}", key=f"conn_sw_{k}")
+                    if st.button("Utiliser ce compte", key=f"conn_swb_{k}", type="primary", width="stretch"):
+                        if conn_write(lambda db: C.choose(db, k, pick["id"])):
+                            st.rerun()
+        elif statut == "a_choisir":
+            comptes = row.get("comptes") or []
+            st.caption(f"Autorisation reçue : {len(comptes)} compte(s) accessible(s). Choisissez celui que FLUGIA doit suivre.")
+            pick = st.selectbox("Compte publicitaire", comptes, format_func=lambda a: f"{a['nom']} · {a['detail']}", key=f"conn_pick_{k}")
+            if st.button("Utiliser ce compte", key=f"conn_use_{k}", type="primary", icon=":material/check:"):
+                if conn_write(lambda db: C.choose(db, k, pick["id"])):
+                    st.rerun()
+        elif statut == "deconnecte":
+            st.caption("Désactivé : ni la collecte ni l'onglet Publicité n'utilisent ce compte, même si des accès restent dans GitHub.")
+        else:
+            st.caption("Aucun compte connecté depuis l'app : la collecte utilise les accès définis dans les secrets GitHub, s'il y en a.")
+
+        cfg_ok, why = conn_ready(k, key, redirect)
+        go = "Reconnecter" if statut in ("connecte", "a_choisir") else f"Connecter {'Google' if k == 'google' else 'Facebook'}"
+        c1, c2 = st.columns(2)
+        with c1:
+            if cfg_ok:
+                url = (C.google_auth_url(_raw_secret("GOOGLE_ADS_CLIENT_ID"), redirect, C.make_state(key, k)) if k == "google" else
+                       C.meta_auth_url(C.meta_app(_raw_secret)[0], redirect, C.make_state(key, k), _raw_secret("META_ADS_CONFIG_ID")))
+                st.link_button(go, url, icon=":material/link:", type="secondary" if statut in ("connecte", "a_choisir") else "primary",
+                               width="stretch")
+            else:
+                st.button(go, key=f"conn_off_{k}", disabled=True,
+                          icon=":material/link:", width="stretch", help=why)
+        with c2:
+            if statut in ("connecte", "a_choisir") or statut is None:
+                with st.popover("Déconnecter", icon=":material/link_off:", width="stretch"):
+                    st.markdown(f"La collecte et l'onglet Publicité cesseront d'utiliser **{esc(label)}**"
+                                + (" et l'accès accordé à FLUGIA sera révoqué." if statut else "."))
+                    if st.button("Confirmer la déconnexion", key=f"conn_dis_{k}", type="primary", width="stretch"):
+                        warn = []
+                        if conn_write(lambda db: warn.append(C.disconnect(db, key, k))):
+                            ss["conn_flash"] = ("ok" if not warn[0] else "warn", f"{label} déconnecté." + (f" {warn[0]}" if warn[0] else ""))
+                            st.rerun()
+            else:
+                if st.button("Revenir aux accès GitHub", key=f"conn_reset_{k}", icon=":material/undo:", width="stretch",
+                             help="Oublie la déconnexion : les accès définis dans les secrets GitHub reprennent la main."):
+                    if conn_write(lambda db: C.reset(db, k)):
+                        st.rerun()
+        if not cfg_ok:
+            st.caption(why)
+
+
+def conn_ready(k: str, key: str | None, redirect: str | None) -> tuple[bool, str]:
+    if not key:
+        return False, "Configuration à terminer : secret CONNEXIONS_KEY (voir « Configuration unique » ci-dessous)."
+    if not redirect:
+        return False, "Configuration à terminer : secret APP_URL (adresse de l'app)."
+    if k == "google" and not (_raw_secret("GOOGLE_ADS_CLIENT_ID") and _raw_secret("GOOGLE_ADS_CLIENT_SECRET")):
+        return False, "Configuration à terminer : secrets GOOGLE_ADS_CLIENT_ID et GOOGLE_ADS_CLIENT_SECRET (client OAuth Google)."
+    if k == "meta" and not all(_conn().meta_app(_raw_secret)):
+        return False, "Configuration à terminer : secrets META_ADS_APP_ID et META_ADS_APP_SECRET (app Meta)."
+    return True, ""
+
+
+def connexions_settings():
+    C = _conn()
+    flash = ss.pop("conn_flash", None)
+    if flash:
+        {"ok": st.success, "warn": st.warning, "err": st.error}[flash[0]](flash[1])
+    key, redirect = _raw_secret("CONNEXIONS_KEY"), conn_redirect()
+    rows = _conn_state()["rows"]
+    section("Comptes publicitaires", "Connectez ou déconnectez Google Ads et Meta Ads. Le compte choisi sert à la collecte "
+            "de nuit et à l'onglet Publicité (rapports, actions validées).")
+    cols = st.columns(2, gap="medium")
+    for col, k in zip(cols, C.PLATFORMS):
+        with col:
+            conn_card(k, rows.get(k), key, redirect)
+    st.caption("Pour appliquer les actions validées, l'utilisateur qui connecte le compte doit pouvoir le modifier : accès "
+               "« Standard » ou administrateur dans Google Ads, rôle « Gérer les campagnes » sur le compte Meta. "
+               "Les jetons sont chiffrés dans la base ; « Déconnecter » révoque aussi l'accès chez Google ou Meta.")
+    section("Configuration unique", "À faire une fois pour activer les boutons de connexion.")
+    with st.expander("Étapes de configuration", expanded=not all(conn_ready(k, key, redirect)[0] for k in C.PLATFORMS)):
+        st.markdown(
+            "**1. Clé de chiffrement.** Ajoutez le secret `CONNEXIONS_KEY` avec la même valeur dans les secrets Streamlit "
+            "(Settings › Secrets) et dans GitHub (dépôt › Settings › Secrets and variables › Actions). "
+            + ("Il est déjà présent dans Streamlit." if key else "Vous pouvez utiliser cette valeur, générée pour vous :"))
+        if not key:
+            st.code(ss.setdefault("conn_new_key", C.new_key()), language=None)
+        st.markdown(
+            "**2. Adresse de retour.** "
+            + (f"À déclarer chez Google et Meta : `{redirect}`" if redirect else
+               "Ajoutez le secret `APP_URL` (adresse de l'app, ex. `https://….streamlit.app`) dans Streamlit.")
+            + "\n\n**3. Google Ads.** Google Cloud Console › API et services › Identifiants › Créer des identifiants › "
+              "ID client OAuth › type « Application Web » ; dans « URI de redirection autorisés », collez l'adresse de retour. "
+              "Activez l'API Google Ads sur le projet. Copiez l'ID client et le code secret dans les secrets Streamlit "
+              "`GOOGLE_ADS_CLIENT_ID` et `GOOGLE_ADS_CLIENT_SECRET`, et dans GitHub sous les mêmes noms. "
+              "Si l'écran de consentement est en mode « Test », ajoutez votre adresse comme utilisateur test ou publiez-le "
+              "(sinon l'accès expire après 7 jours). Gardez aussi `GOOGLE_ADS_DEVELOPER_TOKEN` s'il est demandé."
+              "\n\n**4. Meta Ads.** developers.facebook.com › Mes apps › votre app (type Entreprise) › ajoutez le produit "
+              "« Facebook Login for Business » ; dans ses paramètres, collez l'adresse de retour dans « URI de redirection OAuth "
+              "valides ». Autorisations : `ads_read`, `ads_management`, `business_management`. Copiez l'ID et la clé secrète "
+              "de l'app (Paramètres › Général) dans les secrets Streamlit `META_ADS_APP_ID` et `META_ADS_APP_SECRET`. "
+              "Facultatif : `META_ADS_CONFIG_ID` si vous utilisez une configuration Login for Business."
+              "\n\nSaisissez ces valeurs directement dans Streamlit et GitHub, jamais dans un chat ou un e-mail.")
+
+
 def page_parametres():
-    page_header("Paramétrages", "Réglages du tableau de bord", "Objectifs mensuels, veille des annuaires, relations presse et état de la collecte des données.")
-    t_obj, t_ann, t_pr, t_data = st.tabs(["Objectifs", "Veille des annuaires", "Relations presse", "Données et collecte"])
+    conn_callback()  # retour de Google / Meta après « Se connecter »
+    page_header("Paramétrages", "Réglages du tableau de bord", "Objectifs mensuels, comptes publicitaires, veille des annuaires, relations presse et collecte des données.")
+    t_obj, t_conn, t_ann, t_pr, t_data = st.tabs(["Objectifs", "Comptes publicitaires", "Veille des annuaires", "Relations presse",
+                                                  "Données et collecte"], default="Comptes publicitaires" if ss.get("conn_flash") else None)
+    with t_conn:
+        SEC.update(n=0, flat=True)
+        connexions_settings()
     with t_pr:
         SEC.update(n=0, flat=True)
         presse_settings()
@@ -5809,6 +6056,8 @@ def pub_access_tests(data: dict):
     P = _pubs()
     section("Accès en écriture", "Vérifie, sans rien modifier, que la plateforme accepte les modifications (droits du jeton Meta, "
             "accès Standard Google Ads) et que chaque action en attente serait acceptée.", icon="verified_user")
+    st.page_link(PG_SETTINGS, label="Connecter ou déconnecter un compte publicitaire (Paramétrages › Comptes publicitaires)",
+                 icon=":material/link:")
     cols = st.columns(len(P.PLATFORMS), gap="medium")
     for c, key in zip(cols, P.PLATFORMS):
         mod = P.platform(key)

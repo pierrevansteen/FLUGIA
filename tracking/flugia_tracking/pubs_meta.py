@@ -498,7 +498,7 @@ def compact(analysis: dict) -> dict:
 
 # ------------------------------------------------------------------ actions sur le compte
 def client_from_env(get=os.environ.get) -> MetaAds | None:
-    token, account = get("META_ACCESS_TOKEN"), get("META_AD_ACCOUNT_ID")
+    token, account = get("META_ADS_ACCESS_TOKEN") or get("META_ACCESS_TOKEN"), get("META_AD_ACCOUNT_ID")
     return MetaAds(token, account, get("META_ADS_API_VERSION") or API_VERSION) if token and account else None
 
 

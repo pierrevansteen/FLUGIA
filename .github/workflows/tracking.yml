@@ -45,6 +45,8 @@ jobs:
     env:
       # Base : Postgres (ex. Supabase gratuit). Sans DATABASE_URL, une base SQLite est conservée dans le cache GitHub.
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      # Comptes publicitaires connectés depuis les Paramétrages de l'app (jetons chiffrés dans la base)
+      CONNEXIONS_KEY: ${{ secrets.CONNEXIONS_KEY }}
       # Google (GA4, Search Console, Agenda) : connexion sans clé, voir l'étape « Connexion Google »
       GA4_PROPERTY_ID: ${{ vars.GA4_PROPERTY_ID || secrets.GA4_PROPERTY_ID }}
       SEARCH_CONSOLE_SITE: ${{ vars.SEARCH_CONSOLE_SITE || secrets.SEARCH_CONSOLE_SITE }}

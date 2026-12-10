@@ -267,6 +267,23 @@ Configuration (workflow `publicite.yml`) :
 | Supabase | migration `supabase/migrations/20261210_publicite.sql` (tables `ui_pubs_rapports`, `ui_pubs_actions` et `ui_pubs_atelier`) |
 | Atelier (secrets Streamlit) | `ANTHROPIC_API_KEY`, `SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` (captures et images) ; facultatif `GOOGLE_API_KEY` ou `OPENAI_API_KEY` |
 
+### Connexion des comptes depuis l'app
+
+Paramétrages › **Comptes publicitaires** : boutons « Connecter Google » / « Connecter Facebook », choix du compte
+publicitaire dans la liste des comptes accessibles, « Changer de compte » et « Déconnecter » (révoque l'accès chez Google
+ou Meta et désactive la plateforme, même si des accès restent dans GitHub ; « Revenir aux accès GitHub » annule cela).
+Les jetons sont chiffrés (`flugia_tracking/connexions.py`) dans la table `ui_connexions`
+(`supabase/migrations/20261211_connexions.sql`). La collecte et le workflow Publicité les appliquent avant les secrets GitHub.
+
+| Où | Quoi |
+|---|---|
+| Streamlit et GitHub | `CONNEXIONS_KEY` (même valeur des deux côtés ; l'app en propose une) |
+| Streamlit | `APP_URL` (adresse de l'app ; l'adresse de retour est `APP_URL/parametrages`) |
+| Google (Streamlit et GitHub) | `GOOGLE_ADS_CLIENT_ID`, `GOOGLE_ADS_CLIENT_SECRET` : client OAuth « Application Web » avec l'adresse de retour |
+| Meta (Streamlit) | `META_ADS_APP_ID`, `META_ADS_APP_SECRET` (app Entreprise avec Facebook Login for Business, adresse de retour déclarée) ; facultatif `META_ADS_CONFIG_ID` |
+
+Le jeton Meta dure environ 60 jours : l'app affiche sa date de fin et prévient 10 jours avant.
+
 Une plateforme sans accès configuré est simplement ignorée. En ligne de commande :
 
 ```bash
