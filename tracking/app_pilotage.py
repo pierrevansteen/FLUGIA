@@ -2191,7 +2191,7 @@ def conn_card(k: str, row: dict | None, key: str | None, redirect: str | None):
         else:
             st.caption("Aucun compte connecté depuis l'app : la collecte utilise les accès définis dans les secrets GitHub, s'il y en a.")
 
-        cfg_ok, why = conn_ready(k, key, redirect)
+        cfg_ok = conn_ready(k, key, redirect)[0]
         go = "Reconnecter" if statut in ("connecte", "a_choisir") else f"Connecter {'Google' if k == 'google' else 'Facebook'}"
         c1, c2 = st.columns(2)
         with c1:
@@ -2201,8 +2201,8 @@ def conn_card(k: str, row: dict | None, key: str | None, redirect: str | None):
                 st.link_button(go, url, icon=":material/link:", type="secondary" if statut in ("connecte", "a_choisir") else "primary",
                                width="stretch")
             else:
-                st.button(go, key=f"conn_off_{k}", disabled=True,
-                          icon=":material/link:", width="stretch", help=why)
+                st.button(go, key=f"conn_off_{k}", disabled=True, icon=":material/link:", width="stretch",
+                          help="Connexion pas encore disponible.")
         with c2:
             if statut in ("connecte", "a_choisir") or statut is None:
                 with st.popover("Déconnecter", icon=":material/link_off:", width="stretch"):
@@ -2218,8 +2218,6 @@ def conn_card(k: str, row: dict | None, key: str | None, redirect: str | None):
                              help="Oublie la déconnexion : les accès définis dans les secrets GitHub reprennent la main."):
                     if conn_write(lambda db: C.reset(db, k)):
                         st.rerun()
-        if not cfg_ok:
-            st.caption(why)
 
 
 def conn_ready(k: str, key: str | None, redirect: str | None) -> tuple[bool, str]:
@@ -2247,33 +2245,6 @@ def connexions_settings():
     for col, k in zip(cols, C.PLATFORMS):
         with col:
             conn_card(k, rows.get(k), key, redirect)
-    st.caption("Pour appliquer les actions validées, l'utilisateur qui connecte le compte doit pouvoir le modifier : accès "
-               "« Standard » ou administrateur dans Google Ads, rôle « Gérer les campagnes » sur le compte Meta. "
-               "Les jetons sont chiffrés dans la base ; « Déconnecter » révoque aussi l'accès chez Google ou Meta.")
-    section("Configuration unique", "À faire une fois pour activer les boutons de connexion.")
-    with st.expander("Étapes de configuration", expanded=not all(conn_ready(k, key, redirect)[0] for k in C.PLATFORMS)):
-        st.markdown(
-            "**1. Clé de chiffrement.** Ajoutez le secret `CONNEXIONS_KEY` avec la même valeur dans les secrets Streamlit "
-            "(Settings › Secrets) et dans GitHub (dépôt › Settings › Secrets and variables › Actions). "
-            + ("Il est déjà présent dans Streamlit." if key else "Vous pouvez utiliser cette valeur, générée pour vous :"))
-        if not key:
-            st.code(ss.setdefault("conn_new_key", C.new_key()), language=None)
-        st.markdown(
-            "**2. Adresse de retour.** "
-            + (f"À déclarer chez Google et Meta : `{redirect}`" if redirect else
-               "Ajoutez le secret `APP_URL` (adresse de l'app, ex. `https://….streamlit.app`) dans Streamlit.")
-            + "\n\n**3. Google Ads.** Google Cloud Console › API et services › Identifiants › Créer des identifiants › "
-              "ID client OAuth › type « Application Web » ; dans « URI de redirection autorisés », collez l'adresse de retour. "
-              "Activez l'API Google Ads sur le projet. Copiez l'ID client et le code secret dans les secrets Streamlit "
-              "`GOOGLE_ADS_CLIENT_ID` et `GOOGLE_ADS_CLIENT_SECRET`, et dans GitHub sous les mêmes noms. "
-              "Si l'écran de consentement est en mode « Test », ajoutez votre adresse comme utilisateur test ou publiez-le "
-              "(sinon l'accès expire après 7 jours). Gardez aussi `GOOGLE_ADS_DEVELOPER_TOKEN` s'il est demandé."
-              "\n\n**4. Meta Ads.** developers.facebook.com › Mes apps › votre app (type Entreprise) › ajoutez le produit "
-              "« Facebook Login for Business » ; dans ses paramètres, collez l'adresse de retour dans « URI de redirection OAuth "
-              "valides ». Autorisations : `ads_read`, `ads_management`, `business_management`. Copiez l'ID et la clé secrète "
-              "de l'app (Paramètres › Général) dans les secrets Streamlit `META_ADS_APP_ID` et `META_ADS_APP_SECRET`. "
-              "Facultatif : `META_ADS_CONFIG_ID` si vous utilisez une configuration Login for Business."
-              "\n\nSaisissez ces valeurs directement dans Streamlit et GitHub, jamais dans un chat ou un e-mail.")
 
 
 def page_parametres():
