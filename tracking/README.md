@@ -261,7 +261,7 @@ Configuration (workflow `publicite.yml`) :
 
 | Où | Quoi |
 |---|---|
-| Meta (secrets GitHub) | `META_ACCESS_TOKEN` (`ads_read`, et `ads_management` pour appliquer), `META_AD_ACCOUNT_ID` ; variable facultative `META_ADS_API_VERSION` (défaut `v26.0`) |
+| Meta (secrets GitHub) | `META_ACCESS_TOKEN` (`ads_read`, et `ads_management` pour appliquer), `META_AD_ACCOUNT_ID` ; variable facultative `META_ADS_API_VERSION` (défaut `v27.0` ; si Meta retire une version, l'app passe d'elle-même à celle qu'il indique) |
 | Google Ads | les mêmes accès que le tracking : `GOOGLE_ADS_CUSTOMER_ID` et le compte de service (connexion sans clé) ou OAuth. Pour **appliquer** les actions, le compte de service doit avoir l'accès **Standard** (et non « Lecture seulement ») dans Google Ads, et le projet Google Cloud un niveau d'accès à l'API autre que « Test » |
 | Commun | `ANTHROPIC_API_KEY`, `DATABASE_URL` (déjà présents) ; `GITHUB_DISPATCH_TOKEN` dans les secrets Streamlit pour lancer l'application d'une action dès sa validation |
 | Supabase | migration `supabase/migrations/20261210_publicite.sql` (tables `ui_pubs_rapports`, `ui_pubs_actions` et `ui_pubs_atelier`) |

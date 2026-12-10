@@ -20,7 +20,7 @@ class MetaCollector(Collector):
         return [] if self.enabled() else ["META_ACCESS_TOKEN"]
 
     def _base(self) -> str:
-        return f"https://graph.facebook.com/{os.environ.get('META_API_VERSION', 'v23.0')}"
+        return f"https://graph.facebook.com/{os.environ.get('META_API_VERSION', 'v27.0')}"
 
     def collect(self, start, end) -> CollectResult:
         result = CollectResult()

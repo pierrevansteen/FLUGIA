@@ -5623,9 +5623,13 @@ def pub_platform_page(key: str):
     a, syn, acts, demo, err = pub_state(key)
     cur = a.get("devise", "EUR")
     if demo:
-        st.markdown(f'<div class="fl-focus"><b>Exemple.</b> Aucun rapport {esc(mod.LABEL)} pour l\'instant : voici le rendu sur un '
-                    'compte fictif. Le premier vrai rapport arrive demain vers 6h40, ou tout de suite avec « Refaire le rapport ».</div>',
-                    unsafe_allow_html=True)
+        d_l, d_r = st.columns([4, 1.3], vertical_alignment="center")
+        d_l.markdown(f'<div class="fl-focus"><b>Exemple sur un compte fictif.</b> Aucun rapport {esc(mod.LABEL)} pour l\'instant : '
+                     'les actions à valider apparaîtront avec le premier vrai rapport.</div>', unsafe_allow_html=True)
+        if d_r.button("Lancer le premier rapport", icon=":material/play_arrow:", type="primary", width="stretch",
+                      key=f"pub_first_{key}", disabled=busy_job(f"pub_rapport_{key}") is not None):
+            pub_launch("rapport", key)
+            st.rerun()
     head_l, head_r = st.columns([4, 1.3], vertical_alignment="center")
     when = pd.to_datetime(a["genere_le"], utc=True).tz_convert("Europe/Brussels")
     head_l.caption(f"{esc(a['compte'].get('name') or 'Compte publicitaire')} · analyse du {brand.day(when.date(), True)} à {when:%H:%M}"

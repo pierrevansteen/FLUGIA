@@ -12,6 +12,7 @@ Socle commun (rapports, actions, validation, application) : pubs.py.
 from __future__ import annotations
 
 import os
+import re
 from datetime import date
 from collections import defaultdict
 from typing import Callable
@@ -21,7 +22,7 @@ import requests
 from .pubs import MAX_HAUSSE, f as _f, gate as _gate, money as _money, n1 as _n1, now, pct as _pct
 
 KEY, LABEL = "meta", "Meta"
-API_VERSION = os.environ.get("META_ADS_API_VERSION", "v26.0")
+API_VERSION = os.environ.get("META_ADS_API_VERSION", "v27.0")
 TIMEOUT = 60
 
 ACTIONS = {"pause_ad": "Mettre la pub en pause", "activate_ad": "Réactiver la pub", "set_budget": "Changer le budget quotidien"}
@@ -78,7 +79,8 @@ class MetaAds:
         self.account = "act_" + str(account).removeprefix("act_")
         self.base = f"https://graph.facebook.com/{version}"
 
-    def _req(self, method: str, path: str, params: dict | None = None, data: dict | None = None) -> dict:
+    def _req(self, method: str, path: str, params: dict | None = None, data: dict | None = None,
+             _retry: bool = False) -> dict:
         url = path if path.startswith("http") else f"{self.base}/{path}"
         if method == "GET":
             r = requests.get(url, params={**(params or {}), "access_token": self.token}, timeout=TIMEOUT)
@@ -89,6 +91,12 @@ class MetaAds:
                 msg = r.json().get("error", {}).get("message", r.text)
             except ValueError:
                 msg = r.text
+            # Version de l'API retirée par Meta (erreur #2635 « Please upgrade to the latest version: v27.0 ») :
+            # on passe à la version indiquée et on refait la demande une fois.
+            m = re.search(r"latest version:\s*(v\d+\.\d+)", str(msg))
+            if m and not _retry and m.group(1) not in self.base:
+                old_base, self.base = self.base, f"https://graph.facebook.com/{m.group(1)}"
+                return self._req(method, path.replace(old_base, self.base), params, data, _retry=True)
             raise RuntimeError(f"Meta {r.status_code} sur {url.split('?')[0].replace(self.base, '')} : {str(msg)[:300]}")
         return r.json() if r.content else {}
 
