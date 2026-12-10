@@ -5095,7 +5095,7 @@ def load_pub(db_url: str) -> dict:
 
     P = _pubs()
     out = {"rapports": {}, "actions": [], "reglages": {k: dict(P.platform(k).DEFAULTS) for k in P.PLATFORMS}, "audits": {},
-           "atelier": [], "params": {}}
+           "atelier": [], "params": {}, "verifications": {}}
     try:
         db = DB(db_url, read_only=True)
     except Exception:  # noqa: BLE001
@@ -5109,7 +5109,8 @@ def load_pub(db_url: str) -> dict:
         out["reglages"] = {k: P.settings(db, k) for k in P.PLATFORMS}
         try:  # atelier et audits complets (table ui_pubs_atelier)
             out["audits"] = {k: (P.works(db, "audit", k, limit=1) or [None])[0] for k in P.PLATFORMS}
-            out["atelier"] = [w for w in P.works(db, limit=200) if w["outil"] != "audit"]
+            out["atelier"] = [w for w in P.works(db, limit=200) if w["outil"] not in ("audit", "verification")]
+            out["verifications"] = {k: (P.works(db, "verification", k, limit=1) or [None])[0] for k in P.PLATFORMS}
         except Exception:  # noqa: BLE001
             db.conn.rollback()
         out["params"] = {k: P.param(db, k) for k in ("pubs.atelier.marque", "pubs.atelier.images.fournisseur",
@@ -5165,9 +5166,11 @@ def pub_launch(mode: str, key: str) -> None:
         def job(j):
             if mode == "appliquer":
                 return bg_write(lambda db: P.apply_validated(db, key, client, log=j.log))
+            if mode == "verifier":
+                return bg_write(lambda db: P.check_access(db, key, client, log=j.log))
             return bg_write(lambda db: P.run_report(db, key, client, _anthropic_key(), log=j.log))
-        start_job(f"pub_{mode}_{key}", f"{mod.LABEL} : " + ("application des actions" if mode == "appliquer" else "rapport"), job,
-                  page=PUB_PAGES[key], refresh=(load_pub,))
+        start_job(f"pub_{mode}_{key}", f"{mod.LABEL} : " + PUB_MODE_LABEL[mode], job,
+                  page=PG_PUB_SET if mode == "verifier" else PUB_PAGES[key], refresh=(load_pub,))
         return
     try:
         sent = P.dispatch(_secret("GITHUB_DISPATCH_TOKEN"), _secret("GITHUB_REPOSITORY") or "pierrevansteen/FLUGIA",
@@ -5176,10 +5179,14 @@ def pub_launch(mode: str, key: str) -> None:
         st.error(f"Lancement impossible sur GitHub : {str(e)[:200]}", icon=":material/error:")
         return
     st.session_state["pub_flash"] = (
-        (f"{mod.LABEL} : actions envoyées, appliquées d'ici une à deux minutes." if mode == "appliquer" else
+        (f"{mod.LABEL} : actions envoyées, appliquées puis vérifiées d'ici une à deux minutes." if mode == "appliquer" else
+         f"{mod.LABEL} : test d'écriture lancé, résultat d'ici une à deux minutes." if mode == "verifier" else
          f"{mod.LABEL} : rapport demandé, prêt d'ici deux à trois minutes.") if sent else
         "Pour lancer maintenant : GitHub › Actions › « Publicité (Meta, Google Ads) » › Run workflow (ou ajoutez le secret "
         "GITHUB_DISPATCH_TOKEN). Sinon, le passage automatique de 6h40 s'en chargera.")
+
+
+PUB_MODE_LABEL = {"appliquer": "application des actions", "rapport": "rapport", "verifier": "test d'écriture"}
 
 
 def pub_money(v, cur: str = "EUR") -> str:
@@ -5348,6 +5355,35 @@ def pub_checks(a: dict, source: str):
         st.caption(f"⚠️ Lecture partielle : {w}")
 
 
+def pub_in_progress(key: str, acts: list, cur: str):
+    """Actions validées pas encore confirmées, et échecs récents : ce qui s'est passé après « Valider »."""
+    P = _pubs()
+    mod = P.platform(key)
+    wait = [x for x in acts if x["statut"] == "validee"]
+    fail = [x for x in acts if x["statut"] == "erreur"][:5]
+    done = [x for x in acts if x["statut"] == "appliquee"][:5]
+    if not (wait or fail or done):
+        return
+    section("Suivi des actions validées", "Chaque action est d'abord testée à blanc par la plateforme, puis appliquée, puis relue : "
+            "« vérifiée » veut dire que la plateforme affiche bien le nouvel état.", icon="published_with_changes")
+    for x in wait + fail + done:
+        res = x.get("resultat") or {}
+        chip = (pub_chip("vérifiée sur la plateforme", "#0A7D1E") if x["statut"] == "appliquee" and res.get("verifie") else
+                pub_status_chip(x["statut"]))
+        line = pub_budget_line(x, cur)
+        st.markdown(f"**{esc(mod.ACTIONS.get(x['type'], x['type']))}** · {esc(x.get('cible_nom') or x['cible_id'])}"
+                    f"{(' · ' + esc(line)) if line else ''} &nbsp; {chip}"
+                    + (f"  \n<span style='color:#C62F30;font-size:.82rem'>{esc(short(x['erreur'], 300))}</span>" if x.get("erreur") else "")
+                    + ("  \n<span style='color:var(--muted);font-size:.82rem'>En attente d'application (une à deux minutes).</span>"
+                       if x["statut"] == "validee" else ""), unsafe_allow_html=True)
+    if fail:
+        if st.button("Réessayer les actions en échec", icon=":material/replay:", key=f"pub_retry_all_{key}"):
+            for x in fail:
+                pub_write(lambda db, i=x["id"]: P.retry(db, i))
+            pub_launch("appliquer", key)
+            st.rerun()
+
+
 def pub_platform_page(key: str):
     P = _pubs()
     mod = P.platform(key)
@@ -5387,6 +5423,7 @@ def pub_platform_page(key: str):
         for c, p in zip(cols, pending[row:row + 2]):
             with c:
                 pub_action_card(key, p, cur, demo)
+    pub_in_progress(key, acts, cur)
     pub_checks(a, mod.LABEL)
     (pub_meta_detail if key == "meta" else pub_google_detail)(mod, a, syn, cur)
 
@@ -5726,8 +5763,9 @@ def page_pub_settings():
         with st.container(border=True):
             c1, c2 = st.columns([4, 1.3], vertical_alignment="center")
             line = pub_budget_line(x, cur)
+            ok_chip = " " + pub_chip("vérifiée sur la plateforme", "#0A7D1E") if (x.get("resultat") or {}).get("verifie") else ""
             c1.markdown(f"{pub_chip(mod.LABEL, '#4361EE')} **{esc(mod.ACTIONS.get(x['type'], x['type']))}** · "
-                        f"{esc(x.get('cible_nom') or x['cible_id'])}{(' · ' + esc(line)) if line else ''} &nbsp; {pub_status_chip(x['statut'])}"
+                        f"{esc(x.get('cible_nom') or x['cible_id'])}{(' · ' + esc(line)) if line else ''} &nbsp; {pub_status_chip(x['statut'])}{ok_chip}"
                         f"  \n<span style='color:var(--muted);font-size:.8rem'>{brand.day(when.date(), True)} {when:%H:%M}"
                         f"{(' · ' + esc(str(x['decide_par']).split('@')[0])) if x.get('decide_par') else ''}</span>", unsafe_allow_html=True)
             if x.get("erreur"):
@@ -5745,6 +5783,7 @@ def page_pub_settings():
                     pub_launch("appliquer", key)
                     st.rerun()
 
+    pub_access_tests(data)
     section("Réglages des règles", "Seuils repris de claude-ads ; le coût cible de chaque plateforme est fixé par vous.", icon="tune")
     tabs = st.tabs([P.platform(k).LABEL for k in P.PLATFORMS])
     for tab, key in zip(tabs, P.PLATFORMS):
@@ -5756,6 +5795,36 @@ def page_pub_settings():
                "(Meta M25, M26, M37 ; Google G21) et audit complet hebdomadaire du catalogue Google (environ 90 contrôles). Cinq "
                "garde-fous avant toute action : délai de conversion, volume suffisant, hypothèse contraire, conditions limites, retour "
                "arrière exact.")
+
+
+def pub_access_tests(data: dict):
+    """Test de l'accès en écriture : essai à blanc sur des objets réels, sans rien modifier."""
+    P = _pubs()
+    section("Accès en écriture", "Vérifie, sans rien modifier, que la plateforme accepte les modifications (droits du jeton Meta, "
+            "accès Standard Google Ads) et que chaque action en attente serait acceptée.", icon="verified_user")
+    cols = st.columns(len(P.PLATFORMS), gap="medium")
+    for c, key in zip(cols, P.PLATFORMS):
+        mod = P.platform(key)
+        jk = f"pub_verifier_{key}"
+        with c.container(border=True):
+            job_error(jk)
+            if (j := busy_job(jk)) is not None:
+                job_live(j.id, f"{mod.LABEL} : test d'écriture en cours")
+            v = (data.get("verifications") or {}).get(key)
+            res = (v or {}).get("resultat") or {}
+            state = res.get("ecriture")
+            st.markdown(f"**{esc(mod.LABEL)}** &nbsp; " + (pub_chip("jamais testé", "#6B7280") if not v else
+                        pub_chip("écriture autorisée", "#0A7D1E") if state else pub_chip("écriture refusée", "#C62F30") if state is False
+                        else pub_chip("rien à tester", "#6B7280")), unsafe_allow_html=True)
+            if v:
+                when = pd.to_datetime(v["cree_le"], utc=True).tz_convert("Europe/Brussels")
+                st.caption(f"Dernier test : {brand.day(when.date(), True)} à {when:%H:%M}")
+                for d in res.get("details") or []:
+                    st.markdown(f"{'✅' if d['ok'] else '⛔'} **{esc(d['objet'])}** · {esc(d['detail'])}")
+            if st.button("Tester l'accès en écriture", key=f"pub_verif_btn_{key}", icon=":material/verified_user:", width="stretch",
+                         disabled=busy_job(jk) is not None):
+                pub_launch("verifier", key)
+                st.rerun()
 
 
 def pub_settings_images(params: dict):

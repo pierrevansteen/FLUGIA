@@ -226,6 +226,10 @@ def cmd_pubs(args):
                 print(f"{mod.LABEL} : accès non configuré, plateforme ignorée.")
                 continue
             try:
+                if args.mode == "verifier":
+                    res = pubs.check_access(db, key, client)
+                    print(f"{mod.LABEL} : écriture " + {True: "autorisée", False: "REFUSÉE", None: "non testée"}[res.get("ecriture")])
+                    continue
                 if args.mode in ("appliquer", "les deux"):
                     print(f"{mod.LABEL} : {pubs.apply_validated(db, key, client)} action(s) appliquée(s)")
                 if args.mode in ("rapport", "les deux"):
@@ -285,7 +289,7 @@ def main(argv=None):
     sp.add_argument("--id", help="identifiant d'une vidéo précise")
     sp.set_defaults(func=cmd_video_render)
     sp = sub.add_parser("pubs", help="Publicité (Meta, Google Ads) : rapport du matin (méthode claude-ads) ou actions validées")
-    sp.add_argument("mode", choices=["rapport", "appliquer", "les deux"])
+    sp.add_argument("mode", choices=["rapport", "appliquer", "les deux", "verifier"])
     sp.add_argument("--plateforme", default="toutes", choices=["toutes", "meta", "google"])
     sp.add_argument("--no-ai", action="store_true", help="ne pas faire rédiger le rapport par Claude")
     sp.add_argument("--audit", action="store_true", help="forcer l'audit complet du compte (sinon une fois par semaine)")

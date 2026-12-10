@@ -163,15 +163,27 @@ def test_google_cold_start():
 
 
 # ------------------------------------------------------------------ validation et application
+pubs.VERIFY_PAUSE = 0
+
+
 class FakeMeta:
-    def __init__(self, state):
-        self.state, self.posts = state, []
+    """Simule l'API Meta : l'essai à blanc (validate_only) contrôle sans modifier ; refuse=True imite un jeton sans ads_management."""
+    def __init__(self, state, refuse=False, ignore_writes=False):
+        self.state, self.posts, self.validations = state, [], []
+        self.refuse, self.ignore_writes = refuse, ignore_writes
 
     def get(self, oid, fields):
         return {fields: self.state[oid][fields]}
 
-    def post(self, oid, data):
+    def post(self, oid, data, validate_only=False):
+        if self.refuse:
+            raise RuntimeError("Meta 403 : (#200) Requires ads_management permission")
+        if validate_only:
+            self.validations.append((oid, data))
+            return {"success": True}
         self.posts.append((oid, data))
+        if self.ignore_writes:
+            return {"success": True}
         for k, v in data.items():
             self.state[oid][k] = v if k == "status" else int(v)
 
@@ -179,11 +191,11 @@ class FakeMeta:
 class FakeGoogle:
     customer = "123"
 
-    def __init__(self):
+    def __init__(self, refuse=False):
         self.status = {"101~1003": "ENABLED", "103~1005": "ENABLED"}
         self.budget = {"9001": 40_000_000}
         self.negatives = {}
-        self.calls = []
+        self.calls, self.validations, self.refuse = [], [], refuse
 
     def search(self, q):
         if "FROM ad_group_criterion" in q and "negative = TRUE" in q:
@@ -197,7 +209,12 @@ class FakeGoogle:
         key = "adGroupCriterion" if "FROM ad_group_criterion" in q else "campaignCriterion"
         return [{key: {"resourceName": self.negatives[text]}}] if text in self.negatives else []
 
-    def mutate(self, service, ops):
+    def mutate(self, service, ops, validate_only=False):
+        if self.refuse:
+            raise RuntimeError("Google Ads 403 : USER_PERMISSION_DENIED (accès en lecture seule)")
+        if validate_only:
+            self.validations.append((service, ops))
+            return {}
         self.calls.append((service, ops))
         op = ops[0]
         if "update" in op and service == "adGroupCriteria":
@@ -330,3 +347,65 @@ def test_atelier_run_with_fake_claude():
     assert "ads-test" in seen["system"] and "13914" in seen["prompt"]
     out, _ = A.run("images", {"brief": "x", "variantes": 1}, {}, caller=lambda s, p, sc: {"resume": "r", "variantes": [{"nom": "a", "hypothese": "h", "prompt": "p"}]})
     assert out["statut"] == "a_configurer"  # aucun modèle d'image par défaut
+
+
+
+# ------------------------------------------------------------------ application vérifiée (essai à blanc, écriture, relecture)
+def _meta_validated(tmp_path):
+    db = _db(tmp_path)
+    pubs.save_report(db, "meta", pm.analyze(pm.demo_raw(), pm.DEMO_SETTINGS), None)
+    for x in pubs.actions(db, "meta"):
+        pubs.decide(db, x["id"], True, "pierre")
+    return db
+
+
+def test_apply_is_dry_run_then_written_then_verified(tmp_path):
+    db = _meta_validated(tmp_path)
+    meta = FakeMeta({"a4": {"status": "ACTIVE"}, "s1": {"daily_budget": 4000}})
+    assert pubs.apply_validated(db, "meta", meta) == 2
+    assert [o for o, _ in meta.validations] == [o for o, _ in meta.posts]  # chaque écriture précédée de son essai à blanc
+    assert meta.state == {"a4": {"status": "PAUSED"}, "s1": {"daily_budget": 4600}}
+    done = pubs.actions(db, "meta")
+    assert all(x["statut"] == "appliquee" and x["resultat"]["verifie"] for x in done)
+
+
+def test_refused_write_changes_nothing(tmp_path):
+    db = _meta_validated(tmp_path)
+    meta = FakeMeta({"a4": {"status": "ACTIVE"}, "s1": {"daily_budget": 4000}}, refuse=True)
+    assert pubs.apply_validated(db, "meta", meta) == 0
+    assert meta.posts == [] and meta.state["s1"]["daily_budget"] == 4000
+    errs = [x for x in pubs.actions(db, "meta") if x["statut"] == "erreur"]
+    assert len(errs) == 2 and "ads_management" in errs[0]["erreur"]
+
+
+def test_unconfirmed_write_is_flagged(tmp_path):
+    db = _meta_validated(tmp_path)
+    meta = FakeMeta({"a4": {"status": "ACTIVE"}, "s1": {"daily_budget": 4000}}, ignore_writes=True)
+    assert pubs.apply_validated(db, "meta", meta) == 0
+    errs = [x for x in pubs.actions(db, "meta") if x["statut"] == "erreur"]
+    assert len(errs) == 2 and "état relu" in errs[0]["erreur"] and errs[0]["resultat"]["verifie"] is False
+
+
+def test_google_dry_run_uses_validate_only_and_access_check(tmp_path):
+    db = _db(tmp_path)
+    pubs.save_report(db, "google", _google(), None)
+    g = FakeGoogle()
+    g.negatives["robot"] = "customers/123/campaignCriteria/3~77"
+    res = pubs.check_access(db, "google", _GoogleCheck(g))
+    assert res["ecriture"] is True and len(g.validations) >= 3 and g.calls == []  # rien n'a été modifié
+    assert pubs.works(db, "verification", "google")[0]["resultat"]["ecriture"] is True
+    res = pubs.check_access(db, "google", _GoogleCheck(FakeGoogle(refuse=True)))
+    assert res["ecriture"] is False
+
+
+class _GoogleCheck(FakeGoogle):
+    """FakeGoogle + les lectures du test d'écriture."""
+    def __init__(self, inner):
+        self.__dict__ = inner.__dict__
+
+    def search(self, q):
+        if "LIMIT 1" in q and "ad_group_criterion" in q:
+            return [{"adGroup": {"id": "101"}, "adGroupCriterion": {"criterionId": "1003", "status": "ENABLED", "keyword": {"text": "x"}}}]
+        if "LIMIT 1" in q:
+            return [{"campaignBudget": {"id": "9001", "name": "Budget", "amountMicros": "40000000"}}]
+        return FakeGoogle.search(self, q)

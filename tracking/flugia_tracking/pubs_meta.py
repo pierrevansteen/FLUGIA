@@ -123,8 +123,13 @@ class MetaAds:
     def get(self, object_id: str, fields: str) -> dict:
         return self._req("GET", object_id, {"fields": fields})
 
-    def post(self, object_id: str, data: dict) -> dict:
-        return self._req("POST", object_id, data=data)
+    def post(self, object_id: str, data: dict, validate_only: bool = False) -> dict:
+        if validate_only:  # contrôle par Meta (droits, valeurs) sans rien modifier
+            data = {**data, "execution_options": '["validate_only"]'}
+        res = self._req("POST", object_id, data=data)
+        if isinstance(res, dict) and res.get("success") is False:
+            raise RuntimeError(f"Meta a refusé la modification de {object_id} : {str(res)[:200]}")
+        return res
 
 
 def fetch(client: MetaAds, log: Callable[[str], None] = print) -> dict:
@@ -503,10 +508,44 @@ def current_state(client: MetaAds, a: dict) -> dict:
     return {"daily_budget": int(_f(client.get(a["cible_id"], "daily_budget").get("daily_budget"), 0))}
 
 
+def _payload(a: dict) -> dict:
+    return {"status": a["apres"]["status"]} if "status" in a["apres"] else {"daily_budget": str(int(a["apres"]["daily_budget"]))}
+
+
+def validate(client: MetaAds, a: dict) -> None:
+    """Essai à blanc : Meta vérifie les droits et la valeur sans rien modifier."""
+    client.post(a["cible_id"], _payload(a), validate_only=True)
+
+
 def apply(client: MetaAds, a: dict) -> dict | None:
-    payload = {"status": a["apres"]["status"]} if "status" in a["apres"] else {"daily_budget": str(a["apres"]["daily_budget"])}
-    client.post(a["cible_id"], payload)
+    client.post(a["cible_id"], _payload(a))
     return None
+
+
+def check_write(client: MetaAds) -> dict:
+    """Test de l'accès en écriture sans effet : réécrit à blanc l'état actuel d'une pub et d'un ensemble."""
+    out = {"lecture": False, "ecriture": None, "details": []}
+    ads = client._all(f"{client.account}/ads", {"fields": "id,name,status"})
+    out["lecture"] = True
+    ad = next((x for x in ads if x.get("status") in ("ACTIVE", "PAUSED")), None)
+    if ad:
+        try:
+            client.post(ad["id"], {"status": ad["status"]}, validate_only=True)
+            out["details"].append({"objet": f"Pub « {ad.get('name')} »", "ok": True, "detail": "statut : écriture acceptée (essai à blanc)"})
+        except Exception as e:  # noqa: BLE001
+            out["details"].append({"objet": f"Pub « {ad.get('name')} »", "ok": False, "detail": str(e)[:300]})
+    sets = client._all(f"{client.account}/adsets", {"fields": "id,name,daily_budget"})
+    st_ = next((x for x in sets if _f(x.get("daily_budget"))), None)
+    if st_:
+        try:
+            client.post(st_["id"], {"daily_budget": str(int(_f(st_["daily_budget"])))}, validate_only=True)
+            out["details"].append({"objet": f"Ensemble « {st_.get('name')} »", "ok": True,
+                                   "detail": "budget quotidien : écriture acceptée (essai à blanc)"})
+        except Exception as e:  # noqa: BLE001
+            out["details"].append({"objet": f"Ensemble « {st_.get('name')} »", "ok": False, "detail": str(e)[:300]})
+    if out["details"]:
+        out["ecriture"] = all(d["ok"] for d in out["details"])
+    return out
 
 
 def inverse(a: dict) -> dict:

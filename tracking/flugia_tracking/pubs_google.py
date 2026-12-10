@@ -117,8 +117,11 @@ class GoogleAds:
         chunks = self._post("googleAds:searchStream", {"query": query})
         return [row for c in (chunks if isinstance(chunks, list) else [chunks]) for row in c.get("results", [])]
 
-    def mutate(self, service: str, operations: list[dict]) -> dict:
-        return self._post(f"{service}:mutate", {"operations": operations})
+    def mutate(self, service: str, operations: list[dict], validate_only: bool = False) -> dict:
+        body = {"operations": operations}
+        if validate_only:  # contrôle par Google (droits, valeurs) sans rien modifier
+            body["validateOnly"] = True
+        return self._post(f"{service}:mutate", body)
 
 
 def _windows(today: date | None = None) -> dict[str, tuple[str, str]]:
@@ -975,7 +978,7 @@ def _neg_query(level: str, ident: str, match: str, text: str) -> str:
                 f"AND ad_group_criterion.negative = TRUE AND ad_group.id = {int(ident)} AND ad_group_criterion.status != 'REMOVED' "
                 f"AND ad_group_criterion.keyword.text = {_q(text)} AND ad_group_criterion.keyword.match_type = '{mt}'")
     return ("SELECT campaign_criterion.resource_name FROM campaign_criterion WHERE campaign_criterion.type = 'KEYWORD' "
-            f"AND campaign_criterion.negative = TRUE AND campaign.id = {int(ident)} "
+            f"AND campaign_criterion.negative = TRUE AND campaign.id = {int(ident)} AND campaign_criterion.status != 'REMOVED' "
             f"AND campaign_criterion.keyword.text = {_q(text)} AND campaign_criterion.keyword.match_type = '{mt}'")
 
 
@@ -997,31 +1000,74 @@ def current_state(client: GoogleAds, a: dict) -> dict:
     return {"negatif": bool(_neg_rows(client, a))}
 
 
-def apply(client: GoogleAds, a: dict) -> dict | None:
+def _operation(client: GoogleAds, a: dict) -> tuple[str, dict]:
+    """(service, opération) de l'API Google Ads pour une action."""
     cust = client.customer
     if a["type"] in ("pause_keyword", "enable_keyword"):
-        client.mutate("adGroupCriteria", [{"update": {"resourceName": f"customers/{cust}/adGroupCriteria/{a['cible_id']}",
-                                                      "status": a["apres"]["status"]}, "updateMask": "status"}])
-        return None
+        return "adGroupCriteria", {"update": {"resourceName": f"customers/{cust}/adGroupCriteria/{a['cible_id']}",
+                                              "status": a["apres"]["status"]}, "updateMask": "status"}
     if a["type"] == "set_campaign_budget":
-        client.mutate("campaignBudgets", [{"update": {"resourceName": f"customers/{cust}/campaignBudgets/{a['cible_id']}",
-                                                      "amountMicros": str(a["apres"]["amount_micros"])}, "updateMask": "amountMicros"}])
-        return None
+        return "campaignBudgets", {"update": {"resourceName": f"customers/{cust}/campaignBudgets/{a['cible_id']}",
+                                              "amountMicros": str(int(a["apres"]["amount_micros"]))}, "updateMask": "amountMicros"}
     level, ident, match, text = _neg_parts(a)
     service = "adGroupCriteria" if level == "g" else "campaignCriteria"
     if a["type"] == "add_negative":
         parent = {"adGroup": f"customers/{cust}/adGroups/{int(ident)}"} if level == "g" else \
             {"campaign": f"customers/{cust}/campaigns/{int(ident)}"}
-        res = client.mutate(service, [{"create": {**parent, "negative": True,
-                                                  "keyword": {"text": text, "matchType": match.upper()}}}])
-        return {"resource_name": (res.get("results") or [{}])[0].get("resourceName")}
+        return service, {"create": {**parent, "negative": True, "keyword": {"text": text, "matchType": match.upper()}}}
     # remove_negative : retrait d'un négatif (ajouté depuis l'interface, ou qui bloque un mot-clé actif) ; retour arrière = le remettre
     rows = _neg_rows(client, a)
     rn = (a.get("resultat") or {}).get("resource_name") or (rows[0] if rows else None)
     if not rn:
         raise RuntimeError("mot-clé négatif introuvable")
-    client.mutate(service, [{"remove": rn}])
+    return service, {"remove": rn}
+
+
+def validate(client: GoogleAds, a: dict) -> None:
+    """Essai à blanc : Google vérifie les droits et la valeur sans rien modifier."""
+    service, op = _operation(client, a)
+    client.mutate(service, [op], validate_only=True)
+
+
+def apply(client: GoogleAds, a: dict) -> dict | None:
+    service, op = _operation(client, a)
+    res = client.mutate(service, [op])
+    if a["type"] == "add_negative":
+        return {"resource_name": (res.get("results") or [{}])[0].get("resourceName")}
     return None
+
+
+def check_write(client: GoogleAds) -> dict:
+    """Test de l'accès en écriture sans effet : réécrit à blanc l'état actuel d'un mot-clé et d'un budget."""
+    out = {"lecture": False, "ecriture": None, "details": []}
+    kws = client.search("SELECT ad_group.id, ad_group_criterion.criterion_id, ad_group_criterion.status, ad_group_criterion.keyword.text "
+                        "FROM ad_group_criterion WHERE ad_group_criterion.type = 'KEYWORD' AND ad_group_criterion.negative = FALSE "
+                        "AND ad_group_criterion.status IN ('ENABLED', 'PAUSED') LIMIT 1")
+    buds = client.search("SELECT campaign_budget.id, campaign_budget.name, campaign_budget.amount_micros FROM campaign_budget "
+                         "WHERE campaign_budget.status = 'ENABLED' LIMIT 1")
+    out["lecture"] = True
+    cust = client.customer
+    tests = []
+    if kws:
+        k = kws[0]
+        crit = k.get("adGroupCriterion") or {}
+        tests.append((f"Mot-clé « {(crit.get('keyword') or {}).get('text')} »", "adGroupCriteria",
+                      {"update": {"resourceName": f"customers/{cust}/adGroupCriteria/{k['adGroup']['id']}~{crit.get('criterionId')}",
+                                  "status": crit.get("status")}, "updateMask": "status"}))
+    if buds:
+        b = buds[0].get("campaignBudget") or {}
+        tests.append((f"Budget « {b.get('name')} »", "campaignBudgets",
+                      {"update": {"resourceName": f"customers/{cust}/campaignBudgets/{b.get('id')}", "amountMicros": str(b.get("amountMicros"))},
+                       "updateMask": "amountMicros"}))
+    for name, service, op in tests:
+        try:
+            client.mutate(service, [op], validate_only=True)
+            out["details"].append({"objet": name, "ok": True, "detail": "écriture acceptée (essai à blanc)"})
+        except Exception as e:  # noqa: BLE001
+            out["details"].append({"objet": name, "ok": False, "detail": str(e)[:300]})
+    if out["details"]:
+        out["ecriture"] = all(d["ok"] for d in out["details"])
+    return out
 
 
 def inverse(a: dict) -> dict:

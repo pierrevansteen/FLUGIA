@@ -235,7 +235,7 @@ Une action n'est proposée que si cinq garde-fous passent (délai de conversion,
 limites, retour arrière) ; hausse de budget plafonnée à 20 %, jamais pendant l'apprentissage. **Rien n'est appliqué sans
 validation dans la page**, jamais de suppression d'un objet existant, retour arrière en un clic. Un mot-clé négatif n'est
 proposé que pour un terme de recherche sans conversion, jugé hors sujet par Claude, et qui n'est pas aussi un mot-clé positif.
-Avant d'écrire, l'état est relu : s'il a changé depuis la proposition, rien n'est modifié.
+Avant d'écrire, l'état est relu : s'il a changé depuis la proposition, rien n'est modifié. Chaque action est ensuite **testée à blanc** par la plateforme (Meta `validate_only`, Google Ads `validateOnly` : droits et valeur contrôlés sans rien changer), puis appliquée, puis **relue** : elle n'est marquée « vérifiée sur la plateforme » que si le nouvel état est bien visible, sinon elle passe en erreur avec l'état relu. Le bouton « Tester l'accès en écriture » (Historique et réglages, ou `python -m flugia_tracking pubs verifier`) fait ces essais à blanc sur des objets réels et sur les actions en attente.
 Sans coût par conversion cible (fixé par plateforme dans « Historique et réglages »), aucune coupe ni hausse n'est proposée.
 
 **Score de santé** : note sur 100 par plateforme, pondérée par catégorie (mesure, mots-clés, enchères…), affichée sur la vue

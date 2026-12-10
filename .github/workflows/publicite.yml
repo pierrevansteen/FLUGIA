@@ -2,7 +2,8 @@ name: Publicité (Meta, Google Ads)
 
 # Rapport du matin des publicités (méthode claude-ads, MIT) et application des actions validées dans le Pilotage.
 # - chaque matin vers 6h40 (Bruxelles) : applique les actions validées la veille, puis analyse les comptes et propose ;
-# - depuis l'interface (onglet « Publicité ») : « appliquer » juste après une validation, ou « rapport » pour rafraîchir.
+# - depuis l'interface (onglet « Publicité ») : « appliquer » juste après une validation, « rapport » pour rafraîchir,
+#   « verifier » pour tester l'accès en écriture sans rien modifier (essai à blanc).
 # Aucune action n'est appliquée sans validation dans l'interface. Jamais de suppression d'objet existant.
 # Une plateforme sans accès configuré est simplement ignorée.
 
@@ -14,7 +15,7 @@ on:
       mode:
         description: "Que lancer ?"
         type: choice
-        options: [rapport, appliquer, les deux, audit]
+        options: [rapport, appliquer, les deux, audit, verifier]
         default: rapport
       plateforme:
         description: "Plateforme"
@@ -92,6 +93,6 @@ jobs:
           if [ -z "$MODE" ]; then MODE="les deux"; fi
           if [ -z "$PLATEFORME" ]; then PLATEFORME="toutes"; fi
           ARGS="--plateforme $PLATEFORME"
-          if [ "$MODE" = "appliquer" ]; then ARGS="$ARGS --no-notify"; fi
+          if [ "$MODE" = "appliquer" ] || [ "$MODE" = "verifier" ]; then ARGS="$ARGS --no-notify"; fi
           if [ "$MODE" = "audit" ]; then MODE="rapport"; ARGS="$ARGS --audit --no-notify"; fi
           python -m flugia_tracking pubs "$MODE" $ARGS

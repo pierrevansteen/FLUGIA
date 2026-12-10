@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import time
 import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -26,6 +27,7 @@ import requests
 
 PLATFORMS = {"meta": "pubs_meta", "google": "pubs_google"}  # ordre d'affichage ; ajouter "tiktok": "pubs_tiktok" plus tard
 MAX_HAUSSE = 20.0
+VERIFY_PAUSE = 2.0  # secondes entre deux relectures après une écriture
 
 SCHEMA = [
     """CREATE TABLE IF NOT EXISTS ui_pubs_rapports (
@@ -324,9 +326,26 @@ def apply_validated(db, key: str, client, log: Callable[[str], None] = print) ->
             state = mod.current_state(client, a)
             if state != a["avant"]:
                 raise RuntimeError(f"l'état a changé depuis la proposition ({state} au lieu de {a['avant']}) : rien n'a été modifié")
-            res = mod.apply(client, a)
+            if hasattr(mod, "validate"):  # essai à blanc : refus (droits, valeur) détecté avant toute écriture
+                mod.validate(client, a)
+            res = mod.apply(client, a) or {}
+            after = None
+            for _ in range(3):  # relecture : la modification doit être visible sur la plateforme
+                after = mod.current_state(client, a)
+                if after == a["apres"]:
+                    break
+                time.sleep(VERIFY_PAUSE)
+            res["verifie"] = after == a["apres"]
+            res["etat_relu"] = after
+            if not res["verifie"]:
+                db.execute("UPDATE ui_pubs_actions SET statut = 'erreur', applique_le = ?, erreur = ?, resultat = ? WHERE id = ?",
+                           (now(), f"modification envoyée, mais l'état relu sur la plateforme est {after} au lieu de {a['apres']} : "
+                            "à vérifier dans la plateforme", json.dumps(res), a["id"]))
+                db.commit()
+                log(f"Non confirmée : {label}")
+                continue
             db.execute("UPDATE ui_pubs_actions SET statut = 'appliquee', applique_le = ?, erreur = NULL, resultat = ? WHERE id = ?",
-                       (now(), json.dumps(res) if res else None, a["id"]))
+                       (now(), json.dumps(res), a["id"]))
             if a.get("annule_action"):
                 db.execute("UPDATE ui_pubs_actions SET statut = 'annulee' WHERE id = ?", (a["annule_action"],))
             db.commit()
@@ -338,6 +357,35 @@ def apply_validated(db, key: str, client, log: Callable[[str], None] = print) ->
             db.commit()
             log(f"Échec : {label} : {e}")
     return done
+
+
+def check_access(db, key: str, client, log: Callable[[str], None] = print) -> dict:
+    """Test de l'accès en écriture, sans rien modifier (essai à blanc sur un objet réel), puis essai à blanc des actions validées."""
+    mod = platform(key)
+    try:
+        res = mod.check_write(client)
+    except Exception as e:  # noqa: BLE001
+        res = {"lecture": False, "ecriture": None, "details": [{"objet": "Connexion", "ok": False, "detail": str(e)[:300]}]}
+    pending = [x for x in actions(db, key, 500) if x["statut"] in ("validee", "proposee")]
+    for a in pending[:20]:
+        label = f"{mod.ACTIONS.get(a['type'], a['type'])} · {a.get('cible_nom') or a['cible_id']}"
+        try:
+            check_bounds(a)
+            state = mod.current_state(client, a)
+            if state != a["avant"]:
+                raise RuntimeError(f"l'état a changé depuis la proposition ({state})")
+            mod.validate(client, a)
+            res["details"].append({"objet": label, "ok": True, "detail": "action acceptée par la plateforme (essai à blanc)"})
+        except Exception as e:  # noqa: BLE001
+            res["details"].append({"objet": label, "ok": False, "detail": str(e)[:300]})
+    if res["details"]:
+        res["ecriture"] = all(d["ok"] for d in res["details"])
+    res["genere_le"] = now()
+    init(db)
+    save_work(db, "verification", f"Test d'écriture {mod.LABEL}", {}, res, source=key)
+    for d in res["details"]:
+        log(f"{'OK' if d['ok'] else 'ÉCHEC'} · {d['objet']} · {d['detail']}")
+    return res
 
 
 # ------------------------------------------------------------------ rapport du matin d'une plateforme
