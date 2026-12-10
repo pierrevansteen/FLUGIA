@@ -613,6 +613,7 @@ st.markdown(
     .fl-side-card .row span:last-child {{ color: var(--muted); }}
     .fl-side-card .track {{ margin-top: 8px; height: 6px; border-radius: 999px; background: var(--soft); overflow: hidden; }}
     .fl-side-card .track i {{ display: block; height: 100%; border-radius: 999px; background: var(--grad); }}
+    .fl-src-card {{ background: var(--surface); max-width: 420px; margin: 4px 0 8px; }}
     .fl-side-card small {{ display: block; margin-top: 6px; font-size: .75rem; color: var(--muted); }}
     .fl-jobs-title {{ margin: 14px 4px 6px; font-size: .6875rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }}
     .fl-job {{ display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; margin-bottom: 4px; border: 1px solid var(--line);
@@ -2406,6 +2407,8 @@ def page_parametres():
         crunchbase_settings()
     with t_data:
         SEC.update(n=0, flat=True)
+        if card := sources_card_html():
+            st.markdown(card, unsafe_allow_html=True)
         section("État des données", "Dernière collecte, sources en erreur et actualisation de l'affichage.")
         data_settings()
         section("Enregistrement des réglages", "Droits d'écriture nécessaires à l'interface.")
@@ -6749,13 +6752,21 @@ def page_pub_atelier(group: str):
 
 
 # ------------------------------------------------------------------ menu latéral
+def sources_card_html() -> str:
+    """Carte « Sources connectées » : nombre de sources à jour et date de la dernière collecte."""
+    if runs.empty:
+        return ""
+    last_runs = runs.sort_values("run_at").groupby("collector").tail(1)
+    ok_n, all_n = int((last_runs["status"] == "ok").sum()), len(last_runs)
+    last_run = pd.to_datetime(runs["run_at"].max(), utc=True)
+    state = "à jour" if ok_n == all_n else f"{all_n - ok_n} en erreur"
+    when = brand.day(last_run.date(), True) if last_run is not None else "—"
+    return (f'<div class="fl-side-card fl-src-card"><div class="row"><span>Sources connectées</span><span>{ok_n}/{all_n}</span></div>'
+            f'<div class="track"><i style="width:{100 * ok_n / all_n:.0f}%"></i></div>'
+            f'<small>Collecte {esc(state)} · {esc(when)}</small></div>')
+
+
 def sidebar():
-    if not runs.empty:
-        last_runs = runs.sort_values("run_at").groupby("collector").tail(1)
-        ok_n, all_n = int((last_runs["status"] == "ok").sum()), len(last_runs)
-        last_run = pd.to_datetime(runs["run_at"].max(), utc=True)
-    else:
-        ok_n, all_n, last_run = 0, 0, None
     who = viewer()
     name = (who or "Équipe FLUGIA").split("@")[0].replace(".", " ").title() if who else "Équipe FLUGIA"
     initials = "".join(p_[0] for p_ in name.split()[:2]).upper() or "F"
@@ -6774,12 +6785,6 @@ def sidebar():
                     st.page_link(item)
         jobs_panel()
         with st.container(key="fl_side_bottom"):
-            if all_n:
-                state = "à jour" if ok_n == all_n else f"{all_n - ok_n} en erreur"
-                when = brand.day(last_run.date(), True) if last_run is not None else "—"
-                st.markdown(f'<div class="fl-side-card"><div class="row"><span>Sources connectées</span><span>{ok_n}/{all_n}</span></div>'
-                            f'<div class="track"><i style="width:{100 * ok_n / all_n:.0f}%"></i></div>'
-                            f'<small>Collecte {esc(state)} · {esc(when)}</small></div>', unsafe_allow_html=True)
             with st.container(key="fl_nav_on" if nav.url_path == PG_SETTINGS.url_path else "fl_nav_settings"):
                 st.page_link(PG_SETTINGS)
             st.markdown(f'<div class="fl-user"><div class="av">{esc(initials)}</div><div class="who"><b>{esc(name)}</b>'
