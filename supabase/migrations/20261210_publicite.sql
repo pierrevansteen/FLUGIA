@@ -62,3 +62,16 @@ BEGIN
     GRANT SELECT, INSERT, UPDATE, DELETE ON ui_pubs_rapports, ui_pubs_actions, ui_pubs_atelier TO lecture_tableau;
   END IF;
 END $$;
+
+-- L'utilisateur de l'interface (lecture_tableau) est soumis à la RLS : même politique que les autres tables ui_*
+DO $$
+DECLARE t TEXT;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'lecture_tableau') THEN
+    FOREACH t IN ARRAY ARRAY['ui_pubs_rapports', 'ui_pubs_actions', 'ui_pubs_atelier'] LOOP
+      IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = t AND policyname = 'interface_ecriture') THEN
+        EXECUTE format('CREATE POLICY interface_ecriture ON %I FOR ALL TO lecture_tableau USING (true) WITH CHECK (true)', t);
+      END IF;
+    END LOOP;
+  END IF;
+END $$;

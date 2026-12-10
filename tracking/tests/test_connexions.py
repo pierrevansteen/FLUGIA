@@ -102,3 +102,27 @@ def test_liste_des_comptes_google(monkeypatch):
     accs = C.google_accounts("at", None)
     assert accs == [{"id": "1112223333", "nom": "FLUGIA", "gestionnaire": "9998887777",
                      "detail": "111-222-3333 · via 999-888-7777"}]
+
+
+def test_meta_passe_a_la_version_indiquee(monkeypatch):
+    calls = []
+
+    class R:
+        def __init__(self, code, data):
+            self.status_code, self._d, self.text, self.content = code, data, "", b"x"
+
+        def json(self):
+            return self._d
+
+    def fake_get(url, params=None, timeout=None):
+        calls.append(url)
+        if "/v26.0/" in url:
+            return R(400, {"error": {"message": "(#2635) You are calling a deprecated version of the Ads API. "
+                                                "Please upgrade to the latest version: v27.0."}})
+        return R(200, {"data": [{"id": "1"}]})
+
+    monkeypatch.setattr(pm.requests, "get", fake_get)
+    client = pm.MetaAds("t", "act_1", "v26.0")
+    assert client._req("GET", "act_1/ads") == {"data": [{"id": "1"}]}
+    assert calls == ["https://graph.facebook.com/v26.0/act_1/ads", "https://graph.facebook.com/v27.0/act_1/ads"]
+    assert client.base.endswith("/v27.0")

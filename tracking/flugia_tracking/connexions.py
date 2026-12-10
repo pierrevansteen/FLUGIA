@@ -26,7 +26,7 @@ TIMEOUT = 30
 STATE_TTL = 30 * 60  # secondes pour revenir de la page d'autorisation
 GOOGLE_SCOPE = "https://www.googleapis.com/auth/adwords"
 META_SCOPES = "ads_read,ads_management,business_management"
-META_VERSION = os.environ.get("META_ADS_API_VERSION", "v26.0")
+META_VERSION = os.environ.get("META_ADS_API_VERSION", "v27.0")
 GOOGLE_VERSION = os.environ.get("GOOGLE_ADS_API_VERSION", "v25")
 
 PLATFORMS = {"google": "Google Ads", "meta": "Meta Ads"}
