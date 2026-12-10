@@ -34,6 +34,13 @@ class Job:
     partial: str = ""             # texte produit au fil de l'eau (assistant)
     result: Any = None
     error: str | None = None
+    pct: int | None = None        # avancement réel (0-100), si la tâche le sait
+    step: str = ""                # étape en cours
+
+    def set_progress(self, pct: int, step: str = "") -> None:
+        self.pct = max(0, min(100, int(pct)))
+        if step:
+            self.step = step
 
     @property
     def running(self) -> bool:

@@ -391,23 +391,47 @@ def check_access(db, key: str, client, log: Callable[[str], None] = print) -> di
 
 # ------------------------------------------------------------------ rapport du matin d'une plateforme
 def run_report(db, key: str, client, api_key: str | None = None, log: Callable[[str], None] = print,
-               ai: bool = True, audit: bool | None = None) -> tuple[str, dict, dict | None]:
-    """Rapport du matin ; audit complet (catalogue claude-ads, Claude) si demandé, ou une fois par semaine (audit=None)."""
+               ai: bool = True, audit: bool | None = None,
+               progress: Callable[[int, str], None] | None = None) -> tuple[str, dict, dict | None]:
+    """Rapport du matin ; audit complet (catalogue claude-ads, Claude) si demandé, ou une fois par semaine (audit=None).
+    progress(pourcentage, étape) suit l'avancement réel : lecture du compte (0-60 %), analyse, rédaction, enregistrement."""
     init(db)
     mod = platform(key)
-    analysis = mod.analyze(mod.fetch(client, log), settings(db, key))
+    do_audit = ai and hasattr(mod, "full_audit") and (audit or (audit is None and audit_due(db, key)))
+    # Bornes de chaque phase (en %) selon ce qui sera réellement fait
+    phases = [("analyse", 3)] + ([("tri", 10)] if ai and hasattr(mod, "enrich") else []) + ([("redaction", 17)] if ai else []) \
+        + ([("audit", 15)] if do_audit else []) + [("enregistrement", 2)]
+    rest = sum(w for _, w in phases)
+    start, bounds = 100 - rest, {}
+    for name, w in phases:
+        bounds[name] = start
+        start += w
+    report = progress or (lambda _p, _s: None)
+    done = [0]
+
+    def step(label: str) -> None:  # lecture du compte : de 0 à bounds["analyse"] %
+        n = max(getattr(mod, "FETCH_STEPS", 10), 1)
+        report(min(int(bounds["analyse"] * done[0] / n), bounds["analyse"] - 1), label)
+        done[0] += 1
+
+    analysis_raw = mod.fetch(client, log, step=step) if progress else mod.fetch(client, log)
+    report(bounds["analyse"], "Analyse selon les règles claude-ads")
+    analysis = mod.analyze(analysis_raw, settings(db, key))
     synthese, errs = None, []
     if ai and hasattr(mod, "enrich"):
+        report(bounds["tri"], "Tri des termes de recherche par Claude")
         try:  # ex. Google : pertinence des termes de recherche, avant de proposer des mots-clés négatifs
             mod.enrich(analysis, api_key)
         except Exception as e:  # noqa: BLE001
             errs.append(f"Tri des termes de recherche indisponible : {type(e).__name__}: {str(e)[:200]}")
     if ai:
+        report(bounds["redaction"], "Rédaction du rapport par Claude")
         try:
             synthese = write_report(mod, analysis, api_key)
         except Exception as e:  # noqa: BLE001  (sans rapport rédigé, l'analyse et les propositions restent utiles)
             errs.append(f"Rapport rédigé indisponible : {type(e).__name__}: {str(e)[:200]}")
-    if ai and hasattr(mod, "full_audit") and (audit or (audit is None and audit_due(db, key))):
+    if do_audit:
+        report(bounds["audit"], "Audit complet du compte (catalogue claude-ads)")
         try:
             log(f"{mod.LABEL} : audit complet du compte (catalogue claude-ads)")
             res = mod.full_audit(analysis, api_key)
@@ -416,7 +440,9 @@ def run_report(db, key: str, client, api_key: str | None = None, log: Callable[[
             errs.append(f"Audit complet indisponible : {type(e).__name__}: {str(e)[:200]}")
     for e in errs:
         log(e)
+    report(bounds["enregistrement"], "Enregistrement du rapport et des actions à valider")
     rid = save_report(db, key, analysis, synthese, "\n".join(errs) or None)
+    report(100, "Terminé")
     log(f"{mod.LABEL} · rapport {rid} : {len(analysis['propositions'])} proposition(s)")
     return rid, analysis, synthese
 

@@ -981,9 +981,12 @@ def job_live(job_id: str, title: str):
     if not job.running:
         st.rerun(scope="app")
     with st.container(border=True, key=f"fl_job_live_{job_id}"):
+        right = f"{job.pct} %" if job.pct is not None else f"{int(job.elapsed)} s"
         st.markdown(f'<div class="fl-job-live"><span class="dot"></span><b>{esc(title)}</b>'
-                    f'<span class="t">{int(job.elapsed)} s</span></div>', unsafe_allow_html=True)
-        st.caption((esc(job.last_line[:220]) + " · " if job.last_line else "")
+                    f'<span class="t">{right}</span></div>', unsafe_allow_html=True)
+        if job.pct is not None:
+            st.progress(job.pct / 100, text=job.step or None)
+        st.caption((esc(job.last_line[:220]) + " · " if job.last_line and job.pct is None else "")
                    + "Vous pouvez changer de page : la tâche continue et le résultat s'affichera ici.")
 
 
@@ -1026,7 +1029,8 @@ def jobs_panel_body(live: bool):
     st.markdown('<div class="fl-jobs-title">Tâches</div>', unsafe_allow_html=True)
     for j in running:
         st.markdown(f'<div class="fl-job"><span class="dot"></span><div><b>{esc(j.label)}</b>'
-                    f'<small>{int(j.elapsed)} s{" · " + esc(j.last_line[:70]) if j.last_line else ""}</small></div></div>',
+                    + (f'<small>{j.pct} %{" · " + esc(j.step[:60]) if j.step else ""}</small></div></div>' if j.pct is not None else
+                       f'<small>{int(j.elapsed)} s{" · " + esc(j.last_line[:70]) if j.last_line else ""}</small></div></div>'),
                     unsafe_allow_html=True)
     for j in ready[:4]:
         pg = PAGES_BY_PATH.get(j.page)
@@ -5393,7 +5397,8 @@ def pub_launch(mode: str, key: str) -> None:
                 return bg_write(lambda db: P.apply_validated(db, key, client, log=j.log))
             if mode == "verifier":
                 return bg_write(lambda db: P.check_access(db, key, client, log=j.log))
-            return bg_write(lambda db: P.run_report(db, key, client, _anthropic_key(), log=j.log))
+            j.set_progress(0, "Connexion au compte")
+            return bg_write(lambda db: P.run_report(db, key, client, _anthropic_key(), log=j.log, progress=j.set_progress))
         start_job(f"pub_{mode}_{key}", f"{mod.LABEL} : " + PUB_MODE_LABEL[mode], job,
                   page=PG_PUB_SET if mode == "verifier" else PUB_PAGES[key], refresh=(load_pub,))
         return

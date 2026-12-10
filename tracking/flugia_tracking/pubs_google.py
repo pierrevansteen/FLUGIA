@@ -179,10 +179,23 @@ EXTRA = {
                  "WHERE segments.date BETWEEN '{a}' AND '{b}'"),
     "recommandations_auto": "SELECT recommendation_subscription.type, recommendation_subscription.status FROM recommendation_subscription",
 }
+EXTRA_LABELS = {"negatifs_campagne": "Mots-clés négatifs", "listes_negatives": "Listes de mots-clés négatifs",
+                "listes_campagnes": "Listes de mots-clés négatifs", "conversions": "Suivi des conversions",
+                "conversions_volume": "Suivi des conversions", "suivi_conversions": "Suivi des conversions",
+                "elements_campagne": "Extensions d'annonces", "elements_compte": "Extensions d'annonces",
+                "parametres_campagnes": "Paramètres des campagnes", "ciblages": "Ciblages", "annonces": "Annonces",
+                "pmax_canaux": "Performance Max", "produits": "Shopping et produits",
+                "recommandations_auto": "Recommandations automatiques"}
 
 
-def fetch(client: GoogleAds, log: Callable[[str], None] = print, today: date | None = None) -> dict:
+FETCH_STEPS = 7 + len(EXTRA)  # compte, 2 x 2 fenêtres, termes, mots-clés, lectures complémentaires (au plus)
+
+
+def fetch(client: GoogleAds, log: Callable[[str], None] = print, today: date | None = None,
+          step: Callable[[str], None] | None = None) -> dict:
+    step = step or (lambda _label: None)
     w = _windows(today)
+    step("Lecture du compte")
     info = client.search("SELECT customer.descriptive_name, customer.currency_code, customer.time_zone, "
                          "customer.auto_tagging_enabled FROM customer")
     cust = (info[0] if info else {}).get("customer", {})
@@ -191,14 +204,18 @@ def fetch(client: GoogleAds, log: Callable[[str], None] = print, today: date | N
                       "fuseau": cust.get("timeZone"), "auto_tagging": cust.get("autoTaggingEnabled")},
            "fenetres": w, "avertissements": [], "customer_id": client.customer}
     for k, (a, b) in w.items():
+        step(f"Campagnes sur {k.replace('j', ' jours')}")
         raw[f"campagnes_{k}"] = client.search(f"SELECT {CAMPAIGN_FIELDS} FROM campaign WHERE segments.date BETWEEN '{a}' AND '{b}' "
                                               "AND campaign.status != 'REMOVED'")
+        step(f"Mots-clés sur {k.replace('j', ' jours')}")
         raw[f"mots_cles_{k}"] = client.search(f"SELECT {KW_FIELDS}, {METRICS} FROM keyword_view WHERE segments.date BETWEEN '{a}' "
                                               f"AND '{b}' AND ad_group_criterion.status != 'REMOVED' AND campaign.status != 'REMOVED'")
     a, b = w["28j"]
+    step("Termes de recherche")
     raw["termes_28j"] = client.search("SELECT search_term_view.search_term, search_term_view.status, campaign.id, campaign.name, "
                                       f"ad_group.id, ad_group.name, segments.search_term_match_type, {METRICS} FROM search_term_view "
                                       f"WHERE segments.date BETWEEN '{a}' AND '{b}'")
+    step("Liste des mots-clés")
     raw["mots_cles"] = client.search(f"SELECT {KW_FIELDS} FROM ad_group_criterion WHERE ad_group_criterion.type = 'KEYWORD' "
                                      "AND ad_group_criterion.status != 'REMOVED' AND ad_group.status != 'REMOVED' "
                                      "AND campaign.status != 'REMOVED'")
@@ -208,6 +225,7 @@ def fetch(client: GoogleAds, log: Callable[[str], None] = print, today: date | N
             continue
         if name == "produits" and not channels & {"SHOPPING", "PERFORMANCE_MAX"}:
             continue
+        step(EXTRA_LABELS.get(name, "Lectures complémentaires"))
         try:
             raw[name] = client.search(query.replace("{a}", a).replace("{b}", b))
         except Exception as exc:  # noqa: BLE001
