@@ -409,3 +409,34 @@ class _GoogleCheck(FakeGoogle):
         if "LIMIT 1" in q:
             return [{"campaignBudget": {"id": "9001", "name": "Budget", "amountMicros": "40000000"}}]
         return FakeGoogle.search(self, q)
+
+
+def test_rapport_avancement_reel(tmp_path):
+    """Le pourcentage suit les étapes réelles : il ne recule jamais et finit à 100 %."""
+    class EmptyMeta:
+        account = "act_1"
+
+        def account_info(self):
+            return {"name": "FLUGIA", "currency": "EUR"}
+
+        def campaigns(self):
+            return []
+
+        adsets = ads = campaigns
+
+        def insights(self, _preset):
+            return []
+
+        def _all(self, _path, _params):
+            return []
+
+        def _req(self, *_a, **_k):
+            return {"data": []}
+
+    db = DB(f"sqlite:///{tmp_path / 'p.db'}")
+    seen = []
+    pubs.run_report(db, "meta", EmptyMeta(), ai=False, progress=lambda p, s: seen.append((p, s)))
+    pcts = [p for p, _ in seen]
+    assert pcts == sorted(pcts) and pcts[-1] == 100 and len(seen) >= pm.FETCH_STEPS + 2
+    assert seen[0][1] == "Lecture du compte"
+    db.close()

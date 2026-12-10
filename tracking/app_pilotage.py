@@ -370,6 +370,113 @@ def section(title: str, caption: str | None = None, numbered: bool = True, icon:
                 + "</div></div>", unsafe_allow_html=True)
 
 
+# ------------------------------------------------------------------ tableaux (HTML, charte FLUGIA)
+# Les tableaux Streamlit (st.dataframe) dessinent eux-mêmes survol et sélection, hors de la charte et parfois illisibles :
+# les tableaux en lecture seule sont rendus en HTML, avec les couleurs de l'app.
+def _fmt_num(v, fmt: str | None) -> str:
+    if fmt in (None, "", "localized", "compact", "plain"):
+        if fmt == "compact" and abs(v) >= 1000:
+            for div, suf in ((1e9, " Md"), (1e6, " M"), (1e3, " k")):
+                if abs(v) >= div:
+                    return brand.num(v / div, 1).replace(",0", "") + suf
+        return brand.num(v, None if fmt != "plain" else 0)
+    if fmt in ("dollar", "euro", "accounting"):
+        return brand.num(v, 2) + " €"
+    if fmt == "percent":
+        return brand.num(v * 100, 1) + " %"
+    if fmt == ",d":
+        return brand.num(v, 0)
+    m = re.match(r"^(.*?)%([+]?)(?:\.(\d+))?([dfi])(.*)$", fmt)
+    if not m:
+        return brand.num(v)
+    pre, plus, dec, kind, post = m.groups()
+    dec = 0 if kind in "di" else int(dec or 6)
+    out = brand.num(round(v, dec) if dec else round(v), dec)
+    if plus and v > 0:
+        out = "+" + out
+    return (pre + out + post).replace("%%", "%")
+
+
+def _fmt_date(v, fmt: str | None) -> str:
+    t = pd.to_datetime(v, errors="coerce", utc=True)
+    if pd.isna(t):
+        return esc(str(v))
+    t = t.tz_convert("Europe/Brussels")
+    if not fmt or fmt in ("localized", "DD/MM/YYYY"):
+        return t.strftime("%d/%m/%Y")
+    if "%" in fmt:
+        return t.strftime(fmt)
+    return t.strftime(fmt.replace("DD", "%d").replace("MM", "%m").replace("YYYY", "%Y").replace("HH", "%H").replace("mm", "%M"))
+
+
+def _cell(v, cfg: dict | None) -> tuple[str, str]:
+    """(HTML, classe) d'une cellule selon la configuration de colonne Streamlit."""
+    tc = (cfg or {}).get("type_config") or {}
+    kind = tc.get("type")
+    if v is None or (not isinstance(v, (list, dict, str)) and pd.isna(v)):
+        return ("—", "num" if kind in ("number", "progress") else "")
+    if kind == "link":
+        url = str(v)
+        txt = tc.get("display_text") or url
+        if txt and "(" in txt and re.search(r"\((.+)\)", txt):  # display_text en expression régulière
+            mm = re.search(txt, url)
+            txt = mm.group(1) if mm else url
+        return (f'<a href="{esc(url)}" target="_blank" rel="noopener">{esc(short(txt, 60))}</a>', "")
+    if kind == "checkbox" or isinstance(v, (bool,)):
+        return ("✓" if bool(v) else "", "ctr")
+    if kind in ("date", "datetime"):
+        return (_fmt_date(v, tc.get("format")), "")
+    if isinstance(v, (int, float)) and not isinstance(v, bool) or kind in ("number", "progress"):
+        try:
+            x = float(v)
+        except (TypeError, ValueError):
+            return (esc(str(v)), "")
+        txt = _fmt_num(x, tc.get("format"))
+        if kind == "progress":
+            lo, hi = float(tc.get("min_value") or 0), float(tc.get("max_value") or 1)
+            w = 0 if hi == lo else max(0.0, min(1.0, (x - lo) / (hi - lo))) * 100
+            return (f'<span class="fl-tbar"><i style="width:{w:.0f}%"></i></span><span class="v">{esc(txt)}</span>', "num prog")
+        return (esc(txt), "num")
+    if isinstance(v, (list, tuple)):
+        v = ", ".join(map(str, v))
+    if isinstance(v, (pd.Timestamp, datetime)):
+        return (_fmt_date(v, None), "")
+    return (esc(str(v)), "")
+
+
+def fl_table(data, column_config: dict | None = None, column_order=None, height: int | None = None, hide_index: bool = True,
+             **_ignored):
+    """Remplace st.dataframe (lecture seule) : même configuration de colonnes, rendu HTML aux couleurs de l'app."""
+    df = data if isinstance(data, pd.DataFrame) else pd.DataFrame(data)
+    if not hide_index:
+        df = df.reset_index()
+    cfg = dict(column_config or {})
+    cols = [c for c in (column_order or df.columns) if c in df.columns and cfg.get(c, "") is not None]
+    if df.empty:
+        st.markdown('<div class="fl-empty">Aucune ligne.</div>', unsafe_allow_html=True)
+        return
+    heads, specs = [], []
+    for c in cols:
+        cc = cfg.get(c)
+        cc = {"label": cc} if isinstance(cc, str) else (cc or {})
+        tc = cc.get("type_config") or {}
+        numeric = tc.get("type") in ("number", "progress") or (tc.get("type") is None and pd.api.types.is_numeric_dtype(df[c])
+                                                               and not pd.api.types.is_bool_dtype(df[c]))
+        tip = f' title="{esc(cc["help"])}"' if cc.get("help") else ""
+        heads.append(f'<th class="{"num" if numeric else ""}"{tip}>{esc(cc.get("label") or str(c))}</th>')
+        specs.append((c, cc))
+    rows = []
+    for rec in df[cols].to_dict("records"):
+        tds = []
+        for c, cc in specs:
+            html_, cls = _cell(rec[c], cc)
+            tds.append(f'<td class="{cls}">{html_}</td>')
+        rows.append("<tr>" + "".join(tds) + "</tr>")
+    style = f' style="max-height:{int(height)}px"' if height else ""
+    st.markdown(f'<div class="fl-table"{style}><table><thead><tr>{"".join(heads)}</tr></thead><tbody>{"".join(rows)}</tbody>'
+                "</table></div>", unsafe_allow_html=True)
+
+
 def empty(msg: str):
     st.markdown(f'<div class="fl-empty">{esc(msg)}</div>', unsafe_allow_html=True)
 
@@ -554,6 +661,7 @@ st.markdown(
     div[data-baseweb="popover"] ul {{ border-radius: var(--r-sm); }}
     .stMain [data-testid="stWidgetLabel"] p {{ font-size: .8rem !important; font-weight: 600 !important; color: var(--ink-2) !important; }}
     div[data-baseweb="textarea"] textarea, div[data-baseweb="input"] input {{ background: var(--surface) !important; }}
+    [data-testid="InputInstructions"] {{ display: none !important; }}  /* « Press Enter to submit form » (en anglais) */
     .stCheckbox label span[role="checkbox"], [data-baseweb="checkbox"] > span {{ border-radius: 6px !important; }}
 
     /* ---------- Onglets : soulignés, comme l'app Appels ---------- */
@@ -812,6 +920,34 @@ st.markdown(
     .fl-geo p {{ margin: 0; color: var(--muted); font-size: .875rem; }}
 
     /* Tableaux, graphiques, expanders, messages */
+    .fl-ckgrid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin: 0 0 18px; }}
+    .fl-ckhead {{ font-size: .8rem; font-weight: 700; color: var(--ink-2); text-transform: uppercase; letter-spacing: .04em; margin: 2px 0 8px; }}
+    .fl-ckhead span {{ color: var(--muted); font-weight: 600; margin-left: 4px; }}
+    .fl-ckhint {{ font-size: .8rem; color: var(--muted); margin: -4px 0 10px; }}
+    .fl-check {{ background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }}
+    .fl-check .top {{ display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }}
+    .fl-check .sev {{ font-size: .72rem; font-weight: 600; color: var(--ink-2); background: var(--soft); padding: 3px 9px; border-radius: 999px; }}
+    .fl-check .sev.critical {{ color: #C62F30; background: #FDECEC; }}
+    .fl-check .id {{ margin-left: auto; font-size: .72rem; color: var(--muted); font-variant-numeric: tabular-nums; }}
+    .fl-check .ttl {{ font-weight: 700; font-size: .95rem; color: var(--ink); line-height: 1.3; }}
+    .fl-check p {{ margin: 0; font-size: .85rem; line-height: 1.45; color: var(--ink-2); }}
+    .fl-check .cat {{ margin-top: auto; padding-top: 4px; font-size: .75rem; color: var(--muted); }}
+    .fl-table {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); overflow: auto; max-height: 560px; }}
+    .fl-table table {{ width: 100%; border-collapse: separate; border-spacing: 0; font-size: .875rem; color: var(--ink); }}
+    .fl-table th {{ position: sticky; top: 0; z-index: 1; background: var(--surface); text-align: left; font-size: .75rem; font-weight: 600;
+        text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 12px 16px; border-bottom: 1px solid var(--line); white-space: nowrap; }}
+    .fl-table td {{ padding: 11px 16px; border-bottom: 1px solid var(--soft); vertical-align: middle; line-height: 1.4; }}
+    .fl-table tr:last-child td {{ border-bottom: 0; }}
+    .fl-table tbody tr {{ transition: background-color 120ms ease; }}
+    .fl-table tbody tr:hover {{ background: var(--softer); }}
+    .fl-table tbody tr:hover td {{ background: #F1F4FF; }}
+    .fl-table .num {{ text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }}
+    .fl-table .ctr {{ text-align: center; color: var(--good); font-weight: 700; }}
+    .fl-table a {{ color: var(--cta); text-decoration: none; font-weight: 500; }}
+    .fl-table a:hover {{ text-decoration: underline; }}
+    .fl-table td.prog {{ display: flex; align-items: center; justify-content: flex-end; gap: 10px; }}
+    .fl-tbar {{ flex: 1; max-width: 120px; height: 6px; border-radius: 99px; background: var(--soft); overflow: hidden; }}
+    .fl-tbar i {{ display: block; height: 100%; border-radius: 99px; background: var(--grad); }}
     div[data-testid="stDataFrame"] {{ border-radius: var(--r-card); overflow: hidden; border: 1px solid var(--line); background: var(--surface); }}
     div[data-testid="stPlotlyChart"] {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 20px 4px 12px; overflow: hidden; }}
     div[data-testid="stExpander"] details {{ border-radius: var(--r-card) !important; border-color: var(--line) !important; background: var(--surface); }}
@@ -981,9 +1117,12 @@ def job_live(job_id: str, title: str):
     if not job.running:
         st.rerun(scope="app")
     with st.container(border=True, key=f"fl_job_live_{job_id}"):
+        right = f"{job.pct} %" if job.pct is not None else f"{int(job.elapsed)} s"
         st.markdown(f'<div class="fl-job-live"><span class="dot"></span><b>{esc(title)}</b>'
-                    f'<span class="t">{int(job.elapsed)} s</span></div>', unsafe_allow_html=True)
-        st.caption((esc(job.last_line[:220]) + " · " if job.last_line else "")
+                    f'<span class="t">{right}</span></div>', unsafe_allow_html=True)
+        if job.pct is not None:
+            st.progress(job.pct / 100, text=job.step or None)
+        st.caption((esc(job.last_line[:220]) + " · " if job.last_line and job.pct is None else "")
                    + "Vous pouvez changer de page : la tâche continue et le résultat s'affichera ici.")
 
 
@@ -1026,7 +1165,8 @@ def jobs_panel_body(live: bool):
     st.markdown('<div class="fl-jobs-title">Tâches</div>', unsafe_allow_html=True)
     for j in running:
         st.markdown(f'<div class="fl-job"><span class="dot"></span><div><b>{esc(j.label)}</b>'
-                    f'<small>{int(j.elapsed)} s{" · " + esc(j.last_line[:70]) if j.last_line else ""}</small></div></div>',
+                    + (f'<small>{j.pct} %{" · " + esc(j.step[:60]) if j.step else ""}</small></div></div>' if j.pct is not None else
+                       f'<small>{int(j.elapsed)} s{" · " + esc(j.last_line[:70]) if j.last_line else ""}</small></div></div>'),
                     unsafe_allow_html=True)
     for j in ready[:4]:
         pg = PAGES_BY_PATH.get(j.page)
@@ -1580,7 +1720,7 @@ def page_visibilite():
         vt = numeric(pd.DataFrame(rows)).sort_values("Vues", ascending=False)
         vt = dash(vt, {"Clics": lambda v: brand.num(v, 0), "Taux de clic": lambda v: brand.pct(v, 2), "Dépenses": brand.eur,
                        "Coût / 1 000 vues": lambda v: f"{brand.num(v, 2)} €"})
-        st.dataframe(vt, hide_index=True, width="stretch",
+        fl_table(vt, hide_index=True, width="stretch",
                      column_config={
                          "Vues": st.column_config.ProgressColumn("Vues", format="%d", min_value=0, max_value=float(max(r_["Vues"] for r_ in rows))),
                          "Évolution": st.column_config.NumberColumn(f"Évolution ({COMPARE_TXT})", format="%+.0f %%"),
@@ -1647,7 +1787,7 @@ def page_interet():
         t["canal"] = t["canal"].str.replace("Site · ", "", regex=False)
         if sg.empty:  # inscriptions suivies par la base de l'application : voir l'onglet Conversion
             t = t.drop(columns=["Inscriptions", "Taux d'inscription"])
-        st.dataframe(t.drop(columns="prev").rename(columns={"canal": "Source"}).sort_values("Visites", ascending=False), hide_index=True,
+        fl_table(t.drop(columns="prev").rename(columns={"canal": "Source"}).sort_values("Visites", ascending=False), hide_index=True,
                      width="stretch", column_config={
                          "Visites": st.column_config.ProgressColumn(format="%d", min_value=0, max_value=float(t["Visites"].max())),
                          "Évolution": st.column_config.NumberColumn(f"Évolution ({COMPARE_TXT})", format="%+.0f %%"),
@@ -1683,7 +1823,7 @@ def page_interet():
                             "Inscriptions": rc.get("referral_signups", pd.Series(dtype=float))}).fillna(0)
         out["Première visite"] = r_[r_["metric"] == "referral_sessions"].groupby("site")["day"].min().dt.strftime("%d/%m/%Y")
         out = out[(out["Visites"] > 0) | (out["Période de comparaison"] > 0)].sort_values("Visites", ascending=False)
-        st.dataframe(out.reset_index().rename(columns={"site": "Site"}), hide_index=True, width="stretch")
+        fl_table(out.reset_index().rename(columns={"site": "Site"}), hide_index=True, width="stretch")
 
 
 # ------------------------------------------------------------------ 4. Conversion
@@ -1747,7 +1887,7 @@ def page_conversion():
     if rows:
         ct = numeric(pd.DataFrame(rows)).sort_values("Inscriptions", ascending=False)
         ct = dash(ct, {"Taux d'inscription": lambda v: brand.pct(v, 2), "Dépenses": brand.eur, "Coût par inscription": brand.eur})
-        st.dataframe(ct, hide_index=True, width="stretch",
+        fl_table(ct, hide_index=True, width="stretch",
                      column_config={"Visites": st.column_config.NumberColumn(format="%d"),
                                     "Inscriptions": st.column_config.ProgressColumn(format="%d", min_value=0, max_value=float(max(r_["Inscriptions"] for r_ in rows) or 1)),
                                     })
@@ -1838,19 +1978,19 @@ def page_retention():
         if hot.empty:
             empty("Aucun essai actif à forte utilisation.")
         else:
-            st.dataframe(hot[["name", "famille", "created_at", "trial_ends_at", "usage_7d"]], hide_index=True, width="stretch", column_config=cols)
+            fl_table(hot[["name", "famille", "created_at", "trial_ends_at", "usage_7d"]], hide_index=True, width="stretch", column_config=cols)
     with t2:
         cold = trial[trial["activated_at"].isna() & ((today - trial["created_at"]).dt.days >= 3)].sort_values("created_at")
         if cold.empty:
             empty("Aucun essai bloqué.")
         else:
-            st.dataframe(cold[["name", "famille", "created_at", "trial_ends_at"]], hide_index=True, width="stretch", column_config=cols)
+            fl_table(cold[["name", "famille", "created_at", "trial_ends_at"]], hide_index=True, width="stretch", column_config=cols)
     with t3:
         risk = paying[(paying["usage_prev_30d"].fillna(0) >= 20) & (paying["usage_30d"].fillna(0) < 0.5 * paying["usage_prev_30d"].fillna(0))]
         if risk.empty:
             empty("Aucun client dont l'usage s'effondre.")
         else:
-            st.dataframe(risk[["name", "famille", "usage_30d", "usage_prev_30d", "mrr"]], hide_index=True, width="stretch", column_config=cols)
+            fl_table(risk[["name", "famille", "usage_30d", "usage_prev_30d", "mrr"]], hide_index=True, width="stretch", column_config=cols)
 
 
 # ------------------------------------------------------------------ 6. GEO
@@ -1994,7 +2134,7 @@ def explorer_indicators():
     t = t.merge(tp, on=key, how="left")
     t["Évolution"] = [(100 * (a_ - b_) / b_) if b_ else None for a_, b_ in zip(t["Période"], t["Comparaison"].fillna(0))]
     t = t.rename(columns={"famille": "Canal", "canal": "Source", "metric": "Indicateur"}).sort_values("Période", ascending=False)
-    st.dataframe(t, hide_index=True, width="stretch",
+    fl_table(t, hide_index=True, width="stretch",
                  column_config={"Période": st.column_config.NumberColumn(format="localized"),
                                 "Comparaison": st.column_config.NumberColumn(format="localized"),
                                 "Évolution": st.column_config.NumberColumn(format="%+.0f %%")})
@@ -2039,7 +2179,7 @@ def data_settings():
     if not runs.empty:
         lr = runs.sort_values("run_at").groupby("collector").tail(1).sort_values("collector")
         lr = lr.assign(run_at=pd.to_datetime(lr["run_at"], utc=True).dt.tz_convert("Europe/Brussels").dt.strftime("%d/%m/%Y %H:%M"))
-        st.dataframe(lr.rename(columns={"collector": "Source", "run_at": "Dernière collecte", "status": "Statut",
+        fl_table(lr.rename(columns={"collector": "Source", "run_at": "Dernière collecte", "status": "Statut",
                                         "rows_written": "Lignes", "message": "Message"}),
                      hide_index=True, width="stretch")
 
@@ -2329,7 +2469,7 @@ def objectives_settings():
         rows.append({"Étape": stage, "Objectif": lbl + (" (plafond)" if kind == "plafond" else ""),
                      "Cible sur la période": f_(target), "Réalisé": f_(got) if got is not None else "—", "Atteinte": att})
     if rows:
-        st.dataframe(numeric(pd.DataFrame(rows)), hide_index=True, width="stretch",
+        fl_table(numeric(pd.DataFrame(rows)), hide_index=True, width="stretch",
                      column_config={"Atteinte": st.column_config.ProgressColumn("Atteinte (%)", format="%.0f %%", min_value=0, max_value=100)})
     else:
         empty("Aucun objectif fixé.")
@@ -2507,12 +2647,12 @@ def crunchbase_settings():
         else:
             ch["detecte_le"] = pd.to_datetime(ch["detecte_le"], utc=True).dt.strftime("%d/%m/%Y")
             ch["champ"] = ch["champ"].map(lambda c: labels.get(c, c))
-            st.dataframe(ch.rename(columns={"detecte_le": "Détecté le", "champ": "Élément", "avant": "Avant", "apres": "Maintenant"}),
+            fl_table(ch.rename(columns={"detecte_le": "Détecté le", "champ": "Élément", "avant": "Avant", "apres": "Maintenant"}),
                          hide_index=True, width="stretch")
         with st.expander("Valeurs suivies actuellement"):
             cur_df = pd.DataFrame(data["current"])
             cur_df["champ"] = cur_df["champ"].map(lambda c: labels.get(c, c))
-            st.dataframe(cur_df[["champ", "valeur"]].rename(columns={"champ": "Élément", "valeur": "Valeur relevée"}),
+            fl_table(cur_df[["champ", "valeur"]].rename(columns={"champ": "Élément", "valeur": "Valeur relevée"}),
                          hide_index=True, width="stretch")
 
 
@@ -3546,12 +3686,12 @@ def page_presse_x():
         df = pd.DataFrame(fmts)
         st.bar_chart(df, x="format", y="engagement_median", x_label="", y_label="Engagement médian", horizontal=True,
                      sort="-engagement_median", color=STAGE_COLORS[PR_STAGE], height=260)
-        st.dataframe(df.rename(columns={"format": "Format", "posts": "Posts", "engagement_median": "Engagement médian",
+        fl_table(df.rename(columns={"format": "Format", "posts": "Posts", "engagement_median": "Engagement médian",
                                         "taux_median": "Taux médian (%)"}), hide_index=True, width="stretch",
                      column_config={"Taux médian (%)": st.column_config.NumberColumn(format="%.2f")})
     with right:
         section("Comptes suivis", "Classés par engagement médian par post.", icon="groups")
-        st.dataframe(pd.DataFrame(accts), hide_index=True, width="stretch", column_config={
+        fl_table(pd.DataFrame(accts), hide_index=True, width="stretch", column_config={
             "compte": st.column_config.TextColumn("Compte"), "categorie": st.column_config.TextColumn("Type"),
             "abonnes": st.column_config.NumberColumn("Abonnés", format="compact"),
             "posts": st.column_config.NumberColumn("Posts"),
@@ -3562,7 +3702,7 @@ def page_presse_x():
     names = sorted({p["compte"] for p in posts})
     pick = st.multiselect("Comptes", names, placeholder="Tous les comptes", key="x_comptes")
     top = sorted([p for p in posts if not pick or p["compte"] in pick], key=lambda p: -p["engagement"])[:25]
-    st.dataframe(pd.DataFrame([{"date": pd.to_datetime(p["date"], utc=True).tz_convert("Europe/Brussels").strftime("%d/%m %H:%M"),
+    fl_table(pd.DataFrame([{"date": pd.to_datetime(p["date"], utc=True).tz_convert("Europe/Brussels").strftime("%d/%m %H:%M"),
                                 "compte": f"@{p['compte']}", "format": p["format_lbl"], "texte": p.get("texte") or "",
                                 "engagement": p["engagement"], "vues": p.get("impressions") or None, "taux": p["taux"],
                                 "lien": p["url"]} for p in top]),
@@ -4401,7 +4541,7 @@ def page_dm_linkedin():
             st.code(c.get("message") or "", language=None, wrap_lines=True)
     if done:
         section(f"Déjà envoyés · {len(done)}", "Les clics arrivent ici dès que la personne ouvre le lien.", icon="history")
-        st.dataframe(pd.DataFrame([{"nom": c["nom"], "envoye": str(c.get("envoye_le") or "")[:10], "clics": c["clics"],
+        fl_table(pd.DataFrame([{"nom": c["nom"], "envoye": str(c.get("envoye_le") or "")[:10], "clics": c["clics"],
                                     "dernier": str(c.get("dernier_clic") or "")[:16].replace("T", " "), "profil": c.get("profil_url")} for c in done]),
                      hide_index=True, width="stretch", column_config={
                          "nom": "Nom", "envoye": "Envoyé le", "clics": st.column_config.NumberColumn("Clics"),
@@ -4483,7 +4623,7 @@ def page_dm_rapport():
                       color_discrete_map={"Liens envoyés": "#C9D3DF", "Clics": C["cta"]})
         st.plotly_chart(style(fig, height=280), width="stretch", config={"displayModeBar": False})
     section("Par automatisation", "Classées par nombre de personnes qui ont cliqué.", icon="leaderboard")
-    st.dataframe(pd.DataFrame(sorted(rows, key=lambda r: -r["cliqueurs"])), hide_index=True, width="stretch",
+    fl_table(pd.DataFrame(sorted(rows, key=lambda r: -r["cliqueurs"])), hide_index=True, width="stretch",
                  column_order=["nom", "reseau", "personnes", "attente_abonnement", "liens_envoyes", "erreurs", "clics", "cliqueurs", "taux_clic"],
                  column_config={"nom": "Automatisation", "reseau": st.column_config.TextColumn("Réseau"),
                                 "personnes": st.column_config.NumberColumn("Personnes"),
@@ -4500,7 +4640,7 @@ def page_dm_rapport():
                              for r in lk])
         for col in ("clics", "cliqueurs"):  # liens non suivis : « — » plutôt que « None »
             df_l[col] = [brand.num(v, 0) if v is not None and v == v else "—" for v in df_l[col]]
-        st.dataframe(df_l, hide_index=True, width="stretch",
+        fl_table(df_l, hide_index=True, width="stretch",
                      column_order=["automatisation", "no", "bouton", "url", "suivi", "clics", "cliqueurs", "taux_clic"],
                      column_config={"automatisation": "Automatisation", "no": st.column_config.NumberColumn("N°", width="small"),
                                     "bouton": "Bouton", "url": st.column_config.LinkColumn("Destination"), "suivi": "Statistiques",
@@ -4519,7 +4659,7 @@ def page_dm_rapport():
     if df.empty:
         empty("Personne n'a encore cliqué sur la période.")
         return
-    st.dataframe(df, hide_index=True, width="stretch", column_config={
+    fl_table(df, hide_index=True, width="stretch", column_config={
         "personne": "Personne", "automatisation": "Automatisation", "reseau": "Réseau", "commentaire": "Commentaire", "statut": "Statut",
         "recu": "Reçu le", "clics": st.column_config.NumberColumn("Clics"), "dernier": "Dernier clic",
         "profil": st.column_config.LinkColumn("Profil", display_text="Ouvrir")})
@@ -4703,10 +4843,10 @@ def video_mode_choice() -> str:
         '<style>.fl-modes{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:4px 0 8px}'
         '.fl-mode{border:1px solid var(--line);border-radius:16px;padding:16px 18px;background:var(--surface);position:relative}'
         '.fl-mode.on{border-color:var(--cta);box-shadow:0 0 0 3px color-mix(in srgb,var(--cta) 18%,transparent)}'
-        '.fl-mode h4{margin:0 0 4px;font-size:1.02rem;display:flex;gap:8px;align-items:center}'
+        '.fl-mode .t{margin:0 0 8px;font-size:1.02rem;font-weight:700;color:var(--ink);display:flex;gap:12px;align-items:center;line-height:1.25}'
         '.fl-mode p{margin:0 0 8px;color:var(--muted);font-size:.86rem;line-height:1.45}'
         '.fl-mode ul{margin:0;padding-left:18px;font-size:.82rem;line-height:1.55}'
-        '.fl-mode .ico{font-size:22px;color:var(--cta)}'
+        '.fl-mode .ico{font-size:22px;color:var(--cta);line-height:1;display:inline-flex;align-items:center;flex:none}'
         '@media (max-width:760px){.fl-modes{grid-template-columns:1fr}}</style>', unsafe_allow_html=True)
     mode = st.segmented_control("Mode de création", ["studio", "sur_mesure"], key="vid_mode",
                                 format_func=lambda m: _vd().MODES[m]) or "studio"
@@ -4720,11 +4860,19 @@ def video_mode_choice() -> str:
                        ["Les 150 plans de la bibliothèque, adaptés à FLUGIA", "Storyboard à valider avant toute réalisation",
                         "20 à 60 minutes · budget plafonné (12 $ ou 30 $)"]),
     }
-    html = "".join(f'<div class="fl-mode{" on" if k == mode else ""}"><h4><span class="ico material-symbols-rounded">{ico}</span>{esc(t)}</h4>'
+    html = "".join(f'<div class="fl-mode{" on" if k == mode else ""}"><div class="t"><span class="ico material-symbols-rounded">{ico}</span>{esc(t)}</div>'
                    f'<p>{esc(d)}</p><ul>{"".join(f"<li>{esc(x)}</li>" for x in pts)}</ul></div>'
                    for k, (ico, t, d, pts) in cards.items())
     st.markdown(f'<div class="fl-modes">{html}</div>', unsafe_allow_html=True)
     return mode
+
+
+FMT_ICON = {"16:9": "crop_16_9", "9:16": "crop_9_16", "1:1": "crop_square"}
+
+
+def fmt_label(k: str) -> str:
+    """Libellé de format précédé d'un mini picto de cadre aux bonnes proportions."""
+    return f":material/{FMT_ICON[k]}: {k}" if k in FMT_ICON else k
 
 
 def video_brief_form(mode: str = "studio"):
@@ -4753,7 +4901,7 @@ def video_brief_form(mode: str = "studio"):
         cta = st.text_input("Appel à l'action", value="Essai gratuit 15 jours · flugia.com")
         section("Format et ambiance", icon="tune")
         f1, f2, f3 = st.columns([1.4, 1, 1], gap="medium")
-        fmt = f1.segmented_control("Format", list(vd.FORMATS), default="16:9", format_func=lambda k: k,
+        fmt = f1.segmented_control("Format", list(vd.FORMATS), default="16:9", format_func=fmt_label,
                                    help=" · ".join(f"{k} : {v}" for k, v in vd.FORMATS.items())) or "16:9"
         duree = f2.slider("Durée visée", 10, 90 if custom else 60, 30, step=5, format="%d s")
         ton = f3.selectbox("Ton", TONS_VIDEO)
@@ -4876,7 +5024,7 @@ def video_editor(v: dict):
     # ---- réglages globaux
     k = f"vid_{v['id']}"
     g1, g2, g3 = st.columns([1.3, 1.6, 1], gap="medium")
-    fmt = g1.segmented_control("Format", list(vd.FORMATS), default=sb.get("format", "16:9"), key=f"{k}_fmt") or sb.get("format", "16:9")
+    fmt = g1.segmented_control("Format", list(vd.FORMATS), default=sb.get("format", "16:9"), format_func=fmt_label, key=f"{k}_fmt") or sb.get("format", "16:9")
     music = g2.selectbox("Musique", list(vd.MUSIQUES), index=list(vd.MUSIQUES).index(sb.get("music", "none")),
                          format_func=lambda m: vd.MUSIQUES[m][0], key=f"{k}_music")
     vol = g3.slider("Volume", 0.0, 1.0, float(sb.get("musicVolume", 0.55)), 0.05, key=f"{k}_vol")
@@ -5282,10 +5430,9 @@ def page_video_library():
         if n1.button("Précédent", disabled=pg <= 1, icon=":material/chevron_left:", key="vlib_prev"):
             st.session_state["vlib_page"] = pg - 1
             st.rerun()
-        if n3.button("Suivant", disabled=pg >= pages, icon=":material/chevron_right:", key="vlib_next"):
+        if n3.button("Suivant", disabled=pg >= pages, icon=":material/chevron_right:", icon_position="right", key="vlib_next"):
             st.session_state["vlib_page"] = pg + 1
             st.rerun()
-    st.caption(f"Source : {data['source']} · galerie complète : {data['galerie']}")
 
 
 # ================================================================== PUBLICITÉ (méthode claude-ads, MIT)
@@ -5393,7 +5540,8 @@ def pub_launch(mode: str, key: str) -> None:
                 return bg_write(lambda db: P.apply_validated(db, key, client, log=j.log))
             if mode == "verifier":
                 return bg_write(lambda db: P.check_access(db, key, client, log=j.log))
-            return bg_write(lambda db: P.run_report(db, key, client, _anthropic_key(), log=j.log))
+            j.set_progress(0, "Connexion au compte")
+            return bg_write(lambda db: P.run_report(db, key, client, _anthropic_key(), log=j.log, progress=j.set_progress))
         start_job(f"pub_{mode}_{key}", f"{mod.LABEL} : " + PUB_MODE_LABEL[mode], job,
                   page=PG_PUB_SET if mode == "verifier" else PUB_PAGES[key], refresh=(load_pub,))
         return
@@ -5446,12 +5594,13 @@ def pub_budget_line(a: dict, cur: str) -> str:
     return ""
 
 
-def pub_action_card(key: str, a: dict, cur: str, demo: bool) -> None:
+def pub_action_card(key: str, a: dict, cur: str, demo: bool, show_platform: bool = False) -> None:
     P = _pubs()
     mod = P.platform(key)
     why = a.get("raison") or {}
     with st.container(border=True):
-        st.markdown(f"**{esc(mod.ACTIONS.get(a['type'], a['type']))}** · {esc(a.get('cible_nom') or a['cible_id'])} &nbsp; "
+        plat = f"{pub_chip(mod.LABEL, '#4361EE')} " if show_platform else ""
+        st.markdown(f"{plat}**{esc(mod.ACTIONS.get(a['type'], a['type']))}** · {esc(a.get('cible_nom') or a.get('cible_id') or '')} &nbsp; "
                     f"{pub_status_chip(a.get('statut', 'proposee'))}", unsafe_allow_html=True)
         if line := pub_budget_line(a, cur):
             st.caption(line)
@@ -5461,10 +5610,17 @@ def pub_action_card(key: str, a: dict, cur: str, demo: bool) -> None:
             with st.expander(f"Garde-fous : {sum(g['ok'] for g in gates)}/{len(gates)} vérifiés", icon=":material/verified_user:"):
                 for g in gates:
                     st.markdown(f"{'✅' if g['ok'] else '⚠️'} **{esc(g['nom'])}** · {esc(g['detail'])}")
-        if demo or a.get("statut") != "proposee":
+        if a.get("statut") != "proposee":
+            pub_action_followup(key, a)
             return
-        c1, c2 = st.columns(2)
-        with c1.popover("Valider", icon=":material/check_circle:", use_container_width=True):
+        c2, c1 = st.columns(2)  # Refuser à gauche, Appliquer à droite
+        if demo:
+            c1.button(f"Appliquer sur {mod.LABEL}", key=f"pub_demo_{key}_{a['id']}", icon=":material/check_circle:",
+                      type="primary", width="stretch", disabled=True,
+                      help="Exemple : lancez le premier rapport pour obtenir de vraies actions à appliquer.")
+            c2.button("Refuser", key=f"pub_demo_no_{key}_{a['id']}", icon=":material/close:", width="stretch", disabled=True)
+            return
+        with c1.popover(f"Appliquer sur {mod.LABEL}", icon=":material/check_circle:", type="primary", use_container_width=True):
             st.caption(f"L'action sera appliquée sur {mod.LABEL}, après une dernière vérification que rien n'a changé depuis la "
                        "proposition. Vous pourrez revenir en arrière depuis l'historique.")
             if st.button("Confirmer et appliquer", key=f"pub_ok_{a['id']}", type="primary", width="stretch"):
@@ -5474,6 +5630,39 @@ def pub_action_card(key: str, a: dict, cur: str, demo: bool) -> None:
         if c2.button("Refuser", key=f"pub_no_{a['id']}", icon=":material/close:", width="stretch"):
             pub_write(lambda db: P.decide(db, a["id"], False, viewer()))
             st.rerun()
+
+
+def pub_action_followup(key: str, a: dict) -> None:
+    """Ce qui se passe après « Appliquer » : en cours de modification, modifié (et relu sur la plateforme), ou échec."""
+    P = _pubs()
+    mod = P.platform(key)
+    res = a.get("resultat") or {}
+    s = a.get("statut")
+    if s == "validee":
+        st.caption(f"{mod.LABEL} applique la modification : comptez une à deux minutes.")
+    elif s == "appliquee":
+        st.caption(f"Modification faite sur {mod.LABEL}" + (" et vérifiée : la plateforme affiche bien le nouvel état." if res.get("verifie")
+                                                       else ".") + " Retour arrière possible depuis Historique et réglages.")
+    elif s == "erreur":
+        st.markdown(f"<span style='color:#C62F30;font-size:.85rem'>{esc(short(a.get('erreur') or 'Erreur inconnue.', 300))}</span>",
+                    unsafe_allow_html=True)
+        if st.button("Réessayer", key=f"pub_retry_{a['id']}", icon=":material/replay:"):
+            pub_write(lambda db: P.retry(db, a["id"]))
+            pub_launch("appliquer", key)
+            st.rerun()
+
+
+def pub_recent_decided(acts: list, hours: int = 24) -> list:
+    """Actions approuvées récemment (en cours, faites ou en échec), pour les laisser visibles après le clic."""
+    lim = pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=hours)
+    out = []
+    for x in acts:
+        if x["statut"] not in ("validee", "appliquee", "erreur"):
+            continue
+        t = pd.to_datetime(x.get("decide_le") or x.get("applique_le"), utc=True, errors="coerce")
+        if x["statut"] == "validee" or (t is not pd.NaT and t >= lim):
+            out.append(x)
+    return out
 
 
 def pub_pending(key: str, a: dict, acts: list, demo: bool) -> list:
@@ -5541,6 +5730,33 @@ def pub_health_html(sc: dict | None, compact: bool = False) -> str:
     return f"<div>{head}{''.join(bars)}</div>"
 
 
+PUB_GRAV_ORDER = {"critical": 0, "high": 1, "medium": 2, "informational": 3}
+
+
+def pub_check_card(c: dict) -> str:
+    """Carte d'un contrôle : gravité, titre, explication, catégorie (le statut est donné par le titre du groupe)."""
+    E = _peng()
+    grav = c.get("gravite")
+    sev = (f'<span class="sev {esc(grav)}">Gravité {esc(E.GRAVITE.get(grav, grav))}</span>') if grav else ""
+    cat = E.CATEGORIES.get(c.get("categorie"), c.get("categorie") or "") if c.get("categorie") else ""
+    return (f'<div class="fl-check"><div class="top">{sev}'
+            f'<span class="id">{esc(c.get("id", ""))}</span></div><div class="ttl">{esc(c.get("titre", ""))}</div>'
+            f'<p>{esc(pub_check_detail(c.get("detail", "")))}</p>' + (f'<div class="cat">{esc(cat)}</div>' if cat else "") + "</div>")
+
+
+def pub_check_detail(d: str) -> str:
+    """Retire le préfixe « Information manquante : » et la mention « Le contrôle n'est pas noté. », déjà portés par le groupe."""
+    d = re.sub(r"^\s*information manquante\s*:\s*", "", d or "", flags=re.I).replace(" Le contrôle n'est pas noté.", "")
+    return d[:1].upper() + d[1:]
+
+
+def pub_check_group(title: str, items: list, hint: str = "") -> str:
+    items = sorted(items, key=lambda c: PUB_GRAV_ORDER.get(c.get("gravite"), 9))
+    head = (f'<div class="fl-ckhead">{esc(title)} <span>{len(items)}</span></div>' if title else "") + \
+        (f'<div class="fl-ckhint">{esc(hint)}</div>' if hint else "")
+    return f'{head}<div class="fl-ckgrid">{"".join(pub_check_card(c) for c in items)}</div>'
+
+
 def pub_checks(a: dict, source: str):
     """Contrôles notés par le moteur claude-ads (à corriger, information manquante, conformes) et contrôles complémentaires."""
     allc = a.get("controles", [])
@@ -5555,16 +5771,12 @@ def pub_checks(a: dict, source: str):
         bad = [c for c in scored if c.get("statut") == "fail"]
         unk = [c for c in scored if c.get("statut") == "unknown"]
         ok = [c for c in scored if c.get("statut") in ("pass", "not_applicable")]
-        for c in bad + unk:
-            grav = c.get("gravite")
-            st.markdown(f'{pub_chip(c["id"], PUB_STATUT_COLOR.get(c.get("statut"), "#6B7280"))} **{esc(c["titre"])}** · '
-                        f'{esc(c["detail"])}  \n<span style="color:var(--muted);font-size:.78rem">'
-                        f'{esc(_peng().STATUT.get(c.get("statut"), ""))}'
-                        f'{(" · gravité " + esc(_peng().GRAVITE.get(grav, grav))) if grav else ""}'
-                        f'{(" · " + esc(_peng().CATEGORIES.get(c.get("categorie"), c.get("categorie") or ""))) if c.get("categorie") else ""}'
-                        "</span>", unsafe_allow_html=True)
+        if bad:
+            st.markdown(pub_check_group("À corriger", bad), unsafe_allow_html=True)
         if unk:
-            st.caption("« Information manquante » : déclarez ces points dans Historique et réglages, ou donnez l'accès qui manque.")
+            st.markdown(pub_check_group("Information manquante", unk,
+                                        "Déclarez ces points dans Historique et réglages, ou donnez l'accès qui manque."),
+                        unsafe_allow_html=True)
         if ok:
             with st.expander(f"{len(ok)} contrôle(s) conforme(s)", icon=":material/check_circle:"):
                 for c in ok:
@@ -5574,8 +5786,7 @@ def pub_checks(a: dict, source: str):
     if extra:
         st.markdown("**Contrôles complémentaires** <span style='color:var(--muted);font-size:.8rem'>(hors score)</span>",
                     unsafe_allow_html=True)
-        for c in extra:
-            st.markdown(f'{pub_chip(c["id"], "#B87700")} **{esc(c["titre"])}** · {esc(c["detail"])}', unsafe_allow_html=True)
+        st.markdown(pub_check_group("", extra), unsafe_allow_html=True)
     for w in a.get("avertissements") or []:
         st.caption(f"⚠️ Lecture partielle : {w}")
 
@@ -5590,16 +5801,16 @@ def pub_in_progress(key: str, acts: list, cur: str):
     if not (wait or fail or done):
         return
     section("Suivi des actions validées", "Chaque action est d'abord testée à blanc par la plateforme, puis appliquée, puis relue : "
-            "« vérifiée » veut dire que la plateforme affiche bien le nouvel état.", icon="published_with_changes")
+            "« vérifié » veut dire que la plateforme affiche bien le nouvel état.", icon="published_with_changes")
     for x in wait + fail + done:
         res = x.get("resultat") or {}
-        chip = (pub_chip("vérifiée sur la plateforme", "#0A7D1E") if x["statut"] == "appliquee" and res.get("verifie") else
+        chip = (pub_chip("Modifié · vérifié", "#0A7D1E") if x["statut"] == "appliquee" and res.get("verifie") else
                 pub_status_chip(x["statut"]))
         line = pub_budget_line(x, cur)
         st.markdown(f"**{esc(mod.ACTIONS.get(x['type'], x['type']))}** · {esc(x.get('cible_nom') or x['cible_id'])}"
                     f"{(' · ' + esc(line)) if line else ''} &nbsp; {chip}"
                     + (f"  \n<span style='color:#C62F30;font-size:.82rem'>{esc(short(x['erreur'], 300))}</span>" if x.get("erreur") else "")
-                    + ("  \n<span style='color:var(--muted);font-size:.82rem'>En attente d'application (une à deux minutes).</span>"
+                    + ("  \n<span style='color:var(--muted);font-size:.82rem'>Modification en cours (une à deux minutes).</span>"
                        if x["statut"] == "validee" else ""), unsafe_allow_html=True)
     if fail:
         if st.button("Réessayer les actions en échec", icon=":material/replay:", key=f"pub_retry_all_{key}"):
@@ -5741,7 +5952,7 @@ def pub_google_detail(mod, a: dict, syn: dict | None, cur: str):
     ng = [x for x in (a.get("ngrammes") or {}).get("top_wasted_ngrams") or [] if x.get("term_count", 0) >= 2]
     if ng:
         st.markdown("**Mots qui gaspillent sur plusieurs requêtes**")
-        st.dataframe(pd.DataFrame([{"Mot ou expression": x["ngram"], "Requêtes": x["term_count"], "Dépense": x["spend"],
+        fl_table(pd.DataFrame([{"Mot ou expression": x["ngram"], "Requêtes": x["term_count"], "Dépense": x["spend"],
                                     "Dont sans conversion": x["zero_conv_spend"], "Clics": x["clicks"], "Conversions": x["conversions"]}
                                    for x in ng[:15]]),
                      hide_index=True, width="stretch",
@@ -5798,7 +6009,7 @@ def pub_google_detail(mod, a: dict, syn: dict | None, cur: str):
             st.markdown(f"{pub_chip('fuite', '#C62F30')} {brand.num(bl.get('spend_share_pct') or 0, 0)} % de la dépense Performance Max "
                         f"part en Display, YouTube ou partenaires ({pub_money(bl.get('spend'), cur)}, "
                         f"{brand.num(bl.get('conversions') or 0, 0)} conversions).", unsafe_allow_html=True)
-        st.dataframe(pd.DataFrame([{"Canal": x.get("channel"), "Dépense": x.get("spend"), "Part (%)": x.get("spend_share_pct"),
+        fl_table(pd.DataFrame([{"Canal": x.get("channel"), "Dépense": x.get("spend"), "Part (%)": x.get("spend_share_pct"),
                                     "Conversions": x.get("conversions"), "Valeur": x.get("conversion_value")} for x in pm["channels"]]),
                      hide_index=True, width="stretch", column_config={"Dépense": st.column_config.NumberColumn(format="%.2f €")})
 
@@ -5963,12 +6174,11 @@ def page_pub_home():
     section("À décider ce matin", "Toutes les actions en attente, par plateforme.", icon="task_alt")
     any_ = False
     for k, (a, _s, acts, demo, _e) in use.items():
-        for p in pub_pending(k, a, acts, demo)[:6]:
+        if (j := busy_job(f"pub_appliquer_{k}")) is not None:
+            job_live(j.id, f"{P.platform(k).LABEL} : modification en cours")
+        for p in pub_pending(k, a, acts, demo)[:6] + ([] if demo else pub_recent_decided(acts)):
             any_ = True
-            mod = P.platform(k)
-            st.markdown(f"{pub_chip(mod.LABEL, '#4361EE')} **{esc(mod.ACTIONS.get(p['type'], p['type']))}** · "
-                        f"{esc(p.get('cible_nom') or '')}  \n<span style='color:var(--muted);font-size:.82rem'>"
-                        f"{esc(short((p.get('raison') or {}).get('raison') or '', 220))}</span>", unsafe_allow_html=True)
+            pub_action_card(k, p, a.get("devise", "EUR"), demo, show_platform=True)
     if not any_:
         empty("Rien à décider aujourd'hui.")
 
@@ -6234,11 +6444,18 @@ def atl_form(tool: str, data: dict) -> dict | None:
             elif kind == "image":
                 up = st.file_uploader(flabel, type=["png", "jpg", "jpeg", "webp"], key=fk)
                 vals[k] = up.getvalue() if up else None
-            elif kind == "table":
-                df = st.data_editor(pd.DataFrame(default), num_rows="dynamic", hide_index=True, width="stretch", key=fk,
-                                    column_config={"nom": "Nom", "url": "Page (https://…)"})
-                vals[k] = [{"nom": str(r.get("nom") or "").strip(), "url": str(r.get("url") or "").strip()}
-                           for r in df.to_dict("records") if str(r.get("nom") or "").strip()]
+            elif kind == "table":  # champs simples (le tableau éditable dessine sa sélection hors de la charte)
+                st.markdown(f'<div class="fl-filterlabel">{esc(flabel)}</div>', unsafe_allow_html=True)
+                rows = []
+                for i in range(5):
+                    c_n, c_u = st.columns([1, 2], gap="small")
+                    d = default[i] if i < len(default) else {}
+                    nom = c_n.text_input("Nom", d.get("nom", ""), key=f"{fk}_nom_{i}", placeholder=f"Concurrent {i + 1}",
+                                         label_visibility="visible" if i == 0 else "collapsed")
+                    url = c_u.text_input("Page (https://…)", d.get("url", ""), key=f"{fk}_url_{i}", placeholder="https://…",
+                                         label_visibility="visible" if i == 0 else "collapsed")
+                    rows.append({"nom": nom.strip(), "url": url.strip()})
+                vals[k] = [r for r in rows if r["nom"]]
         go = st.form_submit_button("Lancer", icon=":material/play_arrow:", type="primary")
     return vals if go else None
 
@@ -6446,7 +6663,7 @@ def atl_render(w: dict) -> None:
     if tab and tab.get("colonnes"):
         st.markdown(f"**{esc(tab.get('titre', ''))}**")
         n = len(tab["colonnes"])
-        st.dataframe(pd.DataFrame([(row + [""] * n)[:n] for row in tab.get("lignes") or []], columns=tab["colonnes"]),
+        fl_table(pd.DataFrame([(row + [""] * n)[:n] for row in tab.get("lignes") or []], columns=tab["colonnes"]),
                      hide_index=True, width="stretch")
     acts = r.get("actions") or []
     if acts:

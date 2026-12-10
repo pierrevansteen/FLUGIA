@@ -140,11 +140,23 @@ class MetaAds:
         return res
 
 
-def fetch(client: MetaAds, log: Callable[[str], None] = print) -> dict:
+FETCH_STEPS = 8  # nombre d'appels de step() dans fetch (pourcentage d'avancement)
+
+
+def fetch(client: MetaAds, log: Callable[[str], None] = print, step: Callable[[str], None] | None = None) -> dict:
+    step = step or (lambda _label: None)
+    step("Lecture du compte")
     info = client.account_info()
     log(f"Compte {info.get('name')} ({info.get('currency')}) : lecture des campagnes, ensembles et pubs")
-    raw = {"compte": info, "campagnes": client.campaigns(), "ensembles": client.adsets(), "pubs": client.ads(),
-           "stats_7j": client.insights("last_7d"), "stats_28j": client.insights("last_28d"), "avertissements": []}
+    raw = {"compte": info, "avertissements": []}
+    for k, label, call in (("campagnes", "Lecture des campagnes", client.campaigns),
+                           ("ensembles", "Lecture des ensembles de publicités", client.adsets),
+                           ("pubs", "Lecture des publicités", client.ads),
+                           ("stats_7j", "Statistiques des 7 derniers jours", lambda: client.insights("last_7d")),
+                           ("stats_28j", "Statistiques des 28 derniers jours", lambda: client.insights("last_28d"))):
+        step(label)
+        raw[k] = call()
+    step("Contrôle du pixel et de la mesure")
     # Mesure (contrôles M01, M02, M35) : une erreur ne bloque pas le rapport
     try:
         raw["pixels"] = client._all(f"{client.account}/adspixels", {"fields": "id,name,last_fired_time,is_unavailable"})
@@ -155,6 +167,7 @@ def fetch(client: MetaAds, log: Callable[[str], None] = print) -> dict:
                 raw["avertissements"].append(f"statistiques du pixel : {str(exc)[:160]}")
     except Exception as exc:  # noqa: BLE001
         raw["avertissements"].append(f"pixels : {str(exc)[:160]}")
+    step("Fenêtres d'attribution")
     try:
         raw["attribution_28j"] = client._all(f"{client.account}/insights", {
             "level": "account", "date_preset": "last_28d", "fields": "actions",
