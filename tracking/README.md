@@ -215,38 +215,45 @@ DATABASE_URL=... python -m flugia_tracking video-render
 DATABASE_URL=... ANTHROPIC_API_KEY=... python -m flugia_tracking video-agent --id <id> --phase storyboard
 ```
 
-## Pubs Meta (rapport du matin, méthode claude-ads)
+## Publicité (Meta, Google Ads : rapport du matin, méthode claude-ads)
 
-Page **Pubs Meta** du Pilotage : chaque matin vers 6h40, le compte publicitaire Meta est analysé pub par pub
-(7 jours comparés à 28 jours) avec la méthode de [claude-ads](https://github.com/AgriciDaniel/claude-ads) (MIT, voir
-`flugia_tracking/NOTICE-pubs-meta`) :
+Onglet **Publicité** du Pilotage : une **vue d'ensemble** (dépense, conversions et coût de toutes les plateformes, dépense
+par jour, décisions du matin), puis une page par plateforme (**Meta**, **Google Ads** ; TikTok et autres à ajouter sur le même
+modèle) et une page **Historique et réglages**. Chaque matin vers 6h40, chaque compte est analysé (7 jours comparés à
+28 jours) avec la méthode de [claude-ads](https://github.com/AgriciDaniel/claude-ads) (MIT, voir `flugia_tracking/NOTICE-publicite`).
 
-- **décision par pub** : à couper, à pousser, visuel fatigué, à surveiller, stable, volume insuffisant ;
-- **actions proposées** (mettre une pub en pause, monter le budget d'un ensemble de 15 %, plafond 20 %) : elles ne sont
-  proposées que si cinq garde-fous passent (délai de conversion, volume, hypothèse contraire, conditions limites,
-  retour arrière). **Rien n'est appliqué sans validation dans la page**, jamais de suppression, retour arrière en un clic ;
-- **contrôles du compte** : apprentissage limité, diversité des visuels, fréquence, démarrage à froid ;
-- **rapport rédigé par Claude** et **nouvelle série** de 3 à 5 pubs à tester.
+| | Meta | Google Ads |
+|---|---|---|
+| Décisions | par pub : à couper, à pousser, visuel fatigué, à surveiller… | par campagne et par mot-clé |
+| Actions proposées | mettre une pub en pause, budget d'un ensemble +15 % | budget d'une campagne +15 %, pause d'un mot-clé, mot-clé négatif exact |
+| Contrôles d'audit | M13, M25, M26, M37, démarrage à froid | G14, G16, G21, G37, G39, G42, G-KW1, démarrage à froid |
+| Rédigé par Claude | synthèse et nouvelle série de pubs | synthèse, tri des termes de recherche, nouvelles annonces (RSA) |
 
-Sans coût par conversion cible (réglage de la page « Historique et réglages »), aucune coupe ni hausse n'est proposée.
+Une action n'est proposée que si cinq garde-fous passent (délai de conversion, volume, hypothèse contraire, conditions
+limites, retour arrière) ; hausse de budget plafonnée à 20 %, jamais pendant l'apprentissage. **Rien n'est appliqué sans
+validation dans la page**, jamais de suppression d'un objet existant, retour arrière en un clic. Un mot-clé négatif n'est
+proposé que pour un terme de recherche sans conversion, jugé hors sujet par Claude, et qui n'est pas aussi un mot-clé positif.
+Avant d'écrire, l'état est relu : s'il a changé depuis la proposition, rien n'est modifié.
+Sans coût par conversion cible (fixé par plateforme dans « Historique et réglages »), aucune coupe ni hausse n'est proposée.
 
-Configuration :
+Configuration (workflow `publicite.yml`) :
 
 | Où | Quoi |
 |---|---|
-| Secrets GitHub | `META_ACCESS_TOKEN` (jeton utilisateur système avec `ads_read`, et `ads_management` pour appliquer les actions), `META_AD_ACCOUNT_ID`, `ANTHROPIC_API_KEY`, `DATABASE_URL` (déjà présents pour le tracking) |
-| Variable GitHub (facultatif) | `META_ADS_API_VERSION` (défaut `v26.0`) |
-| Secrets Streamlit | `GITHUB_DISPATCH_TOKEN` (déjà présent) : la validation lance aussitôt le workflow `pubs-meta.yml`. Si `META_ACCESS_TOKEN` et `META_AD_ACCOUNT_ID` sont aussi dans les secrets Streamlit, les actions s'appliquent directement depuis l'interface |
-| Supabase | migration `supabase/migrations/20261210_pubs_meta.sql` (tables `ui_pubs_rapports` et `ui_pubs_actions`) |
+| Meta (secrets GitHub) | `META_ACCESS_TOKEN` (`ads_read`, et `ads_management` pour appliquer), `META_AD_ACCOUNT_ID` ; variable facultative `META_ADS_API_VERSION` (défaut `v26.0`) |
+| Google Ads | les mêmes accès que le tracking : `GOOGLE_ADS_CUSTOMER_ID` et le compte de service (connexion sans clé) ou OAuth. Pour **appliquer** les actions, le compte de service doit avoir l'accès **Standard** (et non « Lecture seulement ») dans Google Ads, et le projet Google Cloud un niveau d'accès à l'API autre que « Test » |
+| Commun | `ANTHROPIC_API_KEY`, `DATABASE_URL` (déjà présents) ; `GITHUB_DISPATCH_TOKEN` dans les secrets Streamlit pour lancer l'application d'une action dès sa validation |
+| Supabase | migration `supabase/migrations/20261210_publicite.sql` (tables `ui_pubs_rapports` et `ui_pubs_actions`) |
 
-En ligne de commande :
+Une plateforme sans accès configuré est simplement ignorée. En ligne de commande :
 
 ```bash
-python -m flugia_tracking pubs-meta rapport      # analyse + rapport + propositions
-python -m flugia_tracking pubs-meta appliquer    # applique les actions validées dans l'interface
+python -m flugia_tracking pubs rapport --plateforme toutes   # analyse + rapport + propositions
+python -m flugia_tracking pubs appliquer --plateforme google  # applique les actions validées dans l'interface
 ```
 
-Avant d'écrire, l'état de la pub ou du budget est relu : s'il a changé depuis la proposition, rien n'est modifié.
+Ajouter une plateforme : un module `flugia_tracking/pubs_<nom>.py` sur le modèle de `pubs_meta.py` (voir l'en-tête de
+`pubs.py`), une entrée dans `pubs.PLATFORMS`, une page dans le menu « Publicité » et dans `PUB_PAGES`.
 
 ## Interface de pilotage (consultation à la demande)
 

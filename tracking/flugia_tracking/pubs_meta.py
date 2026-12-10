@@ -1,68 +1,29 @@
-"""Pubs Meta : rapport du matin, pubs à couper ou à pousser, nouvelle série de pubs.
+"""Publicité · Meta (Facebook, Instagram) : décision par pub, fatigue des visuels, pause et budget des ensembles.
 
 Méthode reprise de claude-ads (AgriciDaniel/claude-ads, licence MIT, © 2026 Daniel Agrici) :
   - détection de la fatigue des visuels, 7 jours comparés à 28 jours (fonction analyze_meta_creative_fatigue,
     mêmes seuils) et alerte de concentration des dépenses sur deux visuels ;
   - contrôles d'audit calculables depuis l'API (M13 phase d'apprentissage, M25/M26 diversité des visuels,
     M37 fréquence) et contrat « démarrage à froid » : sans historique de conversions, aucune décision sur le coût ;
-  - règles d'optimisation de la compétence ads-optimize : une proposition n'est faite que si cinq garde-fous passent
-    (délai de conversion, volume suffisant, hypothèse contraire, conditions limites, retour arrière exact) ;
-    jamais de suppression (pause uniquement), hausse de budget plafonnée à 20 %, pas de budget modifié
-    pendant l'apprentissage, jamais un multiple de coût fixe comme seule justification (7 j ET 28 j).
-
-Déroulé :
-  1. `python -m flugia_tracking pubs-meta rapport` (GitHub Actions, chaque matin) : lecture des pubs, ensembles
-     et statistiques par pub (API Marketing de Meta, jeton META_ACCESS_TOKEN), analyse, rapport rédigé par Claude,
-     propositions d'actions enregistrées (statut « proposee ») ;
-  2. l'équipe valide ou refuse chaque proposition dans l'interface (page « Pubs Meta ») ;
-  3. `python -m flugia_tracking pubs-meta appliquer` applique les actions validées, après avoir vérifié que l'état
-     du compte n'a pas changé depuis la proposition, et garde l'état d'avant pour pouvoir revenir en arrière.
+  - garde-fous de la compétence ads-optimize : jamais de suppression (pause uniquement), hausse de budget plafonnée,
+    pas de budget modifié pendant l'apprentissage, jamais un multiple de coût fixe comme seule justification (7 j ET 28 j).
+Socle commun (rapports, actions, validation, application) : pubs.py.
 """
 from __future__ import annotations
 
-import json
 import os
-import uuid
 from collections import defaultdict
-from datetime import datetime, timezone
 from typing import Callable
 
 import requests
 
+from .pubs import MAX_HAUSSE, f as _f, gate as _gate, money as _money, n1 as _n1, now, pct as _pct
+
+KEY, LABEL = "meta", "Meta"
 API_VERSION = os.environ.get("META_ADS_API_VERSION", "v26.0")
 TIMEOUT = 60
 
-SCHEMA = [
-    """CREATE TABLE IF NOT EXISTS ui_pubs_rapports (
-        id TEXT PRIMARY KEY,
-        cree_le TEXT NOT NULL,
-        source TEXT NOT NULL DEFAULT 'meta',
-        analyse TEXT,
-        synthese TEXT,
-        erreur TEXT
-    )""",
-    """CREATE TABLE IF NOT EXISTS ui_pubs_actions (
-        id TEXT PRIMARY KEY,
-        cree_le TEXT NOT NULL,
-        rapport_id TEXT,
-        type TEXT NOT NULL,
-        cible_id TEXT NOT NULL,
-        cible_nom TEXT,
-        avant TEXT,
-        apres TEXT,
-        raison TEXT,
-        statut TEXT NOT NULL DEFAULT 'proposee',
-        decide_par TEXT,
-        decide_le TEXT,
-        applique_le TEXT,
-        erreur TEXT,
-        annule_action TEXT
-    )""",
-]
-
 ACTIONS = {"pause_ad": "Mettre la pub en pause", "activate_ad": "Réactiver la pub", "set_budget": "Changer le budget quotidien"}
-STATUTS = {"proposee": "À valider", "validee": "Validée, en cours d'application", "appliquee": "Appliquée", "refusee": "Refusée",
-           "erreur": "Erreur", "annulee": "Annulée (retour arrière)"}
 DECISIONS = {
     "couper": ("À couper", "#C62F30"),
     "pousser": ("À pousser", "#0A7D1E"),
@@ -73,14 +34,13 @@ DECISIONS = {
 }
 # Paramètres réglables dans la page (table ui_parametres)
 DEFAULTS = {
-    "pubs.cpa_cible": "",             # coût par conversion cible, fixé par le dirigeant (vide = pas de décision sur le coût)
-    "pubs.evenement": "",             # action Meta comptée comme conversion (vide = détection automatique)
-    "pubs.hausse_pct": "15",          # hausse de budget proposée (plafond 20 %)
-    "pubs.min_depense": "50",         # dépense minimale sur 7 jours pour juger une pub (seuil claude-ads)
-    "pubs.min_impressions": "1000",   # impressions minimales sur 7 jours (seuil claude-ads)
-    "pubs.min_conversions": "10",     # conversions minimales sur 7 jours avant de pousser un ensemble
+    "pubs.meta.cpa_cible": "",             # coût par conversion cible, fixé par le dirigeant (vide = pas de décision sur le coût)
+    "pubs.meta.evenement": "",             # action Meta comptée comme conversion (vide = détection automatique)
+    "pubs.meta.hausse_pct": "15",          # hausse de budget proposée (plafond 20 %)
+    "pubs.meta.min_depense": "50",         # dépense minimale sur 7 jours pour juger une pub (seuil claude-ads)
+    "pubs.meta.min_impressions": "1000",   # impressions minimales sur 7 jours (seuil claude-ads)
+    "pubs.meta.min_conversions": "10",     # conversions minimales sur 7 jours avant de pousser un ensemble
 }
-MAX_HAUSSE = 20.0
 # Ordre de détection automatique de la conversion (prospects, inscriptions, puis achats)
 EVENTS = ["lead", "offsite_conversion.fb_pixel_lead", "onsite_conversion.lead_grouped", "complete_registration",
           "offsite_conversion.fb_pixel_complete_registration", "purchase", "offsite_conversion.fb_pixel_purchase"]
@@ -90,58 +50,16 @@ EVENT_LABELS = {"lead": "Prospects", "offsite_conversion.fb_pixel_lead": "Prospe
                 "offsite_conversion.fb_pixel_purchase": "Achats (pixel)"}
 
 
-def now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def init(db) -> None:
-    try:
-        for sql in SCHEMA:
-            db.execute(sql)
-        db.commit()
-    except Exception:  # noqa: BLE001  (utilisateur sans droit de création : la migration Supabase s'en charge)
-        db.conn.rollback()
-
-
-# ------------------------------------------------------------------ paramètres
-def settings(db) -> dict[str, str]:
-    out = dict(DEFAULTS)
-    try:
-        for r in db.query("SELECT cle, valeur FROM ui_parametres WHERE cle LIKE 'pubs.%'"):
-            if r["cle"] in out and r["valeur"] is not None:
-                out[r["cle"]] = str(r["valeur"])
-    except Exception:  # noqa: BLE001
-        db.conn.rollback()
-    return out
-
-
-def save_settings(db, values: dict[str, str]) -> None:
-    for k, v in values.items():
-        if k not in DEFAULTS:
-            continue
-        db.execute("DELETE FROM ui_parametres WHERE cle = ?", (k,))
-        if v not in (None, ""):
-            db.execute("INSERT INTO ui_parametres (cle, valeur, updated_at) VALUES (?, ?, ?)", (k, str(v), now()))
-    db.commit()
-
-
-def _f(v, default: float | None = None) -> float | None:
-    try:
-        return float(str(v).replace(",", ".")) if v not in (None, "") else default
-    except (TypeError, ValueError):
-        return default
-
 
 def thresholds(p: dict[str, str]) -> dict:
     return {
-        "cpa_cible": _f(p.get("pubs.cpa_cible")),
-        "evenement": (p.get("pubs.evenement") or "").strip() or None,
-        "hausse_pct": max(1.0, min(MAX_HAUSSE, _f(p.get("pubs.hausse_pct"), 15.0))),
-        "min_depense": _f(p.get("pubs.min_depense"), 50.0),
-        "min_impressions": _f(p.get("pubs.min_impressions"), 1000.0),
-        "min_conversions": _f(p.get("pubs.min_conversions"), 10.0),
+        "cpa_cible": _f(p.get("pubs.meta.cpa_cible")),
+        "evenement": (p.get("pubs.meta.evenement") or "").strip() or None,
+        "hausse_pct": max(1.0, min(MAX_HAUSSE, _f(p.get("pubs.meta.hausse_pct"), 15.0))),
+        "min_depense": _f(p.get("pubs.meta.min_depense"), 50.0),
+        "min_impressions": _f(p.get("pubs.meta.min_impressions"), 1000.0),
+        "min_conversions": _f(p.get("pubs.meta.min_conversions"), 10.0),
     }
-
 
 # ------------------------------------------------------------------ lecture du compte (API Marketing)
 class MetaAds:
@@ -229,11 +147,6 @@ def _window(row: dict | None, event: str | None) -> dict:
             "frequence": _f(row.get("frequency")), "ctr": (clicks / impr * 100) if impr else None,
             "conversions": conv, "cpa": (spend / conv) if conv else None, "evenement": ev}
 
-
-def _pct(a: float | None, b: float | None) -> float | None:
-    return None if a is None or b in (None, 0) else (a - b) / b * 100
-
-
 def creative_fatigue(rows: list[dict], min_spend_7d: float = 50, min_impressions_7d: float = 1000, ctr_decay_pct: float = 20,
                      cpa_spike_pct: float = 25, concentration_pct: float = 70) -> dict:
     """Portage de claude_ads_core.diagnostics.analyze_meta_creative_fatigue (claude-ads, MIT) : fatigue quand le volume
@@ -262,20 +175,6 @@ def creative_fatigue(rows: list[dict], min_spend_7d: float = 50, min_impressions
             "concentration": {"visuels": len(ent_spend), "part_top2_pct": share,
                               "alerte": bool(share is not None and share > concentration_pct and len(ent_spend) > 2),
                               "classement": [{"visuel_id": k, "pubs": ent_ads[k], "depense": v} for k, v in ranked]}}
-
-
-def _gate(nom: str, ok: bool, detail: str) -> dict:
-    return {"nom": nom, "ok": bool(ok), "detail": detail}
-
-
-def _n1(v: float | None) -> str:
-    return "—" if v is None else f"{v:.1f}".replace(".", ",")
-
-
-def _money(v: float | None, cur: str) -> str:
-    sym = {"EUR": "€", "USD": "$", "GBP": "£"}.get(cur, cur)
-    return "—" if v is None else f"{v:,.2f} {sym}".replace(",", " ").replace(".", ",")
-
 
 def analyze(raw: dict, p: dict[str, str]) -> dict:
     """Analyse complète : une ligne par pub, décisions, propositions d'actions (avec garde-fous) et contrôles du compte."""
@@ -423,7 +322,7 @@ def analyze(raw: dict, p: dict[str, str]) -> dict:
     checks = []
     if total7:
         share = limited / total7 * 100
-        checks.append({"id": "M13", "titre": "Phase d'apprentissage", "ok": share <= 30,
+        checks.append({"id": "M13", "titre": "Phase d'apprentissage", "ok": share < 40,  # seuil claude-ads : 40 %
                        "detail": f"{share:.0f} % des dépenses dans des ensembles à apprentissage limité (conversions insuffisantes)."})
     conc = fat["concentration"]
     if conc["part_top2_pct"] is not None:
@@ -450,9 +349,8 @@ def analyze(raw: dict, p: dict[str, str]) -> dict:
         tw["ctr"] = tw["clics"] / tw["impressions"] * 100 if tw["impressions"] else None
     return {"genere_le": now(), "compte": raw.get("compte") or {}, "devise": cur, "evenement": event,
             "evenement_libelle": EVENT_LABELS.get(event or "", event or "aucun"), "seuils": t, "demarrage_froid": cold,
-            "totaux": totals, "pubs": rows, "ensembles": sets_out, "propositions": proposals, "controles": checks,
+            "totaux": totals, "lignes": rows, "ensembles": sets_out, "propositions": proposals, "controles": checks,
             "concentration": conc}
-
 
 # ------------------------------------------------------------------ rapport du matin (Claude)
 REPORT_TOOL = {
@@ -490,193 +388,41 @@ SYSTEM = ("Tu es le media buyer de FLUGIA. Tu rédiges le rapport du matin des p
           "non prouvée.")
 
 
-def _compact(analysis: dict) -> dict:
+def compact(analysis: dict) -> dict:
     keep = ("id", "nom", "statut", "ensemble", "campagne", "objectif", "titre", "texte", "decision", "pourquoi")
     pubs = [{**{k: r.get(k) for k in keep}, "7j": {k: r["7j"][k] for k in ("depense", "impressions", "ctr", "frequence", "conversions", "cpa")},
              "28j": {k: r["28j"][k] for k in ("depense", "impressions", "ctr", "frequence", "conversions", "cpa")}}
-            for r in sorted(analysis["pubs"], key=lambda r: -r["28j"]["depense"])[:40]]
+            for r in sorted(analysis["lignes"], key=lambda r: -r["28j"]["depense"])[:40]]
     return {"compte": analysis["compte"].get("name"), "devise": analysis["devise"], "conversion": analysis["evenement_libelle"],
             "demarrage_froid": analysis["demarrage_froid"], "seuils": analysis["seuils"], "totaux": analysis["totaux"],
             "propositions": [{k: p[k] for k in ("type", "cible_nom", "raison")} for p in analysis["propositions"]],
             "controles": analysis["controles"], "pubs": pubs}
 
-
-def write_report(analysis: dict, api_key: str | None = None) -> dict:
-    from . import presse
-
-    prompt = (f"{presse.FLUGIA}\n\nAnalyse du compte publicitaire (JSON, montants en {analysis['devise']}) :\n"
-              + json.dumps(_compact(analysis), ensure_ascii=False, default=lambda x: round(x, 2) if isinstance(x, float) else str(x)))
-    return presse._tool_call(presse._client(api_key), SYSTEM, prompt, REPORT_TOOL, max_tokens=6000)
-
-
-# ------------------------------------------------------------------ base : rapports et actions
-def save_report(db, analysis: dict, synthese: dict | None, erreur: str | None = None) -> str:
-    rid = uuid.uuid4().hex[:12]
-    db.execute("INSERT INTO ui_pubs_rapports (id, cree_le, source, analyse, synthese, erreur) VALUES (?, ?, 'meta', ?, ?, ?)",
-               (rid, now(), json.dumps(analysis, ensure_ascii=False, default=str),
-                json.dumps(synthese, ensure_ascii=False) if synthese else None, erreur))
-    # Nouvelles propositions : les anciennes encore « à valider » sont remplacées par celles du jour
-    db.execute("UPDATE ui_pubs_actions SET statut = 'refusee', decide_par = 'remplacée par le rapport du jour', decide_le = ? "
-               "WHERE statut = 'proposee'", (now(),))
-    for p in analysis.get("propositions", []):
-        add_action(db, p, rid, commit=False)
-    db.commit()
-    return rid
-
-
-def add_action(db, p: dict, rapport_id: str | None = None, statut: str = "proposee", by: str | None = None, commit: bool = True,
-               annule: str | None = None) -> str:
-    aid = uuid.uuid4().hex[:12]
-    db.execute("INSERT INTO ui_pubs_actions (id, cree_le, rapport_id, type, cible_id, cible_nom, avant, apres, raison, statut, decide_par, "
-               "decide_le, annule_action) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-               (aid, now(), rapport_id, p["type"], p["cible_id"], p.get("cible_nom"), json.dumps(p.get("avant") or {}),
-                json.dumps(p.get("apres") or {}), json.dumps({"raison": p.get("raison"), "garde_fous": p.get("garde_fous", [])},
-                                                             ensure_ascii=False), statut, by, now() if by else None, annule))
-    if commit:
-        db.commit()
-    return aid
-
-
-def latest_report(db) -> dict | None:
-    rows = db.query("SELECT * FROM ui_pubs_rapports ORDER BY cree_le DESC LIMIT 1")
-    if not rows:
-        return None
-    r = dict(rows[0])
-    for k in ("analyse", "synthese"):
-        try:
-            r[k] = json.loads(r[k]) if r.get(k) else None
-        except ValueError:
-            r[k] = None
-    return r
-
-
-def actions(db, limit: int = 200) -> list[dict]:
-    out = []
-    for r in db.query("SELECT * FROM ui_pubs_actions ORDER BY cree_le DESC LIMIT ?", (limit,)):
-        r = dict(r)
-        for k in ("avant", "apres", "raison"):
-            try:
-                r[k] = json.loads(r[k]) if r.get(k) else {}
-            except ValueError:
-                r[k] = {}
-        out.append(r)
-    return out
-
-
-def decide(db, action_id: str, ok: bool, by: str | None) -> None:
-    db.execute("UPDATE ui_pubs_actions SET statut = ?, decide_par = ?, decide_le = ? WHERE id = ? AND statut = 'proposee'",
-               ("validee" if ok else "refusee", by, now(), action_id))
-    db.commit()
-
-
-def retry(db, action_id: str) -> None:
-    db.execute("UPDATE ui_pubs_actions SET statut = 'validee', erreur = NULL WHERE id = ? AND statut IN ('erreur', 'validee')",
-               (action_id,))
-    db.commit()
-
-
-def request_rollback(db, action: dict, by: str | None) -> str:
-    """Crée l'action inverse (état d'avant), déjà validée par la personne qui demande le retour arrière."""
-    inverse = {"pause_ad": "activate_ad", "activate_ad": "pause_ad", "set_budget": "set_budget"}[action["type"]]
-    return add_action(db, {"type": inverse, "cible_id": action["cible_id"], "cible_nom": action.get("cible_nom"),
-                           "avant": action["apres"], "apres": action["avant"],
-                           "raison": f"Retour arrière de l'action du {str(action['cree_le'])[:10]}."},
-                      action.get("rapport_id"), statut="validee", by=by, annule=action["id"])
-
-
-# ------------------------------------------------------------------ application des actions validées
-def _current(client: MetaAds, a: dict) -> dict:
-    if a["type"] in ("pause_ad", "activate_ad"):
-        return {"status": client.get(a["cible_id"], "status").get("status")}
-    return {"daily_budget": int(_f(client.get(a["cible_id"], "daily_budget").get("daily_budget"), 0))}
-
-
-def _check_bounds(a: dict) -> None:
-    if a["type"] == "set_budget":
-        before, after = a["avant"].get("daily_budget"), a["apres"].get("daily_budget")
-        if not before or not after or after <= 0:
-            raise RuntimeError("budget invalide")
-        if after > before * (1 + MAX_HAUSSE / 100) + 1 and not a.get("annule_action"):
-            raise RuntimeError(f"hausse supérieure à {MAX_HAUSSE:.0f} % refusée")
-
-
-def apply_validated(db, client: MetaAds, log: Callable[[str], None] = print) -> int:
-    """Applique les actions validées. Refuse si l'état du compte a changé depuis la proposition (pas d'écrasement)."""
-    done = 0
-    for a in [x for x in actions(db, 500) if x["statut"] == "validee"]:
-        try:
-            _check_bounds(a)
-            now_state = _current(client, a)
-            if now_state != a["avant"]:
-                raise RuntimeError(f"l'état a changé depuis la proposition ({now_state} au lieu de {a['avant']}) : rien n'a été modifié")
-            payload = {"status": a["apres"]["status"]} if "status" in a["apres"] else {"daily_budget": str(a["apres"]["daily_budget"])}
-            client.post(a["cible_id"], payload)
-            db.execute("UPDATE ui_pubs_actions SET statut = 'appliquee', applique_le = ?, erreur = NULL WHERE id = ?", (now(), a["id"]))
-            if a.get("annule_action"):
-                db.execute("UPDATE ui_pubs_actions SET statut = 'annulee' WHERE id = ?", (a["annule_action"],))
-            db.commit()
-            done += 1
-            log(f"Appliquée : {ACTIONS[a['type']]} · {a.get('cible_nom') or a['cible_id']}")
-        except Exception as e:  # noqa: BLE001  (une action en échec n'empêche pas les suivantes)
-            db.conn.rollback()
-            db.execute("UPDATE ui_pubs_actions SET statut = 'erreur', erreur = ? WHERE id = ?", (str(e)[:500], a["id"]))
-            db.commit()
-            log(f"Échec : {ACTIONS.get(a['type'], a['type'])} · {a.get('cible_nom') or a['cible_id']} : {e}")
-    return done
-
-
-# ------------------------------------------------------------------ lancement depuis l'interface (GitHub Actions)
-def dispatch(token: str | None, repo: str | None, ref: str | None, mode: str) -> bool:
-    if not (token and repo):
-        return False
-    r = requests.post(f"https://api.github.com/repos/{repo}/actions/workflows/pubs-meta.yml/dispatches",
-                      headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
-                      json={"ref": ref or "main", "inputs": {"mode": mode}}, timeout=30)
-    if r.status_code >= 300:
-        raise RuntimeError(f"Lancement sur GitHub impossible ({r.status_code}) : {r.text[:200]}")
-    return True
-
-
+# ------------------------------------------------------------------ actions sur le compte
 def client_from_env(get=os.environ.get) -> MetaAds | None:
     token, account = get("META_ACCESS_TOKEN"), get("META_AD_ACCOUNT_ID")
     return MetaAds(token, account, get("META_ADS_API_VERSION") or API_VERSION) if token and account else None
 
 
-def slack_text(analysis: dict, synthese: dict | None, url: str | None = None) -> str:
-    cur = analysis["devise"]
-    t7 = analysis["totaux"]["7j"]
-    counts = defaultdict(int)
-    for r in analysis["pubs"]:
-        counts[r["decision"]] += 1
-    lines = [f"Dépense 7 jours : {_money(t7['depense'], cur)} · {analysis['evenement_libelle']} : {t7['conversions']:.0f}"
-             + (f" · coût par conversion {_money(t7['cpa'], cur)}" if t7["cpa"] else "")]
-    if synthese and synthese.get("resume"):
-        lines.append(synthese["resume"])
-    tags = [f"{n} {DECISIONS[k][0].lower()}" for k, n in counts.items() if k in ("couper", "pousser", "renouveler") and n]
-    if tags:
-        lines.append("Pubs : " + ", ".join(tags))
-    if analysis["propositions"]:
-        lines.append(f"{len(analysis['propositions'])} action(s) à valider dans la page Pubs Meta" + (f" : {url}" if url else "."))
-    return "\n".join(lines)
+def current_state(client: MetaAds, a: dict) -> dict:
+    if a["type"] in ("pause_ad", "activate_ad"):
+        return {"status": client.get(a["cible_id"], "status").get("status")}
+    return {"daily_budget": int(_f(client.get(a["cible_id"], "daily_budget").get("daily_budget"), 0))}
 
 
-def run_report(db, client: MetaAds, api_key: str | None = None, log: Callable[[str], None] = print, ai: bool = True) -> tuple[str, dict, dict | None]:
-    init(db)
-    analysis = analyze(fetch(client, log), settings(db))
-    synthese, err = None, None
-    if ai:
-        try:
-            synthese = write_report(analysis, api_key)
-        except Exception as e:  # noqa: BLE001  (sans rapport rédigé, l'analyse et les propositions restent utiles)
-            err = f"Rapport rédigé indisponible : {type(e).__name__}: {str(e)[:200]}"
-            log(err)
-    rid = save_report(db, analysis, synthese, err)
-    log(f"Rapport {rid} : {len(analysis['pubs'])} pubs analysées, {len(analysis['propositions'])} proposition(s)")
-    return rid, analysis, synthese
+def apply(client: MetaAds, a: dict) -> dict | None:
+    payload = {"status": a["apres"]["status"]} if "status" in a["apres"] else {"daily_budget": str(a["apres"]["daily_budget"])}
+    client.post(a["cible_id"], payload)
+    return None
+
+
+def inverse(a: dict) -> dict:
+    kind = {"pause_ad": "activate_ad", "activate_ad": "pause_ad", "set_budget": "set_budget"}[a["type"]]
+    return {"type": kind, "cible_id": a["cible_id"], "cible_nom": a.get("cible_nom"), "avant": a["apres"], "apres": a["avant"]}
 
 
 # ------------------------------------------------------------------ données d'exemple (page sans jeton Meta)
-DEMO_SETTINGS = {"pubs.cpa_cible": "25"}
+DEMO_SETTINGS = {"pubs.meta.cpa_cible": "25"}
 
 
 def demo_raw() -> dict:

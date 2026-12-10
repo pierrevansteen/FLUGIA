@@ -1,0 +1,21 @@
+Publicité (pubs.py, pubs_meta.py, pubs_google.py)
+
+Ces modules reprennent et adaptent la méthode du projet claude-ads (https://github.com/AgriciDaniel/claude-ads,
+commit 660b533), © 2026 Daniel Agrici, sous licence MIT (texte complet : LICENSE-claude-ads).
+
+Éléments repris :
+- Meta : détection de la fatigue des visuels et alerte de concentration des dépenses
+  (plugins/paid-ads/claude_ads_core/diagnostics.py, analyze_meta_creative_fatigue : mêmes règles et seuils) ;
+  contrôles du catalogue d'audit Meta (skills/ads/references/meta-audit.md : M13 au seuil de 40 %, M25, M26, M37)
+  et contrat « démarrage à froid » ;
+- Google Ads : contrôles du catalogue d'audit Google (skills/ads/references/google-audit.md) et seuils de
+  claude_ads_core/diagnostics.py : G39 (perte d'impressions ≥ 20 %), G37 (cible lâche > 1,25 × ou serrée < 0,5 × le coût réel,
+  à partir de 15 conversions), G16 (dépense sans conversion ≥ 30 %, abstention sous 30 clics ou en démarrage à froid),
+  G-KW1 (> 30 % de mots-clés sans impression), G42, G14, G21 ;
+- garde-fous d'optimisation (skills/ads-optimize/SKILL.md) : délai de conversion, volume suffisant, hypothèse contraire,
+  conditions limites, retour arrière exact ; pause plutôt que suppression ; aucun mot-clé négatif sans rapport des termes
+  de recherche, preuve de non-pertinence et contrôle du sur-blocage ; hausse de budget plafonnée.
+
+Modifications : réécriture en Python sans dépendance pour l'API Marketing de Meta et l'API Google Ads (GAQL),
+décisions par pub, campagne et mot-clé, seuils réglables dans l'interface, rapports rédigés par Claude en français,
+actions validées dans l'interface avant application.
