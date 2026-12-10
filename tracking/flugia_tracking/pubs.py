@@ -34,7 +34,7 @@ SCHEMA = [
         id TEXT PRIMARY KEY,
         cree_le TEXT NOT NULL,
         source TEXT NOT NULL DEFAULT 'meta',
-        analyse TEXT,
+        donnees TEXT,
         synthese TEXT,
         erreur TEXT
     )""",
@@ -229,7 +229,7 @@ COMMON_RULES = ("Règles : n'invente aucun chiffre, reprends ceux de l'analyse f
 # ------------------------------------------------------------------ base : rapports et actions
 def save_report(db, key: str, analysis: dict, synthese: dict | None, erreur: str | None = None) -> str:
     rid = uuid.uuid4().hex[:12]
-    db.execute("INSERT INTO ui_pubs_rapports (id, cree_le, source, analyse, synthese, erreur) VALUES (?, ?, ?, ?, ?, ?)",
+    db.execute("INSERT INTO ui_pubs_rapports (id, cree_le, source, donnees, synthese, erreur) VALUES (?, ?, ?, ?, ?, ?)",
                (rid, now(), key, json.dumps(analysis, ensure_ascii=False, default=str),
                 json.dumps(synthese, ensure_ascii=False) if synthese else None, erreur))
     # Les propositions encore « à valider » de cette plateforme sont remplacées par celles du jour
@@ -269,6 +269,7 @@ def latest_report(db, key: str) -> dict | None:
     if not rows:
         return None
     r = dict(rows[0])
+    r["analyse"] = r.pop("donnees", None)  # colonne « donnees » : « analyse » est un mot réservé de PostgreSQL
     for k in ("analyse", "synthese"):
         try:
             r[k] = json.loads(r[k]) if r.get(k) else None

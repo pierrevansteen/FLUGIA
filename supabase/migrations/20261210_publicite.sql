@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS ui_pubs_rapports (
   id TEXT PRIMARY KEY,
   cree_le TEXT NOT NULL,
   source TEXT NOT NULL DEFAULT 'meta',   -- plateforme : meta, google…
-  analyse TEXT,      -- JSON : lignes (pubs, campagnes, mots-clés), décisions, contrôles d'audit, propositions
+  donnees TEXT,      -- (« analyse » est un mot réservé de PostgreSQL) JSON : lignes (pubs, campagnes, mots-clés), décisions, contrôles d'audit, propositions
   synthese TEXT,     -- JSON : rapport rédigé par Claude (résumé, points, nouvelle série)
   erreur TEXT
 );
