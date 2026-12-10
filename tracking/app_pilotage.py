@@ -920,6 +920,18 @@ st.markdown(
     .fl-geo p {{ margin: 0; color: var(--muted); font-size: .875rem; }}
 
     /* Tableaux, graphiques, expanders, messages */
+    .fl-ckgrid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin: 0 0 18px; }}
+    .fl-ckhead {{ font-size: .8rem; font-weight: 700; color: var(--ink-2); text-transform: uppercase; letter-spacing: .04em; margin: 2px 0 8px; }}
+    .fl-ckhead span {{ color: var(--muted); font-weight: 600; margin-left: 4px; }}
+    .fl-ckhint {{ font-size: .8rem; color: var(--muted); margin: -4px 0 10px; }}
+    .fl-check {{ background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }}
+    .fl-check .top {{ display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }}
+    .fl-check .sev {{ font-size: .72rem; font-weight: 600; color: var(--ink-2); background: var(--soft); padding: 3px 9px; border-radius: 999px; }}
+    .fl-check .sev.critical {{ color: #C62F30; background: #FDECEC; }}
+    .fl-check .id {{ margin-left: auto; font-size: .72rem; color: var(--muted); font-variant-numeric: tabular-nums; }}
+    .fl-check .ttl {{ font-weight: 700; font-size: .95rem; color: var(--ink); line-height: 1.3; }}
+    .fl-check p {{ margin: 0; font-size: .85rem; line-height: 1.45; color: var(--ink-2); }}
+    .fl-check .cat {{ margin-top: auto; padding-top: 4px; font-size: .75rem; color: var(--muted); }}
     .fl-table {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); overflow: auto; max-height: 560px; }}
     .fl-table table {{ width: 100%; border-collapse: separate; border-spacing: 0; font-size: .875rem; color: var(--ink); }}
     .fl-table th {{ position: sticky; top: 0; z-index: 1; background: var(--surface); text-align: left; font-size: .75rem; font-weight: 600;
@@ -5582,12 +5594,13 @@ def pub_budget_line(a: dict, cur: str) -> str:
     return ""
 
 
-def pub_action_card(key: str, a: dict, cur: str, demo: bool) -> None:
+def pub_action_card(key: str, a: dict, cur: str, demo: bool, show_platform: bool = False) -> None:
     P = _pubs()
     mod = P.platform(key)
     why = a.get("raison") or {}
     with st.container(border=True):
-        st.markdown(f"**{esc(mod.ACTIONS.get(a['type'], a['type']))}** · {esc(a.get('cible_nom') or a['cible_id'])} &nbsp; "
+        plat = f"{pub_chip(mod.LABEL, '#4361EE')} " if show_platform else ""
+        st.markdown(f"{plat}**{esc(mod.ACTIONS.get(a['type'], a['type']))}** · {esc(a.get('cible_nom') or a.get('cible_id') or '')} &nbsp; "
                     f"{pub_status_chip(a.get('statut', 'proposee'))}", unsafe_allow_html=True)
         if line := pub_budget_line(a, cur):
             st.caption(line)
@@ -5597,10 +5610,16 @@ def pub_action_card(key: str, a: dict, cur: str, demo: bool) -> None:
             with st.expander(f"Garde-fous : {sum(g['ok'] for g in gates)}/{len(gates)} vérifiés", icon=":material/verified_user:"):
                 for g in gates:
                     st.markdown(f"{'✅' if g['ok'] else '⚠️'} **{esc(g['nom'])}** · {esc(g['detail'])}")
-        if demo or a.get("statut") != "proposee":
+        if a.get("statut") != "proposee":
             return
         c1, c2 = st.columns(2)
-        with c1.popover("Valider", icon=":material/check_circle:", use_container_width=True):
+        if demo:
+            c1.button(f"Appliquer sur {mod.LABEL}", key=f"pub_demo_{key}_{a['id']}", icon=":material/check_circle:",
+                      type="primary", width="stretch", disabled=True,
+                      help="Exemple : lancez le premier rapport pour obtenir de vraies actions à appliquer.")
+            c2.button("Refuser", key=f"pub_demo_no_{key}_{a['id']}", icon=":material/close:", width="stretch", disabled=True)
+            return
+        with c1.popover(f"Appliquer sur {mod.LABEL}", icon=":material/check_circle:", type="primary", use_container_width=True):
             st.caption(f"L'action sera appliquée sur {mod.LABEL}, après une dernière vérification que rien n'a changé depuis la "
                        "proposition. Vous pourrez revenir en arrière depuis l'historique.")
             if st.button("Confirmer et appliquer", key=f"pub_ok_{a['id']}", type="primary", width="stretch"):
@@ -5677,6 +5696,33 @@ def pub_health_html(sc: dict | None, compact: bool = False) -> str:
     return f"<div>{head}{''.join(bars)}</div>"
 
 
+PUB_GRAV_ORDER = {"critical": 0, "high": 1, "medium": 2, "informational": 3}
+
+
+def pub_check_card(c: dict) -> str:
+    """Carte d'un contrôle : gravité, titre, explication, catégorie (le statut est donné par le titre du groupe)."""
+    E = _peng()
+    grav = c.get("gravite")
+    sev = (f'<span class="sev {esc(grav)}">Gravité {esc(E.GRAVITE.get(grav, grav))}</span>') if grav else ""
+    cat = E.CATEGORIES.get(c.get("categorie"), c.get("categorie") or "") if c.get("categorie") else ""
+    return (f'<div class="fl-check"><div class="top">{sev}'
+            f'<span class="id">{esc(c.get("id", ""))}</span></div><div class="ttl">{esc(c.get("titre", ""))}</div>'
+            f'<p>{esc(pub_check_detail(c.get("detail", "")))}</p>' + (f'<div class="cat">{esc(cat)}</div>' if cat else "") + "</div>")
+
+
+def pub_check_detail(d: str) -> str:
+    """Retire le préfixe « Information manquante : » et la mention « Le contrôle n'est pas noté. », déjà portés par le groupe."""
+    d = re.sub(r"^\s*information manquante\s*:\s*", "", d or "", flags=re.I).replace(" Le contrôle n'est pas noté.", "")
+    return d[:1].upper() + d[1:]
+
+
+def pub_check_group(title: str, items: list, hint: str = "") -> str:
+    items = sorted(items, key=lambda c: PUB_GRAV_ORDER.get(c.get("gravite"), 9))
+    head = (f'<div class="fl-ckhead">{esc(title)} <span>{len(items)}</span></div>' if title else "") + \
+        (f'<div class="fl-ckhint">{esc(hint)}</div>' if hint else "")
+    return f'{head}<div class="fl-ckgrid">{"".join(pub_check_card(c) for c in items)}</div>'
+
+
 def pub_checks(a: dict, source: str):
     """Contrôles notés par le moteur claude-ads (à corriger, information manquante, conformes) et contrôles complémentaires."""
     allc = a.get("controles", [])
@@ -5691,16 +5737,12 @@ def pub_checks(a: dict, source: str):
         bad = [c for c in scored if c.get("statut") == "fail"]
         unk = [c for c in scored if c.get("statut") == "unknown"]
         ok = [c for c in scored if c.get("statut") in ("pass", "not_applicable")]
-        for c in bad + unk:
-            grav = c.get("gravite")
-            st.markdown(f'{pub_chip(c["id"], PUB_STATUT_COLOR.get(c.get("statut"), "#6B7280"))} **{esc(c["titre"])}** · '
-                        f'{esc(c["detail"])}  \n<span style="color:var(--muted);font-size:.78rem">'
-                        f'{esc(_peng().STATUT.get(c.get("statut"), ""))}'
-                        f'{(" · gravité " + esc(_peng().GRAVITE.get(grav, grav))) if grav else ""}'
-                        f'{(" · " + esc(_peng().CATEGORIES.get(c.get("categorie"), c.get("categorie") or ""))) if c.get("categorie") else ""}'
-                        "</span>", unsafe_allow_html=True)
+        if bad:
+            st.markdown(pub_check_group("À corriger", bad), unsafe_allow_html=True)
         if unk:
-            st.caption("« Information manquante » : déclarez ces points dans Historique et réglages, ou donnez l'accès qui manque.")
+            st.markdown(pub_check_group("Information manquante", unk,
+                                        "Déclarez ces points dans Historique et réglages, ou donnez l'accès qui manque."),
+                        unsafe_allow_html=True)
         if ok:
             with st.expander(f"{len(ok)} contrôle(s) conforme(s)", icon=":material/check_circle:"):
                 for c in ok:
@@ -5710,8 +5752,7 @@ def pub_checks(a: dict, source: str):
     if extra:
         st.markdown("**Contrôles complémentaires** <span style='color:var(--muted);font-size:.8rem'>(hors score)</span>",
                     unsafe_allow_html=True)
-        for c in extra:
-            st.markdown(f'{pub_chip(c["id"], "#B87700")} **{esc(c["titre"])}** · {esc(c["detail"])}', unsafe_allow_html=True)
+        st.markdown(pub_check_group("", extra), unsafe_allow_html=True)
     for w in a.get("avertissements") or []:
         st.caption(f"⚠️ Lecture partielle : {w}")
 
@@ -6101,10 +6142,7 @@ def page_pub_home():
     for k, (a, _s, acts, demo, _e) in use.items():
         for p in pub_pending(k, a, acts, demo)[:6]:
             any_ = True
-            mod = P.platform(k)
-            st.markdown(f"{pub_chip(mod.LABEL, '#4361EE')} **{esc(mod.ACTIONS.get(p['type'], p['type']))}** · "
-                        f"{esc(p.get('cible_nom') or '')}  \n<span style='color:var(--muted);font-size:.82rem'>"
-                        f"{esc(short((p.get('raison') or {}).get('raison') or '', 220))}</span>", unsafe_allow_html=True)
+            pub_action_card(k, p, a.get("devise", "EUR"), demo, show_platform=True)
     if not any_:
         empty("Rien à décider aujourd'hui.")
 
