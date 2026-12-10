@@ -615,7 +615,8 @@ st.markdown(
     .fl-side-card .track i {{ display: block; height: 100%; border-radius: 999px; background: var(--grad); }}
     .fl-src-card {{ background: var(--surface); max-width: 420px; margin: 4px 0 8px; }}
     .fl-side-card small {{ display: block; margin-top: 6px; font-size: .75rem; color: var(--muted); }}
-    .fl-jobs-title {{ margin: 14px 4px 6px; font-size: .6875rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }}
+    .fl-jobs {{ padding: 14px 0 4px; }}
+    .fl-jobs-title {{ margin: 0 4px 8px; font-size: .6875rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }}
     .fl-job {{ display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; margin-bottom: 4px; border: 1px solid var(--line);
                border-radius: var(--r-sm); background: var(--soft); }}
     .fl-job b {{ display: block; font-size: .8125rem; font-weight: 600; line-height: 1.3; }}
@@ -1163,12 +1164,13 @@ def jobs_panel_body(live: bool):
              and jid not in dismissed and j.page and j.page != nav.url_path]
     if not running and not ready:
         return
-    st.markdown('<div class="fl-jobs-title">Tâches</div>', unsafe_allow_html=True)
-    for j in running:
-        st.markdown(f'<div class="fl-job"><span class="dot"></span><div><b>{esc(j.label)}</b>'
-                    + (f'<small>{j.pct} %{" · " + esc(j.step[:60]) if j.step else ""}</small></div></div>' if j.pct is not None else
-                       f'<small>{int(j.elapsed)} s{" · " + esc(j.last_line[:70]) if j.last_line else ""}</small></div></div>'),
-                    unsafe_allow_html=True)
+    # Titre et tâches en un seul bloc : l'espacement ne dépend plus des marges négatives des blocs Streamlit
+    cards = "".join(
+        f'<div class="fl-job"><span class="dot"></span><div><b>{esc(j.label)}</b>'
+        + (f'<small>{j.pct} %{" · " + esc(j.step[:60]) if j.step else ""}</small></div></div>' if j.pct is not None else
+           f'<small>{int(j.elapsed)} s{" · " + esc(j.last_line[:70]) if j.last_line else ""}</small></div></div>')
+        for j in running)
+    st.markdown(f'<div class="fl-jobs"><div class="fl-jobs-title">Tâches</div>{cards}</div>', unsafe_allow_html=True)
     for j in ready[:4]:
         pg = PAGES_BY_PATH.get(j.page)
         if pg is not None:
