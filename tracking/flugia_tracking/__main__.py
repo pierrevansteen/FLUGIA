@@ -211,6 +211,42 @@ def cmd_video_render(args):
         sys.exit(1)
 
 
+def cmd_pubs(args):
+    """Publicité : rapport du matin et propositions (« rapport »), ou application des actions validées (« appliquer »)."""
+    from . import pubs
+
+    keys = list(pubs.PLATFORMS) if args.plateforme == "toutes" else [args.plateforme]
+    db = DB()
+    try:
+        pubs.init(db)
+        for key in keys:
+            mod = pubs.platform(key)
+            client = mod.client_from_env()
+            if client is None:
+                print(f"{mod.LABEL} : accès non configuré, plateforme ignorée.")
+                continue
+            try:
+                if args.mode == "verifier":
+                    res = pubs.check_access(db, key, client)
+                    print(f"{mod.LABEL} : écriture " + {True: "autorisée", False: "REFUSÉE", None: "non testée"}[res.get("ecriture")])
+                    continue
+                if args.mode in ("appliquer", "les deux"):
+                    print(f"{mod.LABEL} : {pubs.apply_validated(db, key, client)} action(s) appliquée(s)")
+                if args.mode in ("rapport", "les deux"):
+                    _rid, analysis, synthese = pubs.run_report(db, key, client, ai=not args.no_ai,
+                                                               audit=True if args.audit else None)
+                    if not args.no_notify and (analysis["propositions"] or synthese):
+                        url = os.environ.get("DASHBOARD_URL")
+                        body = pubs.slack_text(key, analysis, synthese) + (f"\n{url.rstrip('/')}/publicite-{key}" if url else "")
+                        sent = notify.send(f"Publicité · {mod.LABEL} : rapport du matin", body)
+                        print("Rapport : " + (", ".join(sent) if sent else "affiché dans la console"))
+            except Exception as e:  # noqa: BLE001  (une plateforme en panne n'empêche pas l'autre)
+                db.conn.rollback()
+                print(f"{mod.LABEL} indisponible : {type(e).__name__}: {e}")
+    finally:
+        db.close()
+
+
 def cmd_dashboard(args):
     db = DB()
     snap = kpis.compute(db)
@@ -252,6 +288,13 @@ def main(argv=None):
     sp = sub.add_parser("video-render", help="rendre les vidéos en attente (Création vidéo)")
     sp.add_argument("--id", help="identifiant d'une vidéo précise")
     sp.set_defaults(func=cmd_video_render)
+    sp = sub.add_parser("pubs", help="Publicité (Meta, Google Ads) : rapport du matin (méthode claude-ads) ou actions validées")
+    sp.add_argument("mode", choices=["rapport", "appliquer", "les deux", "verifier"])
+    sp.add_argument("--plateforme", default="toutes", choices=["toutes", "meta", "google"])
+    sp.add_argument("--no-ai", action="store_true", help="ne pas faire rédiger le rapport par Claude")
+    sp.add_argument("--audit", action="store_true", help="forcer l'audit complet du compte (sinon une fois par semaine)")
+    sp.add_argument("--no-notify", action="store_true")
+    sp.set_defaults(func=cmd_pubs)
     sub.add_parser("test-notify").set_defaults(func=cmd_test_notify)
     sp = sub.add_parser("demo")
     sp.add_argument("--output")
