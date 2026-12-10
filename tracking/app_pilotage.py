@@ -477,6 +477,30 @@ def fl_table(data, column_config: dict | None = None, column_order=None, height:
                 "</table></div>", unsafe_allow_html=True)
 
 
+def fl_card(title: str = "", body: str = "", tags=(), kv=(), foot: str = "", ident: str = "", bullets=(), todo: str = "",
+            title_html: str = "") -> str:
+    """Carte de contenu lisible : pastilles, titre, texte, lignes « libellé : valeur », liste, « À faire », pied discret.
+    tags : (texte, couleur) ; couleur None = pastille neutre. kv : (libellé, valeur)."""
+    tg = "".join(f'<span class="tag" style="--c:{c}">{esc(t[:1].upper() + t[1:])}</span>' if c else
+                 f'<span class="tag n">{esc(t[:1].upper() + t[1:])}</span>' for t, c in tags if t)
+    top = (f'<div class="top">{tg}' + (f'<span class="id">{esc(ident)}</span>' if ident else "") + "</div>") if (tg or ident) else ""
+    ttl = f'<div class="ttl">{title_html or esc(title)}</div>' if (title or title_html) else ""
+    bod = f"<p>{esc(body)}</p>" if body else ""
+    lst = ("<ul>" + "".join(f"<li>{esc(b)}</li>" for b in bullets if b) + "</ul>") if bullets else ""
+    rows = [(k, v) for k, v in kv if v not in (None, "")]
+    dl = ("<dl>" + "".join(f"<dt>{esc(k)}</dt><dd>{esc(v)}</dd>" for k, v in rows) + "</dl>") if rows else ""
+    td = f'<div class="todo"><b>À faire</b>{esc(todo)}</div>' if todo else ""
+    ft = f'<div class="cat">{esc(foot)}</div>' if foot else ""
+    return f'<div class="fl-check fl-ic">{top}{ttl}{bod}{lst}{dl}{td}{ft}</div>'
+
+
+def fl_cards(cards, min_w: int = 300, title: str = "", hint: str = "") -> str:
+    """Grille de cartes (fl_card) avec un petit titre de groupe facultatif."""
+    head = (f'<div class="fl-ckhead">{esc(title)}</div>' if title else "") + (f'<div class="fl-ckhint">{esc(hint)}</div>' if hint else "")
+    return (f'{head}<div class="fl-ckgrid" style="grid-template-columns:repeat(auto-fill,minmax(min({min_w}px,100%),1fr))">'
+            + "".join(cards) + "</div>")
+
+
 def empty(msg: str):
     st.markdown(f'<div class="fl-empty">{esc(msg)}</div>', unsafe_allow_html=True)
 
@@ -933,6 +957,15 @@ st.markdown(
     .fl-check .id {{ margin-left: auto; font-size: .72rem; color: var(--muted); font-variant-numeric: tabular-nums; }}
     .fl-check .ttl {{ font-weight: 700; font-size: .95rem; color: var(--ink); line-height: 1.3; }}
     .fl-check p {{ margin: 0; font-size: .85rem; line-height: 1.45; color: var(--ink-2); }}
+    .fl-ic.plain {{ display: flex; flex-direction: column; gap: 6px; }}
+    .fl-ic .tag {{ font-size: .72rem; font-weight: 700; color: var(--c); background: color-mix(in srgb, var(--c) 10%, white); padding: 3px 9px; border-radius: 999px; }}
+    .fl-ic .tag.n {{ color: var(--ink-2); background: var(--soft); font-weight: 600; }}
+    .fl-ic ul {{ margin: 0; padding-left: 18px; font-size: .85rem; line-height: 1.5; color: var(--ink-2); }}
+    .fl-ic dl {{ display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 2px 0 0; font-size: .82rem; line-height: 1.4; }}
+    .fl-ic dt {{ color: var(--muted); }}
+    .fl-ic dd {{ margin: 0; color: var(--ink-2); }}
+    .fl-ic .todo {{ background: var(--softer); border-radius: 10px; padding: 8px 10px; font-size: .84rem; line-height: 1.45; color: var(--ink-2); }}
+    .fl-ic .todo b {{ display: block; font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; color: var(--cta); margin-bottom: 2px; }}
     .fl-check .cat {{ margin-top: auto; padding-top: 4px; font-size: .75rem; color: var(--muted); }}
     .fl-table {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); overflow: auto; max-height: 560px; }}
     .fl-table table {{ width: 100%; border-collapse: separate; border-spacing: 0; font-size: .875rem; color: var(--ink); }}
@@ -5580,10 +5613,12 @@ def pub_decision(mod, d: str) -> str:
     return pub_chip(lbl, color)
 
 
+PUB_STATUS_COLOR = {"proposee": "#B87700", "validee": "#008CFC", "appliquee": "#0A7D1E", "refusee": "#6B7280", "erreur": "#C62F30",
+                    "annulee": "#7A3FD1"}
+
+
 def pub_status_chip(s: str) -> str:
-    color = {"proposee": "#B87700", "validee": "#008CFC", "appliquee": "#0A7D1E", "refusee": "#6B7280", "erreur": "#C62F30",
-             "annulee": "#7A3FD1"}.get(s, "#6B7280")
-    return pub_chip(_pubs().STATUTS.get(s, s), color)
+    return pub_chip(_pubs().STATUTS.get(s, s), PUB_STATUS_COLOR.get(s, "#6B7280"))
 
 
 def pub_flash():
@@ -5698,12 +5733,15 @@ def pub_synthesis(syn: dict | None, err: str | None):
         return
     section("Synthèse", "Rédigée par Claude à partir des chiffres du compte.", icon="summarize")
     st.markdown(f'<div class="fl-focus">{esc(syn.get("resume", ""))}</div>', unsafe_allow_html=True)
-    for p in syn.get("points") or []:
-        color = {"haute": "#C62F30", "moyenne": "#B87700"}.get(p.get("priorite"), "#6B7280")
-        st.markdown(f'{pub_chip(p.get("priorite", ""), color)} **{esc(p.get("titre", ""))}** · {esc(p.get("detail", ""))}',
-                    unsafe_allow_html=True)
+    pts = syn.get("points") or []
+    if pts:
+        st.markdown(fl_cards([fl_card(p.get("titre", ""), p.get("detail", ""),
+                                      tags=[(f"Priorité {p.get('priorite', '')}".strip(), PRIO_COLOR.get(p.get("priorite")))])
+                              for p in sorted(pts, key=lambda p: PRIO_ORDER.get(p.get("priorite"), 9))]), unsafe_allow_html=True)
 
 
+PRIO_COLOR = {"haute": "#C62F30", "moyenne": "#B87700", "basse": None}
+PRIO_ORDER = {"haute": 0, "moyenne": 1, "basse": 2}
 PUB_GRAV_COLOR = {"critical": "#C62F30", "high": "#D9480F", "medium": "#B87700", "informational": "#6B7280"}
 PUB_STATUT_COLOR = {"fail": "#C62F30", "unknown": "#6B7280", "pass": "#0A7D1E", "not_applicable": "#9CA3AF"}
 
@@ -5807,16 +5845,16 @@ def pub_in_progress(key: str, acts: list, cur: str):
         return
     section("Suivi des actions validées", "Chaque action est d'abord testée à blanc par la plateforme, puis appliquée, puis relue : "
             "« vérifié » veut dire que la plateforme affiche bien le nouvel état.", icon="published_with_changes")
+    cards = []
     for x in wait + fail + done:
         res = x.get("resultat") or {}
-        chip = (pub_chip("Modifié · vérifié", "#0A7D1E") if x["statut"] == "appliquee" and res.get("verifie") else
-                pub_status_chip(x["statut"]))
-        line = pub_budget_line(x, cur)
-        st.markdown(f"**{esc(mod.ACTIONS.get(x['type'], x['type']))}** · {esc(x.get('cible_nom') or x['cible_id'])}"
-                    f"{(' · ' + esc(line)) if line else ''} &nbsp; {chip}"
-                    + (f"  \n<span style='color:#C62F30;font-size:.82rem'>{esc(short(x['erreur'], 300))}</span>" if x.get("erreur") else "")
-                    + ("  \n<span style='color:var(--muted);font-size:.82rem'>Modification en cours (une à deux minutes).</span>"
-                       if x["statut"] == "validee" else ""), unsafe_allow_html=True)
+        tag = (("Modifié · vérifié", "#0A7D1E") if x["statut"] == "appliquee" and res.get("verifie") else
+               (P.STATUTS.get(x["statut"], x["statut"]), PUB_STATUS_COLOR.get(x["statut"], "#6B7280")))
+        cards.append(fl_card(mod.ACTIONS.get(x["type"], x["type"]), tags=[tag],
+                             kv=[("Élément", x.get("cible_nom") or x["cible_id"]), ("Changement", pub_budget_line(x, cur))],
+                             body=(short(x["erreur"], 300) if x.get("erreur") else
+                                   "Modification en cours (une à deux minutes)." if x["statut"] == "validee" else "")))
+    st.markdown(fl_cards(cards), unsafe_allow_html=True)
     if fail:
         if st.button("Réessayer les actions en échec", icon=":material/replay:", key=f"pub_retry_all_{key}"):
             for x in fail:
@@ -5967,20 +6005,21 @@ def pub_google_detail(mod, a: dict, syn: dict | None, cur: str):
     st.markdown("**Exclusions proposées**")
     if not cands:
         empty("Aucun mot ni terme coûteux sans conversion (ou volume encore trop faible pour juger).")
+    cards = []
     for c in cands[:25]:
-        verdict = ("" if c.get("pertinent") is None else
-                   pub_chip("Pertinent : gardé", "#0A7D1E") if c["pertinent"] else pub_chip("Hors sujet : exclusion proposée", "#B87700"))
-        kind = (pub_chip(f"mot sur {c.get('requetes', 0)} requêtes · expression", "#7A3FD1") if c.get("type_cand") == "ngramme"
-                else pub_chip("terme exact", "#4361EE"))
+        verdict = (None if c.get("pertinent") is None else
+                   ("Pertinent : gardé", "#0A7D1E") if c["pertinent"] else ("Hors sujet : exclusion proposée", "#B87700"))
+        kind = ((f"Mot présent dans {c.get('requetes', 0)} requêtes", "#7A3FD1") if c.get("type_cand") == "ngramme"
+                else ("Terme exact", "#4361EE"))
         where = c.get("campagne") or ""
         if c.get("groupe"):
             where += f" › {c['groupe']}"
-        st.markdown(f"**« {esc(c['terme'])} »** {kind} · {pub_money(c['depense'], cur)}, {brand.num(c['clics'], 0)} clics · "
-                    f"<span style='color:var(--muted)'>{esc(where)}</span> {verdict}"
-                    + (f"  \n<span style='color:var(--muted);font-size:.8rem'>Exemples : {esc(', '.join(c['exemples'][:4]))}</span>"
-                       if c.get("exemples") else "")
-                    + (f"  \n<span style='color:var(--muted);font-size:.8rem'>{esc(c.get('raison_tri') or '')}</span>"
-                       if c.get("raison_tri") else ""), unsafe_allow_html=True)
+        cards.append(fl_card(f"« {c['terme']} »", tags=[t for t in (verdict, kind) if t],
+                             kv=[("Dépense", pub_money(c["depense"], cur)), ("Clics", brand.num(c["clics"], 0)), ("Où", where),
+                                 ("Exemples", ", ".join((c.get("exemples") or [])[:4]))],
+                             body=c.get("raison_tri") or ""))
+    if cards:
+        st.markdown(fl_cards(cards), unsafe_allow_html=True)
     if tm.get("ecartes"):
         with st.expander(f"{len(tm['ecartes'])} exclusion(s) écartée(s) par le garde-fou", icon=":material/shield:"):
             for x in tm["ecartes"]:
@@ -5993,15 +6032,20 @@ def pub_google_detail(mod, a: dict, syn: dict | None, cur: str):
         empty(f"Vérification impossible : {ab.get('abstain_reason') or 'données incomplètes'}.")
     elif not ab.get("conflicts"):
         empty(f"Aucun conflit : {ab.get('negative_count', 0)} négatif(s) vérifié(s) contre {ab.get('positive_count', 0)} mot(s)-clé(s).")
+    cards = []
     for c in ab.get("conflicts") or []:
         lvl = {"ad_group": "groupe d'annonces", "campaign": "campagne", "shared_list": "liste partagée"}.get(c.get("scope"), c.get("scope"))
-        st.markdown(f"{pub_chip('bloque', '#C62F30')} Le négatif **« {esc(c['negative_keyword'])} »** "
-                    f"({esc(c.get('negative_match_type') or '')}, {esc(lvl)}) bloque le mot-clé **« {esc(c['positive_keyword'])} »** "
-                    f"<span style='color:var(--muted)'>· {esc(c.get('campaign_name') or '')}"
-                    f"{(' › ' + esc(c['ad_group_name'])) if c.get('ad_group_name') else ''}</span>"
-                    + ("  \n<span style='color:var(--muted);font-size:.8rem'>Liste partagée : à corriger à la main dans Google Ads "
-                       "(elle sert aussi à d'autres campagnes).</span>" if c.get("scope") == "shared_list" else ""),
-                    unsafe_allow_html=True)
+        where = (c.get("campaign_name") or "") + (f" › {c['ad_group_name']}" if c.get("ad_group_name") else "")
+        mt = {"phrase": "expression", "exact": "exact", "broad": "large"}.get(str(c.get("negative_match_type") or "").lower(),
+                                                                                c.get("negative_match_type") or "—")
+        cards.append(fl_card(title_html=f"« {esc(c['negative_keyword'])} » bloque « {esc(c['positive_keyword'])} »",
+                             tags=[("Bloque un mot-clé actif", "#C62F30")],
+                             kv=[("Négatif", f"{c['negative_keyword']} (correspondance {mt})"), ("Niveau", lvl),
+                                 ("Mot-clé bloqué", c["positive_keyword"]), ("Où", where)],
+                             todo=("À corriger à la main dans Google Ads : cette liste partagée sert aussi à d'autres campagnes."
+                                   if c.get("scope") == "shared_list" else "")))
+    if cards:
+        st.markdown(fl_cards(cards), unsafe_allow_html=True)
 
     pm = a.get("pmax")
     section("Performance Max", "Répartition de la dépense par canal : Display, YouTube et partenaires sans résultat sont signalés.",
@@ -6102,11 +6146,12 @@ def pub_full_audit(key: str, a: dict):
             sel = sorted([r for r in rows if r.get("statut") == k], key=lambda r: (order.get(r.get("gravite"), 9), r.get("categorie", "")))
             if not sel:
                 empty("Rien dans cette catégorie.")
-            for r in sel:
-                st.markdown(f'{pub_chip(r.get("id", ""), labels[k][1])} **{esc(r.get("titre", ""))}** '
-                            f'<span style="color:var(--muted);font-size:.78rem">· {esc(r.get("categorie", ""))} · gravité '
-                            f'{esc(r.get("gravite", ""))}</span>  \n{esc(r.get("constat", ""))}'
-                            + (f"  \n<span style='font-size:.85rem'>→ {esc(r['action'])}</span>" if r.get("action") else ""),
+            if sel:
+                st.markdown(fl_cards([fl_card(r.get("titre", ""), r.get("constat", ""), ident=r.get("id", ""),
+                                              tags=[(f"Gravité {_peng().GRAVITE.get(r.get('gravite'), r.get('gravite') or '')}",
+                                                     PUB_GRAV_COLOR.get(r.get("gravite")) if r.get("gravite") in ("critical", "high") else None)]
+                                              if r.get("gravite") else [],
+                                              todo=r.get("action") or "", foot=r.get("categorie", "")) for r in sel]),
                             unsafe_allow_html=True)
 
 
@@ -6563,18 +6608,17 @@ def atl_render(w: dict) -> None:
     if r.get("resume"):
         st.markdown(f'<div class="fl-focus">{esc(r["resume"])}</div>', unsafe_allow_html=True)
     if tool == "marque":
-        c1, c2 = st.columns(2)
-        c1.markdown(f"**{esc(r.get('nom', ''))}** · {esc(r.get('offre', ''))}  \n**Promesse** : {esc(r.get('promesse', ''))}  \n"
-                    f"**Publics** : {esc(', '.join(r.get('publics') or []))}  \n**Ton** : {esc(', '.join(r.get('ton') or []))}")
-        c1.caption("Style visuel : " + (r.get("style_visuel") or ""))
-        if r.get("couleurs"):
-            c2.markdown(" ".join(f"<span style='display:inline-block;width:26px;height:26px;border-radius:6px;background:{esc(x)};"
-                                 f"border:1px solid var(--line)' title='{esc(x)}'></span>" for x in r["couleurs"][:8]),
-                        unsafe_allow_html=True)
-        for lbl, k in (("Preuves", "preuves"), ("Mots à utiliser", "mots_a_utiliser"), ("Mots à éviter", "mots_a_eviter"),
-                       ("Mentions obligatoires", "mentions_obligatoires"), ("À confirmer", "a_confirmer")):
-            if r.get(k):
-                c2.markdown(f"**{lbl}** : " + esc(" · ".join(r[k])))
+        sw = "".join(f"<span style='display:inline-block;width:26px;height:26px;border-radius:6px;background:{esc(x)};"
+                     f"border:1px solid var(--line);margin-right:6px' title='{esc(x)}'></span>" for x in (r.get("couleurs") or [])[:8])
+        cards = [fl_card(r.get("nom", ""), r.get("offre", ""),
+                         kv=[("Promesse", r.get("promesse")), ("Publics", ", ".join(r.get("publics") or [])),
+                             ("Ton", ", ".join(r.get("ton") or [])), ("Style visuel", r.get("style_visuel"))])]
+        cards += [fl_card(lbl, bullets=r[k]) for lbl, k in (("Preuves", "preuves"), ("Mots à utiliser", "mots_a_utiliser"),
+                                                             ("Mots à éviter", "mots_a_eviter"), ("Mentions obligatoires", "mentions_obligatoires"),
+                                                             ("À confirmer", "a_confirmer")) if r.get(k)]
+        if sw:
+            cards.append(f'<div class="fl-check fl-ic"><div class="ttl">Couleurs</div><div>{sw}</div></div>')
+        st.markdown(fl_cards(cards, min_w=300), unsafe_allow_html=True)
         return
     if tool == "redaction":
         for d in r.get("depassements") or []:
@@ -6582,7 +6626,9 @@ def atl_render(w: dict) -> None:
         for c in r.get("concepts") or []:
             with st.container(border=True):
                 st.markdown(f"{pub_chip(c.get('nom', ''), '#7A3FD1')} **{esc(c.get('accroche', ''))}**", unsafe_allow_html=True)
-                st.caption(f"Idée : {c.get('idee', '')} · Promesse : {c.get('promesse', '')} · Preuve : {c.get('preuve') or '—'}")
+                st.markdown(fl_card(kv=[("Idée", c.get("idee")), ("Promesse", c.get("promesse")), ("Preuve", c.get("preuve") or "—"),
+                                        ("Test", c.get("hypothese_test"))]).replace("fl-check fl-ic", "fl-ic plain"),
+                            unsafe_allow_html=True)
                 g, m, li = c.get("google") or {}, c.get("meta") or {}, c.get("linkedin") or {}
                 cols = st.columns(3)
                 if g:
@@ -6596,9 +6642,8 @@ def atl_render(w: dict) -> None:
                                      f"{esc(m.get('description', ''))}  \nBouton : {esc(m.get('appel_action', ''))}")
                 if li:
                     cols[2].markdown(f"**LinkedIn**  \n{esc(li.get('texte', ''))}  \n**{esc(li.get('titre', ''))}**")
-                st.caption(f"Test : {c.get('hypothese_test', '')}")
         if r.get("affirmations_a_valider"):
-            st.markdown("**Affirmations à valider avant diffusion** : " + esc(" · ".join(r["affirmations_a_valider"])))
+            st.markdown(fl_card("Affirmations à valider avant diffusion", bullets=r["affirmations_a_valider"]), unsafe_allow_html=True)
         return
     if tool in ("images", "photoshoot"):
         if r.get("statut") == "a_configurer":
@@ -6661,9 +6706,10 @@ def atl_render(w: dict) -> None:
     if tool == "concurrents" and r.get("bibliotheques"):
         for nom, links in r["bibliotheques"].items():
             st.markdown(f"**{esc(nom)}** · " + " · ".join(f"[{esc(k)}]({v})" for k, v in links.items()))
-    for s_ in r.get("sections") or []:
-        st.markdown(f"**{esc(s_.get('titre', ''))}**")
-        st.markdown("\n".join(f"- {esc(p_)}" for p_ in s_.get("points") or []))
+    secs = r.get("sections") or []
+    if secs:
+        st.markdown(fl_cards([fl_card(s_.get("titre", ""), bullets=s_.get("points") or []) for s_ in secs], min_w=340),
+                    unsafe_allow_html=True)
     tab = r.get("tableau")
     if tab and tab.get("colonnes"):
         st.markdown(f"**{esc(tab.get('titre', ''))}**")
@@ -6672,20 +6718,17 @@ def atl_render(w: dict) -> None:
                      hide_index=True, width="stretch")
     acts = r.get("actions") or []
     if acts:
-        st.markdown("**Actions**")
-        for x in acts:
-            color = {"haute": "#C62F30", "moyenne": "#B87700"}.get(x.get("priorite"), "#6B7280")
-            ev = A.PREUVE.get(x.get("preuve"), "")
-            extra = " · ".join(filter(None, [x.get("responsable"), x.get("echeance"),
-                                             f"succès : {x['mesure_succes']}" if x.get("mesure_succes") else "",
-                                             f"sortie : {x['retour_arriere']}" if x.get("retour_arriere") else ""]))
-            st.markdown(f"{pub_chip(x.get('priorite', ''), color)} {esc(x.get('action', ''))}"
-                        + (f" {pub_chip(ev, '#4361EE')}" if ev else "")
-                        + (f"  \n<span style='color:var(--muted);font-size:.8rem'>{esc(extra)}</span>" if extra else ""),
-                        unsafe_allow_html=True)
-    for lbl, k in (("Hypothèses à confirmer", "hypotheses_a_confirmer"), ("Données manquantes", "donnees_manquantes")):
-        if r.get(k):
-            st.caption(f"{lbl} : " + " · ".join(r[k]))
+        st.markdown(fl_cards([fl_card(x.get("action", ""),
+                                      tags=[(f"Priorité {x.get('priorite', '')}".strip(), PRIO_COLOR.get(x.get("priorite"))),
+                                            (A.PREUVE.get(x.get("preuve"), ""), None)],
+                                      kv=[("Qui", x.get("responsable")), ("Quand", x.get("echeance")),
+                                          ("Réussi si", x.get("mesure_succes")), ("Sinon", x.get("retour_arriere"))])
+                              for x in sorted(acts, key=lambda x: PRIO_ORDER.get(x.get("priorite"), 9))], min_w=340, title="Actions"),
+                    unsafe_allow_html=True)
+    extra = [fl_card(lbl, bullets=r[k]) for lbl, k in (("Hypothèses à confirmer", "hypotheses_a_confirmer"),
+                                                        ("Données manquantes", "donnees_manquantes")) if r.get(k)]
+    if extra:
+        st.markdown(fl_cards(extra, min_w=340), unsafe_allow_html=True)
 
 
 def page_pub_atelier(group: str):
