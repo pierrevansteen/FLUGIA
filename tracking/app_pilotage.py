@@ -362,7 +362,7 @@ def section(title: str, caption: str | None = None, numbered: bool = True, icon:
     if SEC["flat"]:  # première section d'un onglet : pas de filet juste sous les onglets
         cls += " first"
         SEC["flat"] = False
-    ico = f'<span class="ico material-symbols-rounded">{icon or section_icon(title)}</span>'
+    ico = ""  # comme l'app Appels : titre de section simple, sans pictogramme
     if numbered:
         SEC["n"] += 1  # compteur conservé (non affiché)
     st.markdown(f'<div class="{cls}" style="--c:{SEC["color"]}">{ico}<div><h3>{num}{esc(title)}</h3>' + (f"<p>{esc(caption)}</p>" if caption else "")
@@ -378,22 +378,22 @@ def page_header(stage: str, title: str, question: str, sup: str | None = None, c
     cta = (page, libellé, icône) remplace le bouton « alertes à traiter » en haut à droite."""
     color = STAGE_COLORS.get(stage, C["cta"])
     SEC.update(n=0, color=color)
-    left, right = HEAD.columns([5, 1.6], vertical_alignment="center", gap="medium")
-    left.markdown(f'<div class="fl-head"><div><div class="sup"><span class="fl-chip" style="--c:{color}">{esc(stage)}</span>'
-                  f'{esc(sup if sup is not None else fmt_period(start, end))}</div><h1>{esc(title)}</h1><p>{esc(question)}</p></div></div>',
-                  unsafe_allow_html=True)
+    left, right = (HEAD, None) if cta == "none" else HEAD.columns([5, 1.6], vertical_alignment="center", gap="medium")
+    when = sup if sup is not None else fmt_period(start, end)
+    left.markdown(f'<div class="fl-head"><div><div class="sup">{esc(question)}' + (f' · {esc(when)}' if when else "")
+                  + f'</div><h1>{esc(title)}</h1></div></div>', unsafe_allow_html=True)
     if cta == "none":  # pas de bouton en haut à droite (pages Relations presse : barre d'étapes à la place)
         return
     with right.container(key="fl_cta"):  # bouton phare en haut à droite : alertes à traiter -> Vue d'ensemble
         if cta:
-            st.page_link(cta[0], label=cta[1], icon=cta[2], width="stretch")
+            st.page_link(cta[0], label=cta[1], icon=cta[2])
             return
         try:
             n = len(active_alerts()[0])
             lbl = f"{n} alerte{'s' if n > 1 else ''} à traiter" if n else "Aucune alerte à traiter"
         except Exception:  # noqa: BLE001
             lbl = "Alertes"
-        st.page_link(PG_HOME, label=lbl, icon=":material/notifications_active:", width="stretch")
+        st.page_link(PG_HOME, label=lbl, icon=":material/notifications:")
 
 
 # ------------------------------------------------------------------ apparence (même système visuel que l'app Appels FLUGIA)
@@ -425,7 +425,7 @@ st.markdown(
     [data-testid="stIconMaterial"], .material-symbols-rounded {{ font-family: "Material Symbols Rounded" !important; }}
     .stApp {{ color: var(--ink); background: var(--softer); font-size: .9375rem; }}
     .stApp p, .stApp li {{ line-height: 1.5; }}
-    .block-container {{ padding: 2.5rem 3rem 4rem; max-width: 1320px; }}
+    .block-container {{ padding: 2rem 2.5rem 4rem; max-width: 1232px; }}
     .stApp [data-testid="stVerticalBlock"] {{ gap: 16px; }}
     /* Streamlit place une marge négative (-16 px) sous chaque bloc de texte : elle annule l'espacement entre les blocs
        et colle les titres de section, légendes et cadres à ce qui suit. On la neutralise partout. */
@@ -447,9 +447,10 @@ st.markdown(
     [data-testid="stSidebarContent"] {{ padding: 0 !important; }}
     img[data-testid="stSidebarLogo"] {{ height: 24px !important; width: auto !important; max-width: 140px; }}
     [data-testid="stSidebarHeader"] {{ position: relative; }}
-    [data-testid="stSidebarHeader"] > div:first-child::after {{ content: "Pilotage"; position: absolute; left: 146px; top: 50%; transform: translateY(-30%);
-        display: inline-flex; align-items: center;
-        border-radius: 999px; padding: 3px 10px; font-size: .75rem; font-weight: 600; color: var(--cta); background: var(--soft); }}
+    [data-testid="stSidebarHeader"] :is(a, div, button):has(> img[data-testid="stSidebarLogo"]) {{
+        display: inline-flex !important; align-items: center; gap: 8px; text-decoration: none; }}
+    [data-testid="stSidebarHeader"] :is(a, div, button):has(> img[data-testid="stSidebarLogo"])::after {{ content: "Pilotage"; display: inline-flex; align-items: center;
+        border-radius: 999px; padding: 2px 10px; font-size: .75rem; font-weight: 600; line-height: 1.4; color: var(--cta); background: var(--soft); }}
     [data-testid="stSidebarHeader"] > div:first-child {{ display: flex; align-items: center; flex: 1; gap: 8px; padding-right: 8px; }}
     [data-testid="stSidebarHeader"] > div:first-child > div, [data-testid="stSidebarHeader"] div:has(> img[data-testid="stSidebarLogo"]) {{
         width: max-content !important; flex: none !important; min-width: max-content !important; max-width: none !important; }}
@@ -460,7 +461,7 @@ st.markdown(
     .fl-space {{ border-radius: var(--r-sm); background: var(--softer); padding: 12px 14px; font-size: .875rem; font-weight: 600; color: var(--ink); margin: 4px 0 18px; }}
     .fl-space small {{ display: block; font-size: .75rem; font-weight: 500; color: var(--muted); margin-top: 1px; }}
     /* Liens du menu */
-    section[data-testid="stSidebar"] [data-testid="stPageLink"] a {{ border-radius: var(--r-sm); padding: 9px 12px; margin: 0; gap: 12px;
+    section[data-testid="stSidebar"] [data-testid="stPageLink"] a {{ border-radius: var(--r-sm); padding: 8px 12px; margin: 0; gap: 12px;
         transition: background-color 150ms ease, color 150ms ease; }}
     section[data-testid="stSidebar"] [data-testid="stPageLink"] a p, section[data-testid="stSidebar"] [data-testid="stPageLink"] a span {{
         font-size: .875rem !important; font-weight: 500; color: var(--ink-2) !important; }}
@@ -471,7 +472,6 @@ st.markdown(
     section[data-testid="stSidebar"] .st-key-fl_nav_on [data-testid="stPageLink"] a *,
     section[data-testid="stSidebar"] .st-key-fl_nav_on [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {{ color: var(--cta) !important; }}
     /* Sections du menu avec sous-menu (dépliables) */
-    section[data-testid="stSidebar"] [data-testid="stExpander"] {{ margin: 6px 0 2px; }}
     section[data-testid="stSidebar"] [data-testid="stExpander"] details {{ border: 0 !important; background: transparent !important; border-radius: var(--r-sm) !important; }}
     section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ padding: 9px 12px !important; border-radius: var(--r-sm); min-height: 0;
         transition: background-color 150ms ease; }}
@@ -485,10 +485,14 @@ st.markdown(
     section[data-testid="stSidebar"] [data-testid="stExpanderDetails"] {{ border: 0 !important; }}
     section[data-testid="stSidebar"] [data-testid="stExpander"] details > div {{ border: 0 !important; }}
     section[data-testid="stSidebar"] [data-testid="stExpander"] summary p, section[data-testid="stSidebar"] [data-testid="stExpander"] summary span {{
-        font-size: .875rem !important; font-weight: 600 !important; color: var(--ink) !important; }}
+        font-size: .875rem !important; font-weight: 500 !important; color: var(--ink-2) !important; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] details[open] > summary p {{ color: var(--ink) !important; font-weight: 600 !important; }}
     section[data-testid="stSidebar"] [data-testid="stExpander"] summary [data-testid="stIconMaterial"] {{ font-size: 18px; color: var(--ink-2) !important; }}
-    section[data-testid="stSidebar"] [data-testid="stExpanderDetails"] {{ padding: 2px 0 4px 21px !important; }}
-    section[data-testid="stSidebar"] [data-testid="stExpanderDetails"] > div {{ border-left: 1px solid var(--line); padding-left: 8px; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] {{ margin: 0; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary {{ height: auto !important; line-height: 1.25; padding: 8px 12px !important; }}
+    section[data-testid="stSidebar"] [data-testid="stExpander"] summary * {{ line-height: 1.25 !important; margin: 0 !important; }}
+    section[data-testid="stSidebar"] [data-testid="stExpanderDetails"] {{ padding: 2px 0 6px 18px !important; }}
+    section[data-testid="stSidebar"] [data-testid="stExpanderDetails"] > div {{ border-left: 0; padding-left: 0; }}
     section[data-testid="stSidebar"] [data-testid="stExpanderDetails"] [data-testid="stPageLink"] a {{ padding: 7px 12px; }}
 
     /* Bas du menu */
@@ -547,33 +551,35 @@ st.markdown(
     div[data-baseweb="select"] > div:focus-within, div[data-baseweb="input"] > div:focus-within {{ border-color: var(--cta) !important;
         box-shadow: 0 0 0 3px var(--cta-ring) !important; }}
     div[data-baseweb="popover"] ul {{ border-radius: var(--r-sm); }}
+    .stMain [data-testid="stWidgetLabel"] p {{ font-size: .8rem !important; font-weight: 600 !important; color: var(--ink-2) !important; }}
+    div[data-baseweb="textarea"] textarea, div[data-baseweb="input"] input {{ background: var(--surface) !important; }}
     .stCheckbox label span[role="checkbox"], [data-baseweb="checkbox"] > span {{ border-radius: 6px !important; }}
 
-    /* ---------- Onglets : sélecteur segmenté (comme « Cette semaine ») ---------- */
-    .stTabs [role="tablist"] {{ gap: 4px; display: inline-flex; width: fit-content !important; max-width: 100%; overflow-x: auto; background: var(--surface);
-        border: 1px solid var(--line); border-radius: 999px; padding: 4px; margin-bottom: 12px; box-shadow: none; }}
+    /* ---------- Onglets : soulignés, comme l'app Appels ---------- */
+    .stTabs [role="tablist"] {{ gap: 24px; display: flex; overflow-x: auto; background: transparent; border: 0; border-bottom: 1px solid var(--line);
+        border-radius: 0; padding: 0; margin-bottom: 16px; box-shadow: none; }}
     .stTabs [role="tablist"]::after, .stTabs [role="tablist"]::before {{ display: none !important; }}
-    .stTabs [data-testid="stTab"], .stTabs [role="tab"] {{ padding: 7px 16px; height: auto; min-height: 0; border-radius: 999px; color: var(--ink-2);
-        background: transparent; border: 0; transition: background-color 150ms ease, color 150ms ease; white-space: nowrap; }}
+    .stTabs [data-testid="stTab"], .stTabs [role="tab"] {{ padding: 0 0 10px; height: auto; min-height: 0; border-radius: 0; color: var(--muted);
+        background: transparent !important; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; transition: color 150ms ease, border-color 150ms ease; white-space: nowrap; }}
     .stTabs [role="tab"] p {{ font-size: .875rem !important; font-weight: 600; margin: 0; color: inherit; }}
-    .stTabs [role="tab"]:hover {{ background: var(--softer); color: var(--ink); }}
-    .stTabs [role="tab"][aria-selected="true"] {{ background: var(--cta) !important; color: #fff !important; }}
-    .stTabs [role="tab"][aria-selected="true"] p {{ color: #fff !important; }}
+    .stTabs [role="tab"]:hover {{ color: var(--ink); }}
+    .stTabs [role="tab"][aria-selected="true"] {{ border-bottom-color: var(--cta); color: var(--cta) !important; }}
+    .stTabs [role="tab"][aria-selected="true"] p {{ color: var(--cta) !important; }}
     .stTabs .react-aria-SelectionIndicator, .stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"] {{ display: none !important; }}
 
-    /* ---------- Bouton phare en haut à droite (dégradé du logo) : alertes à traiter ---------- */
+    /* ---------- Bouton en haut à droite : pilule blanche à bordure fine (btn-ghost de l'app Appels) ---------- */
     .st-key-fl_cta {{ align-items: flex-end; }}
-    .st-key-fl_cta [data-testid="stPageLink"] {{ width: 100%; }}
-    .st-key-fl_cta [data-testid="stPageLink"] a {{ background: var(--grad) !important; justify-content: center; border-radius: 999px !important;
-        padding: 11px 20px !important; box-shadow: 0 6px 16px -8px rgba(67,97,238,0.55); transition: opacity 150ms ease, box-shadow 150ms ease; }}
-    .st-key-fl_cta [data-testid="stPageLink"] a:hover {{ opacity: .94; box-shadow: 0 8px 20px -8px rgba(67,97,238,0.7); }}
+    .st-key-fl_cta [data-testid="stPageLink"] a {{ background: var(--surface) !important; border: 1px solid var(--line); justify-content: center; border-radius: 999px !important;
+        padding: 8px 16px !important; transition: border-color 150ms ease, color 150ms ease; }}
+    .st-key-fl_cta [data-testid="stPageLink"] a:hover {{ border-color: var(--cta); }}
     .stApp .st-key-fl_cta [data-testid="stPageLink"] a *, .stApp .st-key-fl_cta [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {{
-        color: #fff !important; font-weight: 600 !important; font-size: .875rem !important; }}
+        color: var(--ink) !important; font-weight: 600 !important; font-size: .875rem !important; }}
+    .stApp .st-key-fl_cta [data-testid="stPageLink"] a:hover * {{ color: var(--cta) !important; }}
 
     /* ---------- En-tête de page : sur-titre gris, titre gras serré ---------- */
-    .fl-head {{ display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 4px 0 20px; }}
-    .fl-head .sup {{ display: flex; align-items: center; gap: 8px; font-size: .875rem; color: var(--muted); margin-bottom: 4px; }}
-    .fl-head h1 {{ font-size: 1.75rem; font-weight: 700; color: var(--ink); letter-spacing: -0.025em; line-height: 1.15; margin: 0; padding: 0; }}
+    .fl-head {{ display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 0 0 8px; }}
+    .fl-head .sup {{ font-size: .875rem; color: var(--muted); margin-bottom: 4px; line-height: 1.4; }}
+    .fl-head h1 {{ font-size: 1.5rem; font-weight: 700; color: var(--ink); letter-spacing: -0.025em; line-height: 1.15; margin: 0; padding: 0; }}
     .fl-head p {{ color: var(--muted); margin: 6px 0 0; font-size: .9375rem; line-height: 1.45; }}
     .fl-chip {{ display: inline-flex; align-items: center; gap: 6px; font-size: .75rem; font-weight: 600; padding: 3px 10px; border-radius: 999px;
         color: var(--cta); background: var(--soft); }}
@@ -584,11 +590,11 @@ st.markdown(
     .fl-dot.bad {{ background: var(--bad); }}
 
     /* ---------- Sections ---------- */
-    .fl-section {{ display: flex; gap: 12px; align-items: center; margin: 24px 0 2px; }}
+    .fl-section {{ display: flex; gap: 12px; align-items: center; margin: 20px 0 0; }}
     .fl-section.first {{ margin-top: 8px; }}
     .fl-section .ico {{ flex: none; width: 36px; height: 36px; border-radius: var(--r-sm); display: inline-flex; align-items: center; justify-content: center;
         font-size: 20px; color: var(--cta); background: var(--surface); border: 1px solid var(--line); }}
-    .fl-section h3 {{ font-size: 1.125rem; font-weight: 700; color: var(--ink); letter-spacing: -0.015em; line-height: 1.25; margin: 0; padding: 0; }}
+    .fl-section h3 {{ font-size: 1rem; font-weight: 700; color: var(--ink); letter-spacing: -0.015em; line-height: 1.25; margin: 0; padding: 0; }}
     .fl-section p {{ font-size: .8125rem; color: var(--muted); margin: 2px 0 0; line-height: 1.45; }}
 
     /* ---------- Cartes indicateurs (comme « Appels analysés ») ---------- */
@@ -741,13 +747,14 @@ st.markdown(
         border-color: var(--line) !important; background: var(--surface); gap: 4px; }}
     div[data-testid="stCode"] pre {{ border-radius: var(--r-md) !important; }}
     .st-key-fl_pr_steps {{ margin: 0 0 8px; }}
-    .st-key-fl_pr_steps [data-testid="stPageLink"] a {{ background: var(--surface) !important; border: 1px solid var(--line); border-radius: var(--r-md) !important;
-        padding: 12px 16px !important; justify-content: center; transition: border-color 150ms ease, background-color 150ms ease; }}
-    .st-key-fl_pr_steps [data-testid="stPageLink"] a:hover {{ border-color: var(--cta); }}
-    .st-key-fl_pr_steps [data-testid="stPageLink"] a * {{ font-size: .875rem !important; font-weight: 600 !important; color: var(--ink-2) !important; }}
+    .st-key-fl_pr_steps {{ border-bottom: 1px solid var(--line); }}
+    .st-key-fl_pr_steps [data-testid="stPageLink"] a {{ background: transparent !important; border: 0; border-bottom: 2px solid transparent; border-radius: 0 !important;
+        padding: 0 4px 10px !important; margin-bottom: -1px; justify-content: center; transition: border-color 150ms ease, color 150ms ease; }}
+    .st-key-fl_pr_steps [data-testid="stPageLink"] a:hover * {{ color: var(--ink) !important; }}
+    .st-key-fl_pr_steps [data-testid="stPageLink"] a * {{ font-size: .875rem !important; font-weight: 600 !important; color: var(--muted) !important; }}
     .st-key-fl_pr_steps [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {{ color: var(--good) !important; }}
-    .st-key-fl_pr_steps .st-key-fl_step_on [data-testid="stPageLink"] a {{ background: var(--cta) !important; border-color: var(--cta); }}
-    .st-key-fl_pr_steps .st-key-fl_step_on [data-testid="stPageLink"] a * {{ color: #fff !important; }}
+    .st-key-fl_pr_steps .st-key-fl_step_on [data-testid="stPageLink"] a {{ border-bottom-color: var(--cta); }}
+    .st-key-fl_pr_steps .st-key-fl_step_on [data-testid="stPageLink"] a * {{ color: var(--cta) !important; }}
     .fl-jr .who {{ display: flex; gap: 12px; align-items: center; }}
     .fl-jr .av {{ flex: none; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--soft);
         color: var(--cta); font-size: .8rem; font-weight: 700; }}
@@ -6317,7 +6324,7 @@ def sidebar():
                 title_, icon_, pages_ = item
                 inside = any(pg.url_path == nav.url_path for pg in pages_)
                 with st.container(key=f"fl_group_{i_}"):
-                    with st.expander(title_, icon=icon_, expanded=inside or ss.get(f"menu_open_{i_}", True)):
+                    with st.expander(title_, icon=icon_, expanded=inside or ss.get(f"menu_open_{i_}", False)):
                         for j_, pg in enumerate(pages_):
                             with st.container(key="fl_nav_on" if pg.url_path == nav.url_path else f"fl_nav_{i_}_{j_}"):
                                 st.page_link(pg)
