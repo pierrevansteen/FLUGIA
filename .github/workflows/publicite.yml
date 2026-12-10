@@ -14,7 +14,7 @@ on:
       mode:
         description: "Que lancer ?"
         type: choice
-        options: [rapport, appliquer, les deux]
+        options: [rapport, appliquer, les deux, audit]
         default: rapport
       plateforme:
         description: "Plateforme"
@@ -93,4 +93,5 @@ jobs:
           if [ -z "$PLATEFORME" ]; then PLATEFORME="toutes"; fi
           ARGS="--plateforme $PLATEFORME"
           if [ "$MODE" = "appliquer" ]; then ARGS="$ARGS --no-notify"; fi
+          if [ "$MODE" = "audit" ]; then MODE="rapport"; ARGS="$ARGS --audit --no-notify"; fi
           python -m flugia_tracking pubs "$MODE" $ARGS

@@ -12,6 +12,7 @@ Socle commun (rapports, actions, validation, application) : pubs.py.
 from __future__ import annotations
 
 import os
+from datetime import date
 from collections import defaultdict
 from typing import Callable
 
@@ -40,6 +41,15 @@ DEFAULTS = {
     "pubs.meta.min_depense": "50",         # dépense minimale sur 7 jours pour juger une pub (seuil claude-ads)
     "pubs.meta.min_impressions": "1000",   # impressions minimales sur 7 jours (seuil claude-ads)
     "pubs.meta.min_conversions": "10",     # conversions minimales sur 7 jours avant de pousser un ensemble
+    "pubs.meta.signal.meta_capi": "inconnu",            # API Conversions (si l'API ne permet pas de le lire)
+    "pubs.meta.signal.event_deduplication": "inconnu",  # pixel et serveur partagent un event_id
+    "pubs.meta.signal.event_match_quality": "",         # note de qualité de correspondance (0 à 10, Events Manager)
+    "pubs.meta.signal.domain_verified": "inconnu",      # domaine vérifié dans le Business Manager
+}
+SIGNALS = {
+    "meta_capi": "API Conversions active (événements envoyés depuis le serveur)",
+    "event_deduplication": "Pixel et serveur dédoublonnés (même event_id)",
+    "domain_verified": "Domaine vérifié dans le Business Manager",
 }
 # Ordre de détection automatique de la conversion (prospects, inscriptions, puis achats)
 EVENTS = ["lead", "offsite_conversion.fb_pixel_lead", "onsite_conversion.lead_grouped", "complete_registration",
@@ -121,9 +131,93 @@ def fetch(client: MetaAds, log: Callable[[str], None] = print) -> dict:
     info = client.account_info()
     log(f"Compte {info.get('name')} ({info.get('currency')}) : lecture des campagnes, ensembles et pubs")
     raw = {"compte": info, "campagnes": client.campaigns(), "ensembles": client.adsets(), "pubs": client.ads(),
-           "stats_7j": client.insights("last_7d"), "stats_28j": client.insights("last_28d")}
+           "stats_7j": client.insights("last_7d"), "stats_28j": client.insights("last_28d"), "avertissements": []}
+    # Mesure (contrôles M01, M02, M35) : une erreur ne bloque pas le rapport
+    try:
+        raw["pixels"] = client._all(f"{client.account}/adspixels", {"fields": "id,name,last_fired_time,is_unavailable"})
+        for px in raw["pixels"][:3]:
+            try:
+                px["sources"] = client._req("GET", f"{px['id']}/stats", {"aggregation": "event_source"}).get("data", [])
+            except Exception as exc:  # noqa: BLE001
+                raw["avertissements"].append(f"statistiques du pixel : {str(exc)[:160]}")
+    except Exception as exc:  # noqa: BLE001
+        raw["avertissements"].append(f"pixels : {str(exc)[:160]}")
+    try:
+        raw["attribution_28j"] = client._all(f"{client.account}/insights", {
+            "level": "account", "date_preset": "last_28d", "fields": "actions",
+            "action_attribution_windows": '["1d_view","7d_click"]'})
+    except Exception as exc:  # noqa: BLE001
+        raw["avertissements"].append(f"fenêtres d'attribution : {str(exc)[:160]}")
     log(f"{len(raw['pubs'])} pubs, {len(raw['ensembles'])} ensembles, statistiques de {len(raw['stats_28j'])} pubs sur 28 jours")
     return raw
+
+
+# ------------------------------------------------------------------ format du moteur claude-ads (AccountSnapshot)
+LEARNING = {"FAIL": "learning_limited", "LEARNING": "learning", "SUCCESS": "active"}
+
+
+def _yes(v: str | None):
+    v = (v or "inconnu").strip().lower()
+    return "not_applicable" if v == "sans_objet" else {"oui": True, "non": False}.get(v)
+
+
+def snapshot(raw: dict, rows: list[dict], event: str | None, p: dict[str, str]) -> dict:
+    from datetime import date, timedelta
+
+    end = date.today() - timedelta(days=1)
+    spend_by_set = defaultdict(float)
+    for r in rows:
+        spend_by_set[r["ensemble_id"]] += r["28j"]["depense"]
+    camps = []
+    for st in raw.get("ensembles", []):
+        status = ((st.get("learning_stage_info") or {}).get("status") or "").upper()
+        rec = {"campaign_id": st["id"], "name": st.get("name"), "status": str(st.get("effective_status") or "").lower(),
+               "spend": spend_by_set.get(st["id"], 0.0)}
+        if status in LEARNING and st.get("effective_status") == "ACTIVE":
+            rec["learning_status"] = LEARNING[status]
+        camps.append(rec)
+    signals: dict = {}
+    pixels = raw.get("pixels")
+    if pixels is not None:
+        fired = [px for px in pixels if px.get("last_fired_time") and not px.get("is_unavailable")]
+        recent = False
+        for px in fired:
+            try:
+                recent |= (date.today() - date.fromisoformat(str(px["last_fired_time"])[:10])).days <= 7
+            except ValueError:
+                pass
+        signals["meta_pixel"] = "active" if recent else False
+        server = sum(_f(x.get("count"), 0.0) for px in pixels for d in px.get("sources") or []
+                     for x in (d.get("data") or [d]) if str(x.get("value") or "").upper() in ("SERVER", "SERVER_SIDE"))
+        if any(px.get("sources") for px in pixels):
+            signals["meta_capi"] = "active" if server > 0 else False
+    for name in SIGNALS:
+        v = _yes(p.get(f"pubs.meta.signal.{name}"))
+        if v is not None:
+            signals[name] = v
+    emq = _f(p.get("pubs.meta.signal.event_match_quality"))
+    if emq is not None:
+        signals["event_match_quality"] = {"score": emq}
+    conv28 = sum(r["28j"]["conversions"] or 0 for r in rows)
+    if not conv28:
+        signals["conversion_cold_start"] = True
+    snap = {"schema_version": "1.0.0", "account": {"platform": "meta", "account_id": str((raw.get("compte") or {}).get("id") or "meta"),
+                                                   "name": (raw.get("compte") or {}).get("name") or "Meta"},
+            "window": {"start": str(end - timedelta(days=27)), "end": str(end)},
+            "currency": (raw.get("compte") or {}).get("currency") or "EUR", "spend": sum(spend_by_set.values()),
+            "campaigns": camps, "creatives": [], "conversions": [], "budgets": [], "account_signals": signals}
+    att = raw.get("attribution_28j")
+    if att and event:
+        v1 = c7 = 0.0
+        for row in att:
+            for a in row.get("actions") or []:
+                if a.get("action_type") == event:
+                    v1 += _f(a.get("1d_view"), 0.0)
+                    c7 += _f(a.get("7d_click"), 0.0)
+        snap["conv_1d_view"], snap["conv_7d_click"] = v1, c7
+    if raw.get("avertissements"):
+        snap["data_quality_warnings"] = list(raw["avertissements"])
+    return snap
 
 
 # ------------------------------------------------------------------ analyse (sans réseau : testable)
@@ -316,32 +410,31 @@ def analyze(raw: dict, p: dict[str, str]) -> dict:
                     r["decision"] = "surveiller"
                     r["pourquoi"] = why + " Pas de hausse pour l'instant : " + "; ".join(g["detail"] for g in gates if not g["ok"])
 
-    # Contrôles du compte (catalogue d'audit claude-ads)
-    total7 = sum(r["7j"]["depense"] for r in rows)
-    limited = sum(s["depense_7j"] for s in sets_out if s["apprentissage"] == "FAIL")
-    checks = []
-    if total7:
-        share = limited / total7 * 100
-        checks.append({"id": "M13", "titre": "Phase d'apprentissage", "ok": share < 40,  # seuil claude-ads : 40 %
-                       "detail": f"{share:.0f} % des dépenses dans des ensembles à apprentissage limité (conversions insuffisantes)."})
+    # Contrôles notés et score de santé : moteur claude-ads (M01-M05, M13, M35) ; M25, M26, M37 en complément (hors score)
+    from . import pubs_engine as eng
+
+    diag = eng.diagnose(snapshot(raw, rows, event, p))
+    checks = eng.checks(diag)
     conc = fat["concentration"]
     if conc["part_top2_pct"] is not None:
-        checks.append({"id": "M25", "titre": "Diversité des visuels", "ok": not conc["alerte"],
+        checks.append({"id": "M25", "titre": "Diversité des visuels", "ok": not conc["alerte"], "hors_score": True,
                        "detail": f"{conc['part_top2_pct']:.0f} % des dépenses sur les deux premiers visuels ({conc['visuels']} visuels au total)."})
     thin = [s["nom"] for s in sets_out if s["statut"] == "ACTIVE" and 0 < s["pubs_actives"] < 3]
-    checks.append({"id": "M26", "titre": "Visuels par ensemble", "ok": not thin,
+    checks.append({"id": "M26", "titre": "Visuels par ensemble", "ok": not thin, "hors_score": True,
                    "detail": ("Moins de 3 pubs actives dans : " + ", ".join(thin[:5])) if thin else "Au moins 3 pubs actives par ensemble."})
     high = [r["nom"] for r in rows if r["statut"] == "ACTIVE" and (r["7j"]["frequence"] or 0) > 4]
-    checks.append({"id": "M37", "titre": "Fréquence", "ok": not high,
+    checks.append({"id": "M37", "titre": "Fréquence", "ok": not high, "hors_score": True,
                    "detail": ("Fréquence supérieure à 4 sur 7 jours : " + ", ".join(high[:5])) if high else "Fréquence sous 4 pour toutes les pubs."})
     if cold:
-        checks.append({"id": "FROID", "titre": "Démarrage à froid", "ok": False,
+        checks.append({"id": "FROID", "titre": "Démarrage à froid", "ok": False, "hors_score": True,
                        "detail": "Aucune conversion mesurée sur 28 jours" + ("" if event else " (aucun événement de conversion trouvé)")
                        + " : pas de décision sur le coût. Vérifiez le pixel, l'API Conversions et l'événement suivi."})
     if not target:
-        checks.append({"id": "CIBLE", "titre": "Coût cible", "ok": False,
+        checks.append({"id": "CIBLE", "titre": "Coût cible", "ok": False, "hors_score": True,
                        "detail": "Aucun coût par conversion cible : fixez-le dans les réglages pour obtenir des propositions de coupe et de hausse."})
 
+    for c in checks:
+        c.setdefault("statut", "pass" if c["ok"] else "fail")
     totals = {w: {k: sum(r[w][k] or 0 for r in rows) for k in ("depense", "impressions", "clics", "conversions")} for w in ("7j", "28j")}
     for w in totals:
         tw = totals[w]
@@ -350,7 +443,7 @@ def analyze(raw: dict, p: dict[str, str]) -> dict:
     return {"genere_le": now(), "compte": raw.get("compte") or {}, "devise": cur, "evenement": event,
             "evenement_libelle": EVENT_LABELS.get(event or "", event or "aucun"), "seuils": t, "demarrage_froid": cold,
             "totaux": totals, "lignes": rows, "ensembles": sets_out, "propositions": proposals, "controles": checks,
-            "concentration": conc}
+            "concentration": conc, "score": eng.score(diag), "avertissements": raw.get("avertissements") or []}
 
 # ------------------------------------------------------------------ rapport du matin (Claude)
 REPORT_TOOL = {
@@ -422,7 +515,7 @@ def inverse(a: dict) -> dict:
 
 
 # ------------------------------------------------------------------ données d'exemple (page sans jeton Meta)
-DEMO_SETTINGS = {"pubs.meta.cpa_cible": "25"}
+DEMO_SETTINGS = {"pubs.meta.cpa_cible": "25", "pubs.meta.signal.domain_verified": "oui"}
 
 
 def demo_raw() -> dict:
@@ -446,4 +539,8 @@ def demo_raw() -> dict:
                      ins("a4", 140, 12000, 150, 2.2, 0), ins("a5", 30, 2400, 30, 1.2, 1), ins("a6", 12, 700, 9, 1.0, 0)],
         "stats_28j": [ins("a1", 470, 41000, 860, 1.5, 34), ins("a2", 300, 24000, 520, 2.1, 14), ins("a3", 210, 18000, 230, 1.3, 8),
                       ins("a4", 520, 47000, 610, 2.0, 4), ins("a5", 90, 7600, 95, 1.1, 3), ins("a6", 12, 700, 9, 1.0, 0)],
+        "pixels": [{"id": "px1", "name": "Pixel FLUGIA", "last_fired_time": str(date.today()),
+                    "sources": [{"data": [{"value": "BROWSER", "count": 412}, {"value": "SERVER", "count": 0}]}]}],
+        "attribution_28j": [{"actions": [{"action_type": "lead", "value": "63", "1d_view": "19", "7d_click": "44"}]}],
+        "avertissements": [],
     }

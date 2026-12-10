@@ -229,7 +229,8 @@ def cmd_pubs(args):
                 if args.mode in ("appliquer", "les deux"):
                     print(f"{mod.LABEL} : {pubs.apply_validated(db, key, client)} action(s) appliquée(s)")
                 if args.mode in ("rapport", "les deux"):
-                    _rid, analysis, synthese = pubs.run_report(db, key, client, ai=not args.no_ai)
+                    _rid, analysis, synthese = pubs.run_report(db, key, client, ai=not args.no_ai,
+                                                               audit=True if args.audit else None)
                     if not args.no_notify and (analysis["propositions"] or synthese):
                         url = os.environ.get("DASHBOARD_URL")
                         body = pubs.slack_text(key, analysis, synthese) + (f"\n{url.rstrip('/')}/publicite-{key}" if url else "")
@@ -287,6 +288,7 @@ def main(argv=None):
     sp.add_argument("mode", choices=["rapport", "appliquer", "les deux"])
     sp.add_argument("--plateforme", default="toutes", choices=["toutes", "meta", "google"])
     sp.add_argument("--no-ai", action="store_true", help="ne pas faire rédiger le rapport par Claude")
+    sp.add_argument("--audit", action="store_true", help="forcer l'audit complet du compte (sinon une fois par semaine)")
     sp.add_argument("--no-notify", action="store_true")
     sp.set_defaults(func=cmd_pubs)
     sub.add_parser("test-notify").set_defaults(func=cmd_test_notify)

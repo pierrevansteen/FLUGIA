@@ -22,7 +22,24 @@ def test_meta_demo_decisions_and_proposals():
     assert set(kinds) == {("pause_ad", "a4"), ("set_budget", "s1")}
     assert kinds[("set_budget", "s1")]["apres"] == {"daily_budget": 4600}
     assert all(g["ok"] for p in a["propositions"] for g in p["garde_fous"])
-    assert not next(c for c in a["controles"] if c["id"] == "M13")["ok"]  # 40 % en apprentissage limité : seuil claude-ads
+    m13 = next(c for c in a["controles"] if c["id"] == "M13")  # moteur claude-ads : 39 % de la dépense 28 j, sous le seuil de 40 %
+    assert m13["statut"] == "pass" and m13["preuves"][0]["learning_limited_share_pct"] == 38.83
+    ctl = {c["id"]: c["statut"] for c in a["controles"]}
+    assert ctl["M01"] == "pass" and ctl["M02"] == "fail" and ctl["M03"] == "unknown" and ctl["M35"] == "fail"
+    assert a["score"]["statut"] == "provisional" and a["score"]["note"] == 56.67
+
+
+def test_meta_learning_limited_share_fails_engine_control():
+    raw = pm.demo_raw()
+    raw["ensembles"][0]["learning_stage_info"] = {"status": "FAIL"}
+    assert next(c for c in pm.analyze(raw, pm.DEMO_SETTINGS)["controles"] if c["id"] == "M13")["statut"] == "fail"
+
+
+def test_meta_declared_signals_complete_the_score():
+    full = {**pm.DEMO_SETTINGS, "pubs.meta.signal.event_deduplication": "oui", "pubs.meta.signal.event_match_quality": "7,2"}
+    a = pm.analyze(pm.demo_raw(), full)
+    ctl = {c["id"]: c["statut"] for c in a["controles"]}
+    assert ctl["M03"] == "pass" and ctl["M04"] == "pass" and a["score"]["couverture"] > 65
 
 
 def test_meta_no_target_no_cost_decision():
@@ -76,11 +93,43 @@ def test_google_demo_decisions_and_proposals():
     assert ("set_campaign_budget", "9001") in props
     assert ("pause_keyword", "101~1003") in props and ("pause_keyword", "103~1005") in props
     negs = sorted(p["cible_id"] for p in a["propositions"] if p["type"] == "add_negative")
-    assert negs == ["1|chatbot gratuit site web", "1|chatgpt gratuit", "3|emploi comptable bruxelles"]  # « agent ia service client » gardé
+    # n-grammes qui gaspillent sur plusieurs requêtes ; « agent ia service client » jugé pertinent, gardé
+    assert negs == ["c:1|phrase|gratuit", "c:3|phrase|emploi"]
+    assert {"terme": "comptable", "campagne": "Search · Automatisation comptable",
+            "raison": "bloquerait le mot-clé « logiciel comptable ia »"} in a["termes"]["ecartes"]  # garde-fou #75
+    assert ("remove_negative", "c:3|phrase|robot") in props  # le négatif « robot » bloque « robot comptable » (G14)
     budget = next(p for p in a["propositions"] if p["type"] == "set_campaign_budget")
     assert budget["avant"] == {"amount_micros": 40_000_000} and budget["apres"] == {"amount_micros": 46_000_000}
-    checks = {c["id"]: c["ok"] for c in a["controles"]}
-    assert checks["G42"] and not checks["G16"] and not checks["G39"] and not checks["G21"] and checks["G14"]
+    checks = {c["id"]: c["statut"] for c in a["controles"]}
+    assert checks["G42"] == "pass" and checks["G16"] == "fail" and checks["G39"] == "fail" and checks["G21"] == "fail"
+    assert checks["G14"] == "fail" and checks["G-CT1"] == "fail" and checks["G43"] == "fail" and checks["G45"] == "unknown"
+    assert a["score"]["note"] == 34.95 and a["score"]["statut"] == "normal"
+    assert a["inventaire"]["campagnes"][2]["force_annonces"] == {"POOR": 1}
+
+
+def test_google_term_negative_from_claude_ads_generator_is_exact_ad_group_level():
+    raw = pg.demo_raw()
+    raw["termes_28j"].append({"searchTermView": {"searchTerm": "stage marketing", "status": "NONE"}, "campaign": {"id": "1", "name": "Search · IA pour PME"},
+                              "adGroup": {"id": "101", "name": "Assistant IA"},
+                              "metrics": {"costMicros": str(60 * 1_000_000), "impressions": "300", "clicks": "20", "conversions": 0}})
+    a = pg.analyze(raw, pg.DEMO_SETTINGS)
+    cand = next(c for c in a["termes"]["candidats"] if c["terme"] == "stage marketing")
+    assert cand["id"] == "g:101|exact|stage marketing" and cand["type_cand"] == "terme"
+    pg.enrich(a, classifier=pg.demo_classifier)
+    assert any(p["cible_id"] == "g:101|exact|stage marketing" for p in a["propositions"])
+
+
+def test_google_full_audit_uses_catalogue_and_counts():
+    a = _google()
+    seen = {}
+
+    def caller():
+        seen["ok"] = True
+        return {"resume": "ok", "controles": [{"id": "G01", "titre": "x", "categorie": "c", "statut": "a_corriger", "gravite": "elevee",
+                                               "constat": "y"}, {"id": "G02", "titre": "x", "categorie": "c", "statut": "inconnu",
+                                                                  "gravite": "moyenne", "constat": "y"}]}
+    out = pg.full_audit(a, caller=caller)
+    assert seen and out["compte"] == {"conforme": 0, "a_corriger": 1, "inconnu": 1, "sans_objet": 0}
 
 
 def test_google_no_negative_without_relevance_or_matching_positive():
@@ -108,7 +157,9 @@ def test_google_cold_start():
         for r in raw[k]:
             r["metrics"]["conversions"] = 0
     a = pg.analyze(raw, pg.DEMO_SETTINGS)
-    assert a["demarrage_froid"] and a["propositions"] == [] and a["termes"]["candidats"] == []
+    # aucune décision sur le coût ni négatif ; seul le négatif qui bloque un mot-clé reste proposé (blocage certain)
+    assert a["demarrage_froid"] and a["termes"]["candidats"] == []
+    assert [p["type"] for p in a["propositions"]] == ["remove_negative"]
 
 
 # ------------------------------------------------------------------ validation et application
@@ -135,13 +186,16 @@ class FakeGoogle:
         self.calls = []
 
     def search(self, q):
-        if "FROM ad_group_criterion" in q:
+        if "FROM ad_group_criterion" in q and "negative = TRUE" in q:
+            pass
+        elif "FROM ad_group_criterion" in q:
             key = q.split("ad_group.id = ")[1].split(" ")[0] + "~" + q.split("criterion_id = ")[1].strip()
             return [{"adGroupCriterion": {"status": self.status[key]}}]
         if "FROM campaign_budget" in q:
             return [{"campaignBudget": {"amountMicros": str(self.budget[q.split("= ")[-1].strip()])}}]
         text = q.split("keyword.text = '")[1].split("' AND")[0]
-        return [{"campaignCriterion": {"resourceName": self.negatives[text]}}] if text in self.negatives else []
+        key = "adGroupCriterion" if "FROM ad_group_criterion" in q else "campaignCriterion"
+        return [{key: {"resourceName": self.negatives[text]}}] if text in self.negatives else []
 
     def mutate(self, service, ops):
         self.calls.append((service, ops))
@@ -151,7 +205,8 @@ class FakeGoogle:
         elif "update" in op:
             self.budget[op["update"]["resourceName"].rsplit("/", 1)[1]] = int(op["update"]["amountMicros"])
         elif "create" in op:
-            rn = f"customers/123/campaignCriteria/1~{len(self.negatives) + 1}"
+            rn = f"customers/123/{service}/1~{len(self.negatives) + 1}"
+            self.created = op["create"]
             self.negatives[op["create"]["keyword"]["text"]] = rn
             return {"results": [{"resourceName": rn}]}
         elif "remove" in op:
@@ -190,18 +245,19 @@ def test_google_apply_negative_keyword_and_budget_then_rollback(tmp_path):
     db = _db(tmp_path)
     pubs.save_report(db, "google", _google(), None)
     acts = pubs.actions(db, "google")
-    neg = next(x for x in acts if x["cible_id"] == "1|chatgpt gratuit")
+    neg = next(x for x in acts if x["cible_id"] == "c:1|phrase|gratuit")
     bud = next(x for x in acts if x["type"] == "set_campaign_budget")
     kw = next(x for x in acts if x["cible_id"] == "101~1003")
     for x in (neg, bud, kw):
         pubs.decide(db, x["id"], True, "pierre")
     g = FakeGoogle()
     assert pubs.apply_validated(db, "google", g) == 3
-    assert g.budget["9001"] == 46_000_000 and g.status["101~1003"] == "PAUSED" and "chatgpt gratuit" in g.negatives
+    assert g.budget["9001"] == 46_000_000 and g.status["101~1003"] == "PAUSED" and "gratuit" in g.negatives
+    assert g.created == {"campaign": "customers/123/campaigns/1", "negative": True, "keyword": {"text": "gratuit", "matchType": "PHRASE"}}
     applied = next(x for x in pubs.actions(db) if x["id"] == neg["id"])
     assert applied["resultat"]["resource_name"].startswith("customers/123/campaignCriteria/")
     pubs.request_rollback(db, applied, "pierre")
-    assert pubs.apply_validated(db, "google", g) == 1 and "chatgpt gratuit" not in g.negatives
+    assert pubs.apply_validated(db, "google", g) == 1 and "gratuit" not in g.negatives
     assert g.calls[-1] == ("campaignCriteria", [{"remove": applied["resultat"]["resource_name"]}])
 
 
@@ -222,3 +278,55 @@ def test_settings_roundtrip_per_platform(tmp_path):
     assert pubs.settings(db, "google")["pubs.google.cpa_cible"] == "42,5"
     assert pubs.settings(db, "meta")["pubs.meta.cpa_cible"] == ""
     assert pg.thresholds(pubs.settings(db, "google"))["cpa_cible"] == 42.5
+
+
+# ------------------------------------------------------------------ moteur claude-ads, audit complet et atelier
+def test_engine_scores_both_platforms():
+    for mod in (pm, pg):
+        a = mod.analyze(mod.demo_raw(), mod.DEMO_SETTINGS)
+        sc = a["score"]
+        assert 0 <= sc["note"] <= 100 and sc["categories"]
+        assert all(c.get("statut") in ("pass", "fail", "unknown", "not_applicable") for c in a["controles"])
+
+
+def test_atelier_works_and_audit_due(tmp_path):
+    db = _db(tmp_path)
+    assert pubs.audit_due(db, "google")
+    wid = pubs.save_work(db, "audit", "Audit", {}, {"compte": {"a_corriger": 2}}, source="google")
+    assert not pubs.audit_due(db, "google")
+    assert pubs.works(db, "audit", "google")[0]["resultat"]["compte"]["a_corriger"] == 2
+    pubs.delete_work(db, wid)
+    assert pubs.works(db, "audit") == []
+    pubs.set_param(db, "pubs.atelier.marque", '{"nom": "FLUGIA"}')
+    assert pubs.param(db, "pubs.atelier.marque") == '{"nom": "FLUGIA"}'
+    try:
+        pubs.set_param(db, "autre.cle", "x")
+        raise AssertionError("clé hors publicité acceptée")
+    except ValueError:
+        pass
+
+
+def test_atelier_calculations():
+    from flugia_tracking import pubs_atelier as A
+
+    d = A.test_design(3, 20, 400)
+    assert d["par_variante"] == 13914 and d["jours"] == 70
+    over = A.check_limits({"concepts": [{"nom": "x", "google": {"titres": ["a" * 31, "ok"], "descriptions": ["b" * 80]},
+                                         "meta": {"titre": "c" * 41}}]})
+    assert len(over) == 2
+
+
+def test_atelier_run_with_fake_claude():
+    from flugia_tracking import pubs_atelier as A
+
+    seen = {}
+
+    def fake(system, prompt, schema):
+        seen["system"], seen["prompt"] = system, prompt
+        return {"resume": "ok", "sections": [], "actions": []}
+
+    out, files = A.run("test_ab", {"taux_base_pct": 3, "effet_minimal_pct": 20, "visiteurs_jour": 400}, {}, caller=fake)
+    assert out["calcul"]["jours"] == 70 and files == []
+    assert "ads-test" in seen["system"] and "13914" in seen["prompt"]
+    out, _ = A.run("images", {"brief": "x", "variantes": 1}, {}, caller=lambda s, p, sc: {"resume": "r", "variantes": [{"nom": "a", "hypothese": "h", "prompt": "p"}]})
+    assert out["statut"] == "a_configurer"  # aucun modèle d'image par défaut

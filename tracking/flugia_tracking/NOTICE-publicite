@@ -1,21 +1,31 @@
-Publicité (pubs.py, pubs_meta.py, pubs_google.py)
+Publicité (pubs.py, pubs_meta.py, pubs_google.py, pubs_engine.py, pubs_atelier.py, vendor/)
 
-Ces modules reprennent et adaptent la méthode du projet claude-ads (https://github.com/AgriciDaniel/claude-ads,
-commit 660b533), © 2026 Daniel Agrici, sous licence MIT (texte complet : LICENSE-claude-ads).
+Ces modules reprennent et adaptent le projet claude-ads (https://github.com/AgriciDaniel/claude-ads, commit 660b533),
+© 2026 Daniel Agrici, sous licence MIT (texte complet : LICENSE-claude-ads et vendor/claude_ads/LICENSE).
 
-Éléments repris :
-- Meta : détection de la fatigue des visuels et alerte de concentration des dépenses
-  (plugins/paid-ads/claude_ads_core/diagnostics.py, analyze_meta_creative_fatigue : mêmes règles et seuils) ;
-  contrôles du catalogue d'audit Meta (skills/ads/references/meta-audit.md : M13 au seuil de 40 %, M25, M26, M37)
-  et contrat « démarrage à froid » ;
-- Google Ads : contrôles du catalogue d'audit Google (skills/ads/references/google-audit.md) et seuils de
-  claude_ads_core/diagnostics.py : G39 (perte d'impressions ≥ 20 %), G37 (cible lâche > 1,25 × ou serrée < 0,5 × le coût réel,
-  à partir de 15 conversions), G16 (dépense sans conversion ≥ 30 %, abstention sous 30 clics ou en démarrage à froid),
-  G-KW1 (> 30 % de mots-clés sans impression), G42, G14, G21 ;
+Fichiers intégrés tels quels (dossier vendor/) :
+- vendor/claude_ads_core/ : le moteur déterministe (diagnostics, score de santé, n-grammes des termes de recherche,
+  détection des négatifs qui bloquent des mots-clés, Performance Max par canal, Shopping par produit, export Google Ads
+  Editor, calculs d'économie unitaire), sans dépendance externe ;
+- vendor/claude_ads/control-plane/manifests/ : registre des contrôles, profils de score, registres des preuves et sources ;
+- vendor/claude_ads/skills/ : compétences et références (catalogues d'audit Google et Meta, rédaction, images, plan,
+  budget, concurrents, lancement, tests A/B, pages d'arrivée, attribution, suivi côté serveur, modèles de plan) ;
+- vendor/claude_ads/scripts/ : fetch_page.py, analyze_landing.py, url_utils.py, capture_screenshot.py (lecture de pages
+  protégée contre les adresses internes, mesures des pages d'arrivée).
+
+Utilisation :
+- score de santé par plateforme calculé uniquement par run_diagnostics (Meta M01 à M05, M13, M35 ; Google G-CT1, G14,
+  G16, G37, G39, G42, G43, G45, G54, G-KW1) à partir d'un instantané du compte au format AccountSnapshot ;
+- propositions de mots-clés négatifs : n-grammes gaspilleurs sur plusieurs requêtes, puis termes exacts de l'export
+  Editor, chacun vérifié par la garde anti-sur-blocage (#75) ; retrait proposé d'un négatif qui bloque un mot-clé actif ;
+- audit complet hebdomadaire : le catalogue google-audit.md évalué par Claude, affiché à part du score (contrat de score
+  de claude-ads : seul le moteur produit la note) ;
+- atelier : les compétences ads-dna, ads-create, ads-creative, ads-generate, ads-photoshoot, ads-plan, ads-budget,
+  ads-competitor, ads-launch, ads-test, ads-landing, ads-attribution et ads-server-side-tracking servent d'instructions
+  à Claude ; aucun modèle d'image par défaut (règle de claude-ads) ;
 - garde-fous d'optimisation (skills/ads-optimize/SKILL.md) : délai de conversion, volume suffisant, hypothèse contraire,
-  conditions limites, retour arrière exact ; pause plutôt que suppression ; aucun mot-clé négatif sans rapport des termes
-  de recherche, preuve de non-pertinence et contrôle du sur-blocage ; hausse de budget plafonnée.
+  conditions limites, retour arrière exact ; pause plutôt que suppression ; hausse de budget plafonnée.
 
-Modifications : réécriture en Python sans dépendance pour l'API Marketing de Meta et l'API Google Ads (GAQL),
-décisions par pub, campagne et mot-clé, seuils réglables dans l'interface, rapports rédigés par Claude en français,
-actions validées dans l'interface avant application.
+Modifications : lecture des comptes par l'API Marketing de Meta et l'API Google Ads (GAQL) ; décisions par pub, campagne
+et mot-clé ; seuils et signaux déclarés dans l'interface ; textes en français ; actions validées dans l'interface avant
+application ; lancement du navigateur des scripts avec repli sur le Chromium du système.

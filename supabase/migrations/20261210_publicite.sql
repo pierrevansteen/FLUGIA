@@ -34,14 +34,31 @@ CREATE TABLE IF NOT EXISTS ui_pubs_actions (
 
 CREATE INDEX IF NOT EXISTS ui_pubs_actions_statut ON ui_pubs_actions (source, statut);
 
+-- Atelier publicité (création, stratégie, pages d'arrivée, mesure) et audits complets hebdomadaires du catalogue claude-ads
+CREATE TABLE IF NOT EXISTS ui_pubs_atelier (
+  id TEXT PRIMARY KEY,
+  cree_le TEXT NOT NULL,
+  outil TEXT NOT NULL,             -- audit, marque, redaction, images, photoshoot, plan, budget, concurrents, lancement, test_ab,
+                                   -- landing, attribution, suivi_serveur…
+  source TEXT,                     -- plateforme (audit) ou groupe de l'atelier
+  titre TEXT,
+  entree TEXT,                     -- JSON : demande
+  resultat TEXT,                   -- JSON : résultat
+  fichiers TEXT,                   -- JSON : captures et images (chemins dans Supabase Storage, bucket des vidéos)
+  auteur TEXT,
+  erreur TEXT
+);
+CREATE INDEX IF NOT EXISTS ui_pubs_atelier_outil ON ui_pubs_atelier (outil, cree_le);
+
 ALTER TABLE ui_pubs_rapports ENABLE ROW LEVEL SECURITY;  -- aucune politique : pas d'accès par l'API publique
 ALTER TABLE ui_pubs_actions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ui_pubs_atelier ENABLE ROW LEVEL SECURITY;
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON ui_pubs_rapports, ui_pubs_actions TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ui_pubs_rapports, ui_pubs_actions, ui_pubs_atelier TO service_role;
 
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'lecture_tableau') THEN
-    GRANT SELECT, INSERT, UPDATE, DELETE ON ui_pubs_rapports, ui_pubs_actions TO lecture_tableau;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON ui_pubs_rapports, ui_pubs_actions, ui_pubs_atelier TO lecture_tableau;
   END IF;
 END $$;

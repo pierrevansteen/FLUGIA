@@ -1,17 +1,17 @@
-"""Publicité · Google Ads : campagnes, mots-clés et termes de recherche ; budget, pause de mots-clés, mots-clés négatifs.
+"""Publicité · Google Ads : campagnes, mots-clés, termes de recherche, Performance Max et Shopping ; budget, pause de
+mots-clés, mots-clés négatifs.
 
-Méthode reprise de claude-ads (AgriciDaniel/claude-ads, licence MIT, © 2026 Daniel Agrici), catalogue d'audit Google
-(skills/ads/references/google-audit.md) et seuils de claude_ads_core/diagnostics.py :
-  - G39 campagne limitée par le budget : part d'impressions perdue faute de budget ≥ 20 % (perte au classement ≥ 20 %
-    signalée à part) ;
-  - G37 cible de CPA trop lâche (> 1,25 × CPA réel sur une campagne limitée par le budget, perte ≥ 10 %) ou trop serrée
-    (< 0,5 × CPA réel), évaluée à partir de 15 conversions ;
-  - G16 dépense des termes de recherche sans conversion ≥ 30 % ; abstention en démarrage à froid ou sous 30 clics ;
-  - G-KW1 plus de 30 % des mots-clés actifs sans impression ; G42 action de conversion principale ; G14 négatif qui bloque
-    un mot-clé positif ; G21 mots-clés au niveau de qualité critique ;
-  - garde-fous d'ads-optimize : aucun mot-clé négatif sans rapport des termes de recherche, preuve de non-pertinence
-    pour l'activité (tri par Claude) et contrôle du sur-blocage ; jamais de suppression d'un objet existant ;
-    jamais un multiple de coût fixe comme seule justification (28 j ET 7 j).
+Le diagnostic et le score de santé viennent du moteur claude-ads intégré tel quel (pubs_engine, vendor/claude_ads_core,
+licence MIT, © 2026 Daniel Agrici) :
+  - contrôles notés G42, G43, G45, G-CT1, G14, G16, G-KW1, G37, G39, G54 et score de santé pondéré par catégorie ;
+  - analyse des termes de recherche par n-grammes (mots qui gaspillent sur plusieurs requêtes) ;
+  - détection complète des négatifs qui bloquent des mots-clés (groupe, campagne, listes partagées) ;
+  - générateur de négatifs de claude-ads (seuils de clics et de coût moyen, garde-fou #75 contre l'auto-blocage) ;
+  - Performance Max par canal (fuite vers Display, YouTube, partenaires) et produits Shopping (gaspilleurs, zombies) ;
+  - les quelque 90 contrôles du catalogue google-audit.md sont évalués par Claude (audit complet), affichés à part.
+Décisions par campagne et mot-clé et garde-fous d'ads-optimize : aucun mot-clé négatif sans rapport des termes de recherche,
+preuve de non-pertinence (tri par Claude) et contrôle du sur-blocage ; jamais de suppression d'une campagne, d'un groupe ou
+d'une annonce ; jamais un multiple de coût fixe comme seule justification (28 j ET 7 j).
 Socle commun (rapports, actions, validation, application) : pubs.py.
 """
 from __future__ import annotations
@@ -37,8 +37,14 @@ WASTE_FAIL_PCT = 30.0      # ZERO_CONV_WASTE_FAIL_PCT
 ZERO_IMPR_FAIL_PCT = 30.0  # ZERO_IMPR_KW_FAIL_PCT
 
 ACTIONS = {"pause_keyword": "Mettre le mot-clé en pause", "enable_keyword": "Réactiver le mot-clé",
-           "set_campaign_budget": "Changer le budget quotidien", "add_negative": "Ajouter un mot-clé négatif (exact)",
-           "remove_negative": "Retirer le mot-clé négatif ajouté"}
+           "set_campaign_budget": "Changer le budget quotidien", "add_negative": "Ajouter un mot-clé négatif",
+           "remove_negative": "Retirer un mot-clé négatif"}
+MATCH = {"exact": "exact", "phrase": "expression", "broad": "large"}
+SIGNALS = {  # signaux que l'API ne donne pas (ou pas toujours) : déclarés dans les réglages
+    "consent_mode": "Mode consentement Google v2 configuré sur le site",
+    "enhanced_conversions": "Conversions avancées (enhanced conversions) activées",
+    "call_assets": "Extensions d'appel utiles (les prospects appellent)",
+}
 DECISIONS = {
     "couper": ("À couper", "#C62F30"),
     "pousser": ("À pousser", "#0A7D1E"),
@@ -52,7 +58,11 @@ DEFAULTS = {
     "pubs.google.hausse_pct": "15",       # hausse de budget proposée (plafond 20 %)
     "pubs.google.min_clics": "30",        # clics minimum (28 j) pour juger un mot-clé ou un terme (seuil claude-ads)
     "pubs.google.min_conversions": "15",  # conversions minimum (28 j) avant de monter un budget (seuil claude-ads)
-    "pubs.google.min_depense_terme": "",  # dépense (28 j) à partir de laquelle un terme sans conversion est examiné (vide = coût cible)
+    "pubs.google.min_depense_terme": "",  # dépense (28 j) à partir de laquelle un terme ou n-gramme est examiné (vide = coût moyen)
+    "pubs.google.min_clics_negatif": "10",  # clics minimum avant de proposer un négatif (DEFAULT_NEGATIVE_MIN_CLICKS de claude-ads)
+    "pubs.google.signal.consent_mode": "inconnu",
+    "pubs.google.signal.enhanced_conversions": "inconnu",
+    "pubs.google.signal.call_assets": "inconnu",
 }
 
 
@@ -63,7 +73,8 @@ def thresholds(p: dict[str, str]) -> dict:
         "hausse_pct": max(1.0, min(MAX_HAUSSE, _f(p.get("pubs.google.hausse_pct"), 15.0))),
         "min_clics": _f(p.get("pubs.google.min_clics"), 30.0),
         "min_conversions": _f(p.get("pubs.google.min_conversions"), 15.0),
-        "min_depense_terme": _f(p.get("pubs.google.min_depense_terme"), target or 20.0),
+        "min_depense_terme": _f(p.get("pubs.google.min_depense_terme")),
+        "min_clics_negatif": int(_f(p.get("pubs.google.min_clics_negatif"), 10.0)),
     }
 
 
@@ -117,41 +128,217 @@ def _windows(today: date | None = None) -> dict[str, tuple[str, str]]:
 
 CAMPAIGN_FIELDS = ("campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, campaign.bidding_strategy_type, "
                    "campaign.primary_status_reasons, campaign.target_cpa.target_cpa_micros, campaign.maximize_conversions.target_cpa_micros, "
+                   "campaign.target_roas.target_roas, campaign.maximize_conversion_value.target_roas, "
                    "campaign_budget.resource_name, campaign_budget.amount_micros, campaign_budget.explicitly_shared, "
-                   "metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions, metrics.search_impression_share, "
-                   "metrics.search_budget_lost_impression_share, metrics.search_rank_lost_impression_share")
+                   "metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions, metrics.conversions_value, "
+                   "metrics.search_impression_share, metrics.search_budget_lost_impression_share, metrics.search_rank_lost_impression_share")
 KW_FIELDS = ("campaign.id, campaign.name, ad_group.id, ad_group.name, ad_group_criterion.criterion_id, ad_group_criterion.keyword.text, "
              "ad_group_criterion.keyword.match_type, ad_group_criterion.status, ad_group_criterion.negative, "
              "ad_group_criterion.quality_info.quality_score")
+METRICS = "metrics.cost_micros, metrics.clicks, metrics.impressions, metrics.conversions, metrics.conversions_value"
+# Requêtes complémentaires : une erreur (fonction absente du compte, champ refusé) ne bloque pas le reste.
+EXTRA = {
+    "negatifs_campagne": ("SELECT campaign.id, campaign.name, campaign_criterion.criterion_id, campaign_criterion.resource_name, "
+                          "campaign_criterion.keyword.text, campaign_criterion.keyword.match_type FROM campaign_criterion "
+                          "WHERE campaign_criterion.type = 'KEYWORD' AND campaign_criterion.negative = TRUE "
+                          "AND campaign.status != 'REMOVED'"),
+    "listes_negatives": ("SELECT shared_set.id, shared_set.name, shared_criterion.keyword.text, shared_criterion.keyword.match_type "
+                         "FROM shared_criterion WHERE shared_set.type = 'NEGATIVE_KEYWORDS' AND shared_set.status = 'ENABLED'"),
+    "listes_campagnes": ("SELECT campaign.id, shared_set.id FROM campaign_shared_set WHERE shared_set.type = 'NEGATIVE_KEYWORDS' "
+                         "AND campaign_shared_set.status = 'ENABLED' AND campaign.status != 'REMOVED'"),
+    "conversions": ("SELECT conversion_action.id, conversion_action.name, conversion_action.status, conversion_action.primary_for_goal, "
+                    "conversion_action.category, conversion_action.type, conversion_action.origin, conversion_action.counting_type, "
+                    "conversion_action.include_in_conversions_metric FROM conversion_action WHERE conversion_action.status != 'REMOVED'"),
+    "conversions_volume": ("SELECT segments.conversion_action, metrics.all_conversions, metrics.all_conversions_value FROM customer "
+                           "WHERE segments.date BETWEEN '{a}' AND '{b}'"),
+    "suivi_conversions": ("SELECT customer.conversion_tracking_setting.enhanced_conversions_for_leads_enabled, "
+                          "customer.conversion_tracking_setting.accepted_customer_data_terms, "
+                          "customer.conversion_tracking_setting.google_ads_conversion_customer FROM customer"),
+    "elements_campagne": ("SELECT campaign.id, asset.type, campaign_asset.field_type FROM campaign_asset "
+                          "WHERE campaign_asset.status = 'ENABLED' AND campaign.status != 'REMOVED'"),
+    "elements_compte": "SELECT asset.type, customer_asset.field_type FROM customer_asset WHERE customer_asset.status = 'ENABLED'",
+    "parametres_campagnes": ("SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, "
+                             "campaign.bidding_strategy_type, campaign.network_settings.target_search_network, "
+                             "campaign.network_settings.target_content_network, campaign.network_settings.target_partner_search_network, "
+                             "campaign.geo_target_type_setting.positive_geo_target_type, campaign.start_date, "
+                             "campaign.url_expansion_opt_out FROM campaign WHERE campaign.status != 'REMOVED'"),
+    "ciblages": ("SELECT campaign.id, campaign_criterion.type, campaign_criterion.negative FROM campaign_criterion "
+                 "WHERE campaign_criterion.type IN ('LOCATION', 'AD_SCHEDULE', 'USER_LIST', 'AUDIENCE', 'LANGUAGE', 'DEVICE') "
+                 "AND campaign.status != 'REMOVED'"),
+    "annonces": ("SELECT campaign.id, ad_group.id, ad_group.name, ad_group_ad.ad.id, ad_group_ad.ad.type, ad_group_ad.status, "
+                 "ad_group_ad.ad_strength, ad_group_ad.policy_summary.approval_status, ad_group_ad.ad.final_urls, "
+                 "ad_group_ad.ad.responsive_search_ad.headlines, ad_group_ad.ad.responsive_search_ad.descriptions "
+                 "FROM ad_group_ad WHERE ad_group_ad.status != 'REMOVED' AND campaign.status != 'REMOVED' "
+                 "AND ad_group.status != 'REMOVED'"),
+    "pmax_canaux": (f"SELECT campaign.id, campaign.name, segments.ad_network_type, {METRICS} FROM campaign "
+                    "WHERE campaign.advertising_channel_type = 'PERFORMANCE_MAX' AND segments.date BETWEEN '{a}' AND '{b}'"),
+    "produits": (f"SELECT segments.product_item_id, segments.product_title, {METRICS} FROM shopping_performance_view "
+                 "WHERE segments.date BETWEEN '{a}' AND '{b}'"),
+    "recommandations_auto": "SELECT recommendation_subscription.type, recommendation_subscription.status FROM recommendation_subscription",
+}
 
 
 def fetch(client: GoogleAds, log: Callable[[str], None] = print, today: date | None = None) -> dict:
     w = _windows(today)
-    info = client.search("SELECT customer.descriptive_name, customer.currency_code FROM customer")
+    info = client.search("SELECT customer.descriptive_name, customer.currency_code, customer.time_zone, "
+                         "customer.auto_tagging_enabled FROM customer")
     cust = (info[0] if info else {}).get("customer", {})
     log(f"Compte {cust.get('descriptiveName')} ({cust.get('currencyCode')}) : campagnes, mots-clés et termes de recherche")
-    raw = {"compte": {"name": cust.get("descriptiveName"), "currency": cust.get("currencyCode")}, "fenetres": w}
+    raw = {"compte": {"name": cust.get("descriptiveName"), "currency": cust.get("currencyCode"),
+                      "fuseau": cust.get("timeZone"), "auto_tagging": cust.get("autoTaggingEnabled")},
+           "fenetres": w, "avertissements": [], "customer_id": client.customer}
     for k, (a, b) in w.items():
         raw[f"campagnes_{k}"] = client.search(f"SELECT {CAMPAIGN_FIELDS} FROM campaign WHERE segments.date BETWEEN '{a}' AND '{b}' "
                                               "AND campaign.status != 'REMOVED'")
-        raw[f"mots_cles_{k}"] = client.search(f"SELECT {KW_FIELDS}, metrics.cost_micros, metrics.clicks, metrics.impressions, "
-                                              f"metrics.conversions FROM keyword_view WHERE segments.date BETWEEN '{a}' AND '{b}' "
-                                              "AND ad_group_criterion.status != 'REMOVED' AND campaign.status != 'REMOVED'")
+        raw[f"mots_cles_{k}"] = client.search(f"SELECT {KW_FIELDS}, {METRICS} FROM keyword_view WHERE segments.date BETWEEN '{a}' "
+                                              f"AND '{b}' AND ad_group_criterion.status != 'REMOVED' AND campaign.status != 'REMOVED'")
     a, b = w["28j"]
     raw["termes_28j"] = client.search("SELECT search_term_view.search_term, search_term_view.status, campaign.id, campaign.name, "
-                                      "ad_group.id, ad_group.name, metrics.cost_micros, metrics.clicks, metrics.impressions, "
-                                      f"metrics.conversions FROM search_term_view WHERE segments.date BETWEEN '{a}' AND '{b}'")
+                                      f"ad_group.id, ad_group.name, segments.search_term_match_type, {METRICS} FROM search_term_view "
+                                      f"WHERE segments.date BETWEEN '{a}' AND '{b}'")
     raw["mots_cles"] = client.search(f"SELECT {KW_FIELDS} FROM ad_group_criterion WHERE ad_group_criterion.type = 'KEYWORD' "
                                      "AND ad_group_criterion.status != 'REMOVED' AND ad_group.status != 'REMOVED' "
                                      "AND campaign.status != 'REMOVED'")
-    raw["negatifs_campagne"] = client.search("SELECT campaign.id, campaign_criterion.criterion_id, campaign_criterion.keyword.text, "
-                                             "campaign_criterion.keyword.match_type FROM campaign_criterion "
-                                             "WHERE campaign_criterion.type = 'KEYWORD' AND campaign_criterion.negative = TRUE")
-    raw["conversions"] = client.search("SELECT conversion_action.id, conversion_action.name, conversion_action.status, "
-                                       "conversion_action.primary_for_goal, conversion_action.category FROM conversion_action "
-                                       "WHERE conversion_action.status = 'ENABLED'")
-    log(f"{len(raw['campagnes_28j'])} campagnes, {len(raw['mots_cles'])} mots-clés, {len(raw['termes_28j'])} lignes de termes de recherche")
+    channels = {(r.get("campaign") or {}).get("advertisingChannelType") for r in raw["campagnes_28j"]}
+    for name, query in EXTRA.items():
+        if name == "pmax_canaux" and "PERFORMANCE_MAX" not in channels:
+            continue
+        if name == "produits" and not channels & {"SHOPPING", "PERFORMANCE_MAX"}:
+            continue
+        try:
+            raw[name] = client.search(query.replace("{a}", a).replace("{b}", b))
+        except Exception as exc:  # noqa: BLE001
+            raw[name] = []
+            raw["avertissements"].append(f"{name} : {str(exc)[:200]}")
+    log(f"{len(raw['campagnes_28j'])} campagnes, {len(raw['mots_cles'])} mots-clés, {len(raw['termes_28j'])} lignes de termes "
+        f"de recherche, {len(raw.get('annonces', []))} annonces" + (f" ({len(raw['avertissements'])} lecture(s) partielle(s))"
+                                                                    if raw["avertissements"] else ""))
     return raw
+
+
+# ------------------------------------------------------------------ format du moteur claude-ads (AccountSnapshot)
+PMAX_NETWORK = {"SEARCH": "SEARCH", "SEARCH_PARTNERS": "SEARCH_PARTNERS", "CONTENT": "DISPLAY", "YOUTUBE": "YOUTUBE",
+                "YOUTUBE_SEARCH": "YOUTUBE", "YOUTUBE_WATCH": "YOUTUBE", "DISCOVER": "DISCOVER", "GMAIL": "GMAIL", "MAPS": "MAPS",
+                "GOOGLE_TV": "YOUTUBE", "MIXED": "MIXED"}
+YES = {"oui": True, "non": False}
+
+
+def _signal(v: str | None):
+    v = (v or "inconnu").strip().lower()
+    return "not_applicable" if v == "sans_objet" else YES.get(v)
+
+
+def snapshot(raw: dict, p: dict[str, str]) -> dict:
+    """Compte Google (28 jours) au format AccountSnapshot du moteur claude-ads."""
+    a, b = raw.get("fenetres", _windows())["28j"]
+    camps = []
+    for row in raw.get("campagnes_28j", []):
+        c, m = row.get("campaign", {}), _m(row)
+        tcpa = (_f((c.get("targetCpa") or {}).get("targetCpaMicros")) or _f((c.get("maximizeConversions") or {}).get("targetCpaMicros"))
+                or 0) / MICROS or None
+        troas = _f((c.get("targetRoas") or {}).get("targetRoas")) or _f((c.get("maximizeConversionValue") or {}).get("targetRoas"))
+        rec = {"campaign_id": str(c.get("id")), "name": c.get("name"), "status": str(c.get("status") or "").lower(),
+               "channel_type": c.get("advertisingChannelType"), "spend": m["depense"], "impressions": m["impressions"],
+               "clicks": m["clics"], "conversions": m["conversions"], "conversion_value": m["valeur"],
+               "bidding_strategy": str(c.get("biddingStrategyType") or "").lower() or None, "target_cpa": tcpa, "target_roas": troas,
+               "search_is": m["part_impr"], "is_lost_budget": m["perte_budget"], "is_lost_rank": m["perte_rang"]}
+        camps.append({k: v for k, v in rec.items() if v is not None})
+    pos_scope = {}
+    keywords = []
+    for row in raw.get("mots_cles", []):
+        crit, ag, c = row.get("adGroupCriterion", {}), row.get("adGroup", {}), row.get("campaign", {})
+        kwd = crit.get("keyword") or {}
+        rec = {"keyword": kwd.get("text"), "is_negative": bool(crit.get("negative")), "match_type": str(kwd.get("matchType") or "").lower(),
+               "campaign_id": str(c.get("id")), "campaign_name": c.get("name"), "ad_group_id": str(ag.get("id")),
+               "ad_group_name": ag.get("name"), "criterion_id": str(crit.get("criterionId")), "status": str(crit.get("status") or "").lower()}
+        if rec["is_negative"]:
+            rec["scope"] = "ad_group"
+        keywords.append(rec)
+        pos_scope[(rec["ad_group_id"], rec["criterion_id"])] = rec
+    for row in raw.get("mots_cles_28j", []):
+        crit, ag = row.get("adGroupCriterion", {}), row.get("adGroup", {})
+        rec = pos_scope.get((str(ag.get("id")), str(crit.get("criterionId"))))
+        if rec:
+            m = _m(row)
+            rec.update({"impressions": m["impressions"], "clicks": m["clics"], "spend": m["depense"], "conversions": m["conversions"]})
+    for row in raw.get("negatifs_campagne", []):
+        cc, c = row.get("campaignCriterion", {}), row.get("campaign", {})
+        kwd = cc.get("keyword") or {}
+        keywords.append({"keyword": kwd.get("text"), "is_negative": True, "match_type": str(kwd.get("matchType") or "").lower(),
+                         "scope": "campaign", "campaign_id": str(c.get("id")), "campaign_name": c.get("name"),
+                         "criterion_id": str(cc.get("criterionId")), "status": "enabled"})
+    attached = defaultdict(list)
+    for row in raw.get("listes_campagnes", []):
+        attached[str((row.get("sharedSet") or {}).get("id"))].append(str((row.get("campaign") or {}).get("id")))
+    for row in raw.get("listes_negatives", []):
+        ss, kwd = row.get("sharedSet", {}), (row.get("sharedCriterion") or {}).get("keyword") or {}
+        if attached.get(str(ss.get("id"))):
+            keywords.append({"keyword": kwd.get("text"), "is_negative": True, "match_type": str(kwd.get("matchType") or "").lower(),
+                             "scope": "shared_list", "campaign_ids": attached[str(ss.get("id"))], "list_name": ss.get("name"),
+                             "status": "enabled"})
+    terms = []
+    for row in raw.get("termes_28j", []):
+        st, c, ag, m = row.get("searchTermView", {}), row.get("campaign", {}), row.get("adGroup", {}), _m(row)
+        terms.append({"search_term": st.get("searchTerm"), "campaign_id": str(c.get("id")), "campaign_name": c.get("name"),
+                      "ad_group_id": str(ag.get("id")), "ad_group_name": ag.get("name"),
+                      "added_excluded": {"ADDED": "added", "EXCLUDED": "excluded", "ADDED_EXCLUDED": "excluded"}.get(st.get("status")),
+                      "match_type": str((row.get("segments") or {}).get("searchTermMatchType") or "").lower() or None,
+                      "impressions": m["impressions"], "clicks": m["clics"], "spend": m["depense"], "conversions": m["conversions"],
+                      "conversion_value": m["valeur"]})
+    volume = {}
+    for row in raw.get("conversions_volume", []):
+        rn = str((row.get("segments") or {}).get("conversionAction") or "")
+        volume[rn.rsplit("/", 1)[-1]] = (_f((row.get("metrics") or {}).get("allConversions"), 0.0),
+                                        _f((row.get("metrics") or {}).get("allConversionsValue"), 0.0))
+    tracking = ((raw.get("suivi_conversions") or [{}])[0].get("customer") or {}).get("conversionTrackingSetting") or {}
+    convs = []
+    for row in raw.get("conversions", []):
+        ca = row.get("conversionAction", {})
+        vol = volume.get(str(ca.get("id")))
+        rec = {"name": ca.get("name"), "action_id": str(ca.get("id")), "primary_for_goal": bool(ca.get("primaryForGoal")),
+               "status": str(ca.get("status") or "").lower(), "category": ca.get("category"), "origin": ca.get("origin"),
+               "counting_type": str(ca.get("countingType") or "").lower() or None, "type": ca.get("type"),
+               "conversions": vol[0] if vol else None, "conversion_value": vol[1] if vol else None}
+        if tracking.get("enhancedConversionsForLeadsEnabled") is not None and ca.get("category") in (
+                "SUBMIT_LEAD_FORM", "IMPORTED_LEAD", "QUALIFIED_LEAD", "CONVERTED_LEAD", "CONTACT", "SIGNUP", "BOOK_APPOINTMENT"):
+            rec["enhanced_conversions_enabled"] = bool(tracking.get("enhancedConversionsForLeadsEnabled"))
+        convs.append({k: v for k, v in rec.items() if v is not None})
+    asset_types = {str((r.get("asset") or {}).get("type")) for r in raw.get("elements_campagne", []) + raw.get("elements_compte", [])}
+    signals = {}
+    for name in SIGNALS:
+        v = _signal(p.get(f"pubs.google.signal.{name}"))
+        if v is not None:
+            signals[name] = v
+    if "call_assets" not in signals and ("elements_campagne" in raw or "elements_compte" in raw) and "CALL" in asset_types:
+        signals["call_assets"] = True
+    if not sum(c.get("conversions", 0) for c in camps):
+        signals["conversion_cold_start"] = True
+    pmax = []
+    for row in raw.get("pmax_canaux", []):
+        c, m = row.get("campaign", {}), _m(row)
+        net = str((row.get("segments") or {}).get("adNetworkType") or "UNKNOWN")
+        pmax.append({"campaign_id": str(c.get("id")), "campaign_name": c.get("name"), "channel": PMAX_NETWORK.get(net, net),
+                     "spend": m["depense"], "impressions": m["impressions"], "clicks": m["clics"], "conversions": m["conversions"],
+                     "conversion_value": m["valeur"]})
+    products = []
+    for row in raw.get("produits", []):
+        sg, m = row.get("segments", {}), _m(row)
+        products.append({"product_id": sg.get("productItemId"), "title": sg.get("productTitle"), "impressions": m["impressions"],
+                         "clicks": m["clics"], "spend": m["depense"], "conversions": m["conversions"], "conversion_value": m["valeur"]})
+    snap = {"schema_version": "1.0.0", "account": {"platform": "google", "account_id": str(raw.get("customer_id") or "google"),
+                                                   "name": (raw.get("compte") or {}).get("name") or "Google Ads"},
+            "window": {"start": a, "end": b}, "currency": (raw.get("compte") or {}).get("currency") or "EUR",
+            "spend": sum(c.get("spend", 0) for c in camps), "campaigns": camps, "creatives": [], "conversions": [], "budgets": [],
+            "search_terms": terms, "keywords": keywords, "account_signals": signals}
+    if "conversions" in raw:
+        snap["conversion_actions"] = convs
+    if pmax:
+        snap["pmax_channels"] = pmax
+    if products:
+        snap["products"] = products
+    if raw.get("avertissements"):
+        snap["data_quality_warnings"] = list(raw["avertissements"])
+    return snap
 
 
 # ------------------------------------------------------------------ analyse (sans réseau : testable)
@@ -160,11 +347,12 @@ def _m(row: dict) -> dict:
     spend = int(m.get("costMicros") or 0) / MICROS
     impr, clicks, conv = _f(m.get("impressions"), 0.0), _f(m.get("clicks"), 0.0), _f(m.get("conversions"), 0.0)
     return {"depense": spend, "impressions": impr, "clics": clicks, "conversions": conv, "cpa": spend / conv if conv else None,
+            "valeur": _f(m.get("conversionsValue"), 0.0),
             "ctr": clicks / impr * 100 if impr else None, "part_impr": _f(m.get("searchImpressionShare")),
             "perte_budget": _f(m.get("searchBudgetLostImpressionShare")), "perte_rang": _f(m.get("searchRankLostImpressionShare"))}
 
 
-EMPTY = {"depense": 0.0, "impressions": 0.0, "clics": 0.0, "conversions": 0.0, "cpa": None, "ctr": None, "part_impr": None,
+EMPTY = {"depense": 0.0, "impressions": 0.0, "clics": 0.0, "conversions": 0.0, "cpa": None, "valeur": 0.0, "ctr": None, "part_impr": None,
          "perte_budget": None, "perte_rang": None}
 
 
@@ -174,6 +362,222 @@ def _norm(text: str) -> str:
 
 def _pc(v: float | None) -> str:
     return "—" if v is None else f"{v * 100:.0f} %"
+
+
+STOPWORDS = {"de", "des", "du", "la", "le", "les", "un", "une", "et", "en", "pour", "sur", "avec", "a", "à", "au", "aux", "d", "l",
+             "the", "for", "and", "of", "to", "in", "par", "dans", "ou", "est", "qui", "que", "pas", "plus", "mon", "ma", "mes"}
+
+
+def _scope_ids(niveau: str, cid: str, agid: str | None) -> str:
+    return f"g:{agid}" if niveau == "groupe" else f"c:{cid}"
+
+
+def _negative_candidates(snap: dict, ng: dict, t: dict, cold: bool) -> tuple[list[dict], list[dict]]:
+    """Candidats aux mots-clés négatifs, filtrés par les garde-fous de claude-ads, avant le tri de pertinence par Claude.
+
+    1. Termes : générateur de négatifs de claude-ads (generate_google_ads_editor_csv) : sans conversion, au moins
+       min_clics_negatif clics et un coût moyen par conversion de dépense, jamais un terme qui bloquerait un mot-clé actif
+       (garde-fou #75), correspondance exacte au niveau du groupe d'annonces.
+    2. N-grammes : mots ou groupes de 2-3 mots qui gaspillent sur plusieurs requêtes (analyze_search_term_ngrams), en
+       correspondance « expression » au niveau de la campagne, refusés s'ils bloqueraient un mot-clé positif (même garde-fou)
+       ou une recherche qui convertit.
+    """
+    from . import pubs_engine as eng
+
+    terms = snap.get("search_terms") or []
+    skipped: list[dict] = []
+    if cold or not terms or ng.get("conversions_known") is False:
+        return [], skipped
+    floor = t["min_depense_terme"] or (_f(ng.get("total_spend"), 0.0) / _f(ng.get("total_conversions"), 0.0)
+                                       if _f(ng.get("total_conversions"), 0.0) else 0.0)
+    ids = {}
+    for r in terms:
+        ids.setdefault((r.get("campaign_name"), r.get("ad_group_name")), (r["campaign_id"], r["ad_group_id"]))
+    positives = [k for k in snap.get("keywords") or [] if k.get("is_negative") is False
+                 and k.get("status") not in ("removed", "deleted")] + eng.search_term_report_positives(terms)
+    existing = {(k.get("campaign_id"), eng.term_key(k.get("keyword") or "")) for k in snap.get("keywords") or [] if k.get("is_negative")}
+
+    # --- n-grammes
+    out: list[dict] = []
+    chosen: list[tuple[str, tuple[str, ...]]] = []
+    full = eng.analyze_search_term_ngrams(terms, top_n=80)
+    for g in sorted(full.get("top_wasted_ngrams") or [], key=lambda g: (g["n"], -_f(g.get("zero_conv_spend"), 0.0))):
+        toks = eng._tokens(g["ngram"])
+        if (_f(g.get("conversions"), 0.0) or g.get("term_count", 0) < 2 or _f(g.get("clicks"), 0.0) < t["min_clics_negatif"]
+                or _f(g.get("zero_conv_spend"), 0.0) < floor or all(x in STOPWORDS or len(x) < 3 for x in toks)):
+            continue
+        if any(any(toks[i:i + len(c)] == c for i in range(len(toks) - len(c) + 1)) for _, c in chosen):
+            continue  # déjà couvert par un n-gramme plus court
+        by_camp: dict[str, dict] = {}
+        for r in terms:
+            rt = eng._tokens(r.get("search_term") or "")
+            if any(rt[i:i + len(toks)] == toks for i in range(len(rt) - len(toks) + 1)):
+                e = by_camp.setdefault(r["campaign_id"], {"nom": r.get("campaign_name"), "depense": 0.0, "clics": 0.0, "conv": 0.0,
+                                                          "termes": set(), "convertit": []})
+                e["depense"] += _f(r.get("spend"), 0.0)
+                e["clics"] += _f(r.get("clicks"), 0.0)
+                e["conv"] += _f(r.get("conversions"), 0.0)
+                e["termes"].add(r.get("search_term"))
+                if _f(r.get("conversions"), 0.0):
+                    e["convertit"].append(r.get("search_term"))
+        for cid, e in by_camp.items():
+            if e["conv"] or len(e["termes"]) < 2 or e["clics"] < t["min_clics_negatif"] or (cid, eng.term_key(g["ngram"])) in existing:
+                continue
+            neg = {"keyword": g["ngram"], "is_negative": True, "match_type": "phrase", "scope": "campaign", "campaign_id": cid,
+                   "campaign_name": e["nom"]}
+            blocked = next((pos for pos in positives if eng._negative_in_scope(neg, pos) is not False
+                            and eng._negative_blocks_positive(toks, "phrase", eng._tokens(pos.get("keyword") or ""))), None)
+            if blocked:
+                skipped.append({"terme": g["ngram"], "campagne": e["nom"], "raison": f"bloquerait le mot-clé « {blocked.get('keyword')} »"})
+                continue
+            out.append({"id": f"c:{cid}|phrase|{g['ngram']}", "type_cand": "ngramme", "terme": g["ngram"], "campagne_id": cid,
+                        "campagne": e["nom"], "niveau": "campagne", "correspondance": "phrase", "depense": e["depense"],
+                        "clics": e["clics"], "conversions": 0.0, "requetes": len(e["termes"]), "exemples": sorted(e["termes"])[:4]})
+            chosen.append((cid, toks))
+        if len([c for c in out if c["type_cand"] == "ngramme"]) >= 15:
+            break
+
+    # --- termes (générateur de claude-ads)
+    try:
+        exp = eng.generate_google_ads_editor_csv(snap, kind="negatives", max_rows=60, min_clicks=t["min_clics_negatif"],
+                                                 min_spend=floor)
+    except eng.EditorExportError as exc:
+        skipped.append({"terme": "—", "campagne": "—", "raison": str(exc)[:200]})
+        return out, skipped
+    for c in exp.get("skipped_conflicts") or []:
+        skipped.append({"terme": c.get("candidate_negative"), "campagne": c.get("campaign"),
+                        "raison": f"bloquerait le mot-clé « {c.get('blocked_positive')} »"})
+    import csv
+    import io
+
+    stats = defaultdict(lambda: {"depense": 0.0, "clics": 0.0})
+    for r in terms:
+        s_ = stats[(r["campaign_id"], r["ad_group_id"], eng.term_key(r.get("search_term") or ""))]
+        s_["depense"] += _f(r.get("spend"), 0.0)
+        s_["clics"] += _f(r.get("clicks"), 0.0)
+    for row in csv.DictReader(io.StringIO(exp.get("csv_text") or "")):
+        cid, agid = ids.get((row.get("Campaign"), row.get("Ad Group") or None), (None, None))
+        if cid is None:
+            cid, agid = ids.get((row.get("Campaign"), row.get("Ad Group")), (None, None))
+        if cid is None:
+            continue
+        text, toks = row["Keyword"], eng._tokens(row["Keyword"])
+        if any(c == cid and any(toks[i:i + len(n)] == n for i in range(len(toks) - len(n) + 1)) for c, n in chosen):
+            continue  # couvert par un n-gramme proposé
+        niveau = "groupe" if row.get("Ad Group") else "campagne"
+        st = stats[(cid, agid, eng.term_key(text))]
+        out.append({"id": f"{_scope_ids(niveau, cid, agid)}|exact|{text}", "type_cand": "terme", "terme": text, "campagne_id": cid,
+                    "campagne": row.get("Campaign"), "groupe_id": agid, "groupe": row.get("Ad Group"), "niveau": niveau,
+                    "correspondance": "exact", "depense": st["depense"], "clics": st["clics"], "conversions": 0.0})
+        if len([c for c in out if c["type_cand"] == "terme"]) >= 25:
+            break
+    return out, skipped
+
+
+def _unblock_proposals(blocking: dict, snap: dict) -> list[dict]:
+    """Négatifs qui bloquent un mot-clé actif (G14) : retrait proposé quand le négatif est au niveau d'une campagne ou d'un groupe.
+    Un négatif d'une liste partagée est seulement signalé (à corriger dans la liste, elle sert peut-être ailleurs)."""
+    out, seen = [], set()
+    negs = [k for k in snap.get("keywords") or [] if k.get("is_negative")]
+    for c in blocking.get("conflicts") or []:
+        scope = c.get("scope")
+        if scope not in ("campaign", "ad_group"):
+            c["manuel"] = True
+            continue
+        n = next((k for k in negs if k.get("scope") == scope and k.get("keyword") == c["negative_keyword"]
+                  and str(k.get("match_type")) == str(c.get("negative_match_type"))
+                  and k.get("campaign_id") == c.get("campaign_id")
+                  and (scope == "campaign" or k.get("ad_group_id") == c.get("ad_group_id"))), None)
+        if not n:
+            c["manuel"] = True
+            continue
+        niveau = "groupe" if scope == "ad_group" else "campagne"
+        cible = f"{_scope_ids(niveau, n['campaign_id'], n.get('ad_group_id'))}|{n['match_type']}|{n['keyword']}"
+        if cible in seen:
+            continue
+        seen.add(cible)
+        where = f"groupe « {n.get('ad_group_name')} »" if niveau == "groupe" else f"campagne « {n.get('campaign_name')} »"
+        why = (f"Le mot-clé négatif « {n['keyword']} » ({MATCH.get(n['match_type'], n['match_type'])}, {where}) empêche le mot-clé "
+               f"actif « {c['positive_keyword']} » de diffuser (G14, détection claude-ads).")
+        out.append({"type": "remove_negative", "cible_id": cible, "cible_nom": f"« {n['keyword']} » · {n.get('campaign_name')}",
+                    "avant": {"negatif": True}, "apres": {"negatif": False}, "raison": why, "garde_fous": [
+                        _gate("Délai de conversion", True, "Sans objet : le mot-clé bloqué ne peut pas diffuser du tout."),
+                        _gate("Volume suffisant", True, "Le blocage est certain : le négatif contient exactement le mot-clé positif."),
+                        _gate("Hypothèse contraire", True, "Le négatif a peut-être été ajouté exprès pour couper ce mot-clé : dans ce "
+                              "cas, mettez plutôt le mot-clé en pause dans Google Ads et refusez cette proposition."),
+                        _gate("Conditions limites", True, "Seul ce négatif est retiré ; le mot-clé reste tel quel."),
+                        _gate("Retour arrière", True, "Remettre exactement le même négatif en un clic depuis l'historique."),
+                    ]})
+    return out
+
+
+def inventory(raw: dict) -> dict:
+    """Inventaire compact du compte pour l'audit complet par Claude (structure, annonces, extensions, ciblages, mesure)."""
+    camps = {}
+    for row in raw.get("parametres_campagnes", []):
+        c = row.get("campaign", {})
+        ns = c.get("networkSettings") or {}
+        camps[str(c.get("id"))] = {"nom": c.get("name"), "statut": c.get("status"), "type": c.get("advertisingChannelType"),
+                                   "enchere": c.get("biddingStrategyType"), "reseau_recherche": ns.get("targetSearchNetwork"),
+                                   "reseau_display": ns.get("targetContentNetwork"),
+                                   "partenaires_recherche": ns.get("targetPartnerSearchNetwork"),
+                                   "ciblage_geo": (c.get("geoTargetTypeSetting") or {}).get("positiveGeoTargetType"),
+                                   "debut": c.get("startDate"), "expansion_url_desactivee": c.get("urlExpansionOptOut"),
+                                   "elements": defaultdict(int), "ciblages": defaultdict(int), "groupes": set(), "annonces": 0,
+                                   "force_annonces": defaultdict(int), "refusees": 0}
+    for row in raw.get("elements_campagne", []):
+        c = camps.get(str((row.get("campaign") or {}).get("id")))
+        if c:
+            c["elements"][str((row.get("campaignAsset") or {}).get("fieldType") or (row.get("asset") or {}).get("type"))] += 1
+    for row in raw.get("ciblages", []):
+        c = camps.get(str((row.get("campaign") or {}).get("id")))
+        if c:
+            cc = row.get("campaignCriterion") or {}
+            c["ciblages"][str(cc.get("type")) + (" (exclusion)" if cc.get("negative") else "")] += 1
+    urls, rsa = defaultdict(int), []
+    for row in raw.get("annonces", []):
+        c = camps.get(str((row.get("campaign") or {}).get("id")))
+        ad = row.get("adGroupAd") or {}
+        if not c or ad.get("status") != "ENABLED":
+            continue
+        c["groupes"].add(str((row.get("adGroup") or {}).get("id")))
+        c["annonces"] += 1
+        c["force_annonces"][str(ad.get("adStrength") or "—")] += 1
+        if (ad.get("policySummary") or {}).get("approvalStatus") in ("DISAPPROVED", "APPROVED_LIMITED"):
+            c["refusees"] += 1
+        a_ = ad.get("ad") or {}
+        for u in a_.get("finalUrls") or []:
+            urls[u] += 1
+        r = a_.get("responsiveSearchAd")
+        if r and len(rsa) < 12:
+            rsa.append({"campagne": c["nom"], "groupe": (row.get("adGroup") or {}).get("name"), "force": ad.get("adStrength"),
+                        "titres": [h.get("text") for h in r.get("headlines") or []][:15],
+                        "titres_epingles": sum(1 for h in r.get("headlines") or [] if h.get("pinnedField")),
+                        "descriptions": [d.get("text") for d in r.get("descriptions") or []][:4]})
+    kw_by_group = defaultdict(int)
+    match = defaultdict(int)
+    for row in raw.get("mots_cles", []):
+        crit = row.get("adGroupCriterion") or {}
+        if not crit.get("negative") and crit.get("status") == "ENABLED":
+            kw_by_group[str((row.get("adGroup") or {}).get("id"))] += 1
+            match[str((crit.get("keyword") or {}).get("matchType"))] += 1
+    for c in camps.values():
+        c["groupes"] = len(c["groupes"])
+        for k in ("elements", "ciblages", "force_annonces"):
+            c[k] = dict(c[k])
+    compte_elements = defaultdict(int)
+    for row in raw.get("elements_compte", []):
+        compte_elements[str((row.get("customerAsset") or {}).get("fieldType") or (row.get("asset") or {}).get("type"))] += 1
+    sizes = sorted(kw_by_group.values())
+    return {"compte": raw.get("compte"), "campagnes": list(camps.values()), "elements_compte": dict(compte_elements),
+            "mots_cles_par_groupe": {"min": sizes[0], "max": sizes[-1], "median": sizes[len(sizes) // 2]} if sizes else None,
+            "types_correspondance": dict(match), "pages_arrivee": dict(sorted(urls.items(), key=lambda x: -x[1])[:15]),
+            "annonces_rsa": rsa, "listes_negatives": len({str((r.get("sharedSet") or {}).get("id")) for r in raw.get("listes_negatives", [])}),
+            "recommandations_auto": [{"type": (r.get("recommendationSubscription") or {}).get("type"),
+                                      "statut": (r.get("recommendationSubscription") or {}).get("status")}
+                                     for r in raw.get("recommandations_auto", [])],
+            "suivi_conversions": ((raw.get("suivi_conversions") or [{}])[0].get("customer") or {}).get("conversionTrackingSetting"),
+            "lectures_partielles": raw.get("avertissements") or []}
 
 
 def analyze(raw: dict, p: dict[str, str]) -> dict:
@@ -327,96 +731,32 @@ def analyze(raw: dict, p: dict[str, str]) -> dict:
         proposals.append({"type": "pause_keyword", "cible_id": k["id"], "cible_nom": f"{k['nom']} · {k['groupe']}",
                           "avant": {"status": "ENABLED"}, "apres": {"status": "PAUSED"}, "raison": why, "garde_fous": gates})
 
-    # --- termes de recherche (G16) : candidats aux mots-clés négatifs, triés ensuite par Claude (enrich)
-    terms: dict[tuple, dict] = {}
-    for row in raw.get("termes_28j", []):
-        st, c, ag = row.get("searchTermView", {}), row.get("campaign", {}), row.get("adGroup", {})
-        key = (_norm(st.get("searchTerm")), str(c.get("id")), str(ag.get("id")))
-        if not key[0]:
-            continue
-        e = terms.setdefault(key, {"terme": st.get("searchTerm"), "statut": st.get("status"), "campagne_id": key[1],
-                                   "campagne": c.get("name"), "groupe": ag.get("name"),
-                                   "depense": 0.0, "clics": 0.0, "impressions": 0.0, "conversions": 0.0})
-        m = _m(row)
-        for f_ in ("depense", "clics", "impressions", "conversions"):
-            e[f_] += m[f_]
-    term_spend = sum(x["depense"] for x in terms.values())
-    term_clicks = sum(x["clics"] for x in terms.values())
-    term_conv = sum(x["conversions"] for x in terms.values())
-    waste = sum(x["depense"] for x in terms.values() if not x["conversions"])
-    pos_texts = defaultdict(set)
-    for k in positives:
-        pos_texts[k["campagne_id"]].add(_norm(k["nom"]))
-    neg_texts = defaultdict(set)
-    for row in raw.get("negatifs_campagne", []):
-        neg_texts[str(row.get("campaign", {}).get("id"))].add(_norm((row.get("campaignCriterion", {}).get("keyword") or {}).get("text")))
-    for k in kws.values():
-        if k["negatif"]:
-            neg_texts[k["campagne_id"]].add(_norm(k["nom"]))
-    candidates = []
-    if not cold and term_clicks >= 30:
-        for (norm, cid, _ag), x in sorted(terms.items(), key=lambda kv: -kv[1]["depense"]):
-            if x["conversions"] or x["depense"] < t["min_depense_terme"] or x["clics"] < 3:
-                continue
-            if x["statut"] in ("EXCLUDED", "ADDED_EXCLUDED") or norm in neg_texts[cid]:
-                continue
-            if norm in pos_texts[cid]:  # contrôle du sur-blocage : ce terme est aussi un mot-clé positif
-                continue
-            candidates.append({**x, "id": f"{cid}|{norm}"})
-            if len(candidates) >= 40:
-                break
+    # --- moteur claude-ads : contrôles notés, score de santé, n-grammes, auto-blocage, budget, PMax, Shopping
+    from . import pubs_engine as eng
 
-    # --- contrôles du compte
-    checks = []
-    convs = raw.get("conversions", [])
-    primary = [c for c in convs if (c.get("conversionAction") or {}).get("primaryForGoal")]
-    checks.append({"id": "G42", "titre": "Actions de conversion", "ok": bool(primary),
-                   "detail": (f"{len(primary)} action(s) de conversion principale(s) active(s) : "
-                              + ", ".join((c["conversionAction"].get("name") or "") for c in primary[:4])) if primary else
-                   "Aucune action de conversion principale active : les enchères automatiques n'ont rien à optimiser."})
-    if term_spend:
-        share = waste / term_spend * 100
-        if cold or (term_conv == 0 and term_clicks < 30):
-            checks.append({"id": "G16", "titre": "Termes de recherche sans conversion", "ok": True,
-                           "detail": "Volume trop faible pour juger (démarrage à froid ou moins de 30 clics)."})
-        else:
-            checks.append({"id": "G16", "titre": "Termes de recherche sans conversion", "ok": share < WASTE_FAIL_PCT,
-                           "detail": f"{share:.0f} % de la dépense des termes de recherche ({_money(waste, cur)}) sans conversion en 28 jours."})
-    limited_names = [c["nom"] for c in camps.values() if c["statut"] == "ENABLED" and (c["7j"]["perte_budget"] or 0) >= IS_LIMIT]
-    rank_names = [c["nom"] for c in camps.values() if c["statut"] == "ENABLED" and (c["7j"]["perte_rang"] or 0) >= IS_LIMIT]
-    checks.append({"id": "G39", "titre": "Campagnes limitées par le budget", "ok": not limited_names,
-                   "detail": ("Plus de 20 % d'impressions perdues faute de budget : " + ", ".join(limited_names[:5])) if limited_names else
-                   "Aucune campagne ne perd plus de 20 % de ses impressions faute de budget."
-                   + (f" Perte au classement ≥ 20 % (annonces, enchères, qualité) : {', '.join(rank_names[:5])}." if rank_names else "")})
-    loose = [c["nom"] for c in camps.values() if c.get("cible_lache")]
-    tight = [c["nom"] for c in camps.values() if c.get("cible_serree")]
-    if any(c["cpa_cible_enchere"] for c in camps.values()):
-        checks.append({"id": "G37", "titre": "Cible d'enchère", "ok": not (loose or tight),
-                       "detail": "; ".join(filter(None, [("Cible trop lâche (> 1,25 × coût réel, campagne limitée par le budget) : "
-                                                          + ", ".join(loose)) if loose else "",
-                                                         ("Cible trop serrée (< 0,5 × coût réel, diffusion freinée) : "
-                                                          + ", ".join(tight)) if tight else ""])) or
-                       "Cibles d'enchère cohérentes avec le coût réel."})
+    snap = snapshot(raw, p)
+    diag = eng.diagnose(snap)
+    checks = eng.checks(diag)
+    ng = diag.get("search_term_ngrams") or {}
+    blocking = diag.get("keyword_self_blocking") or {}
+
+    # --- mots-clés négatifs : termes (générateur de claude-ads) et n-grammes (mots qui gaspillent sur plusieurs requêtes)
+    candidates, skipped = _negative_candidates(snap, ng, t, cold)
+    proposals.extend(_unblock_proposals(blocking, snap))
+
+    # contrôles complémentaires (hors score)
     active_kw = [k for k in positives if k["statut"] == "ENABLED" and camps.get(k["campagne_id"], {}).get("statut") == "ENABLED"]
-    if active_kw:
-        zero = [k for k in active_kw if not k["28j"]["impressions"]]
-        share = len(zero) / len(active_kw) * 100
-        checks.append({"id": "G-KW1", "titre": "Mots-clés sans impression", "ok": share <= ZERO_IMPR_FAIL_PCT,
-                       "detail": f"{len(zero)} mot(s)-clé(s) actif(s) sur {len(active_kw)} sans impression en 28 jours ({share:.0f} %)."})
     critical = [k["nom"] for k in active_kw if k["qs"] and k["qs"] <= 3 and k["28j"]["depense"] > 0]
-    checks.append({"id": "G21", "titre": "Niveau de qualité critique", "ok": not critical,
-                   "detail": ("Niveau de qualité 3/10 ou moins : " + ", ".join(critical[:6])) if critical else
+    checks.append({"id": "G21", "titre": "Niveau de qualité critique", "ok": not critical, "statut": "fail" if critical else "pass",
+                   "hors_score": True, "detail": ("Niveau de qualité 3/10 ou moins : " + ", ".join(critical[:6])) if critical else
                    "Aucun mot-clé qui dépense avec un niveau de qualité critique."})
-    blocked = [k["nom"] for k in active_kw if _norm(k["nom"]) in neg_texts[k["campagne_id"]]]
-    checks.append({"id": "G14", "titre": "Négatifs qui bloquent des mots-clés", "ok": not blocked,
-                   "detail": ("Un mot-clé négatif bloque : " + ", ".join(blocked[:5])) if blocked else
-                   "Aucun mot-clé négatif identique à un mot-clé actif de la même campagne."})
     if cold:
-        checks.append({"id": "FROID", "titre": "Démarrage à froid", "ok": False,
+        checks.append({"id": "FROID", "titre": "Démarrage à froid", "ok": False, "statut": "fail", "hors_score": True,
                        "detail": "Aucune conversion mesurée sur 28 jours : pas de décision sur le coût. Vérifiez le suivi des conversions."})
     if not target:
-        checks.append({"id": "CIBLE", "titre": "Coût cible", "ok": False,
+        checks.append({"id": "CIBLE", "titre": "Coût cible", "ok": False, "statut": "fail", "hors_score": True,
                        "detail": "Aucun coût par conversion cible : fixez-le dans les réglages pour obtenir des propositions."})
+    term_spend, waste = _f(ng.get("total_spend"), 0.0), _f(ng.get("zero_conversion_spend"), 0.0)
 
     totals = {}
     for w in ("7j", "28j"):
@@ -427,7 +767,14 @@ def analyze(raw: dict, p: dict[str, str]) -> dict:
     lignes = sorted(camps.values(), key=lambda c: -c["28j"]["depense"]) + sorted(positives, key=lambda k: -k["28j"]["depense"])
     return {"genere_le": now(), "plateforme": KEY, "compte": raw.get("compte") or {}, "devise": cur, "evenement_libelle": "Conversions",
             "seuils": t, "demarrage_froid": cold, "totaux": totals, "lignes": lignes, "propositions": proposals, "controles": checks,
-            "termes": {"depense": term_spend, "sans_conversion": waste, "candidats": candidates, "tri": "a_faire" if candidates else "rien"}}
+            "score": eng.score(diag),
+            "termes": {"depense": term_spend, "sans_conversion": waste, "candidats": candidates, "ecartes": skipped,
+                       "tri": "a_faire" if candidates else "rien"},
+            "ngrammes": {k: ng.get(k) for k in ("top_wasted_ngrams", "top_wasted_terms", "zero_conversion_spend_share_pct",
+                                                "conversions_known")},
+            "auto_blocage": blocking, "budget_part_impr": diag.get("budget_is_triage"), "pmax": diag.get("pmax_channels"),
+            "shopping": diag.get("shopping_products"), "avertissements": raw.get("avertissements") or [],
+            "inventaire": inventory(raw)}
 
 
 # ------------------------------------------------------------------ tri des termes de recherche (Claude) → mots-clés négatifs
@@ -448,13 +795,19 @@ TRI_SYSTEM = ("Tu tries des termes de recherche Google pour FLUGIA. Un terme est
 def _claude_relevance(candidates: list[dict], api_key: str | None) -> dict[str, dict]:
     from . import presse
 
-    lines = "\n".join(f"- id={c['id']} · « {c['terme']} » (campagne {c['campagne']})" for c in candidates)
-    out = presse._tool_call(presse._client(api_key), TRI_SYSTEM, f"{presse.FLUGIA}\n\nTermes à trier :\n{lines}", TRI_TOOL, max_tokens=4000)
+    def line(c: dict) -> str:
+        if c.get("type_cand") == "ngramme":
+            return (f"- id={c['id']} · mot ou expression « {c['terme']} » présent dans {c['requetes']} recherches sans conversion "
+                    f"(ex. : {', '.join('« ' + x + ' »' for x in c.get('exemples', []))}) · campagne {c['campagne']}")
+        return f"- id={c['id']} · recherche « {c['terme']} » · campagne {c['campagne']}"
+
+    lines = "\n".join(line(c) for c in candidates)
+    out = presse._tool_call(presse._client(api_key), TRI_SYSTEM, f"{presse.FLUGIA}\n\nTermes à trier :\n{lines}", TRI_TOOL, max_tokens=6000)
     return {x["id"]: x for x in out.get("termes", []) if isinstance(x, dict) and "id" in x}
 
 
 def enrich(analysis: dict, api_key: str | None = None, classifier: Callable[[list[dict]], dict] | None = None) -> None:
-    """Fait trier les termes candidats ; ceux jugés non pertinents deviennent des propositions de mot-clé négatif exact."""
+    """Fait trier les candidats ; ceux jugés non pertinents deviennent des propositions de mot-clé négatif."""
     cands = analysis["termes"]["candidats"]
     if not cands:
         return
@@ -465,22 +818,74 @@ def enrich(analysis: dict, api_key: str | None = None, classifier: Callable[[lis
         c["pertinent"], c["raison_tri"] = (None, None) if v is None else (bool(v["pertinent"]), v.get("raison"))
         if v is None or v["pertinent"]:
             continue
-        cid = c["campagne_id"]
-        why = (f"« {c['terme']} » : {_money(c['depense'], cur)} et {c['clics']:.0f} clics en 28 jours sans conversion. "
-               f"{v.get('raison') or ''}").strip()
+        ngram = c.get("type_cand") == "ngramme"
+        what = (f"« {c['terme']} » revient dans {c['requetes']} recherches sans conversion" if ngram else f"« {c['terme']} »")
+        why = f"{what} : {_money(c['depense'], cur)} et {c['clics']:.0f} clics en 28 jours sans conversion. {v.get('raison') or ''}".strip()
+        where = f"groupe « {c.get('groupe')} »" if c.get("niveau") == "groupe" else f"campagne « {c['campagne']} »"
         gates = [
             _gate("Délai de conversion", True, "28 jours arrêtés à hier : délai suffisant pour un terme sans aucune conversion."),
-            _gate("Volume suffisant", True, f"{_money(c['depense'], cur)} dépensés (seuil {_money(analysis['seuils']['min_depense_terme'], cur)})"
-                  + (f", cible {_money(target, cur)}." if target else ".")),
+            _gate("Volume suffisant", True, f"{c['clics']:.0f} clics et {_money(c['depense'], cur)} dépensés (seuils claude-ads : "
+                  f"{analysis['seuils']['min_clics_negatif']} clics et un coût moyen par conversion)" + (f", cible {_money(target, cur)}." if target else ".")),
             _gate("Hypothèse contraire", True, "Tri de pertinence par Claude : " + (v.get("raison") or "non pertinent pour l'activité.")),
-            _gate("Conditions limites", True, "Correspondance exacte, au niveau de la campagne : seule cette recherche précise est "
-                  "exclue. Aucun mot-clé positif de la campagne n'est identique (contrôle du sur-blocage)."),
+            _gate("Conditions limites", True, (f"Correspondance « expression » au niveau de la {where} : toutes les recherches contenant "
+                                               f"« {c['terme']} » seront exclues de cette campagne. " if ngram else
+                                               f"Correspondance exacte, {where} : seule cette recherche précise est exclue. ")
+                  + "Vérifié par le garde-fou de claude-ads : ne bloque aucun mot-clé positif" + (" ni aucune recherche qui convertit." if ngram else ".")),
             _gate("Retour arrière", True, "Retirer ce mot-clé négatif en un clic depuis l'historique."),
         ]
-        analysis["propositions"].append({"type": "add_negative", "cible_id": f"{cid}|{c['terme']}",
-                                         "cible_nom": f"« {c['terme']} » · {c['campagne']}", "avant": {"negatif": False},
-                                         "apres": {"negatif": True}, "raison": why, "garde_fous": gates})
+        analysis["propositions"].append({"type": "add_negative", "cible_id": c["id"],
+                                         "cible_nom": f"« {c['terme']} » ({MATCH[c['correspondance']]}) · {c['campagne']}",
+                                         "avant": {"negatif": False}, "apres": {"negatif": True}, "raison": why, "garde_fous": gates})
     analysis["termes"]["tri"] = "fait"
+
+
+# ------------------------------------------------------------------ audit complet (catalogue google-audit.md, évalué par Claude)
+AUDIT_TOOL = {
+    "name": "audit_google",
+    "description": "Audit complet d'un compte Google Ads selon le catalogue de contrôles claude-ads.",
+    "input_schema": {"type": "object", "properties": {
+        "resume": {"type": "string", "description": "3 à 5 phrases : état général du compte et les 3 chantiers prioritaires."},
+        "controles": {"type": "array", "items": {"type": "object", "properties": {
+            "id": {"type": "string", "description": "Identifiant du catalogue (G01, G-PM1…)"},
+            "titre": {"type": "string", "description": "Intitulé court en français"},
+            "categorie": {"type": "string"},
+            "statut": {"type": "string", "enum": ["conforme", "a_corriger", "inconnu", "sans_objet"]},
+            "gravite": {"type": "string", "enum": ["critique", "elevee", "moyenne", "faible"]},
+            "constat": {"type": "string", "description": "Ce que montrent les données (chiffres repris tels quels) ou la donnée qui manque"},
+            "action": {"type": "string", "description": "Correction concrète, vide si conforme"}},
+            "required": ["id", "titre", "categorie", "statut", "gravite", "constat"]}}},
+        "required": ["resume", "controles"]},
+}
+AUDIT_SYSTEM = ("Tu es l'auditeur Google Ads de FLUGIA. Tu évalues le compte contrôle par contrôle avec le catalogue claude-ads "
+                "ci-dessous. Règles : un contrôle n'est « conforme » ou « à corriger » que si les données fournies le prouvent ; "
+                "sinon « inconnu » en nommant la donnée manquante ; « sans objet » quand il ne s'applique pas (pas de Shopping, "
+                "pas de Performance Max…). Les contrôles déjà évalués par le moteur sont fournis : reprends leur verdict sans le "
+                "contredire. N'invente aucun chiffre. Français, phrases courtes.")
+
+
+def full_audit(analysis: dict, api_key: str | None = None, caller=None) -> dict:
+    """Évalue les ~90 contrôles du catalogue google-audit.md (Claude), à partir de l'analyse et de l'inventaire du compte."""
+    import json
+
+    from . import presse, pubs_engine as eng
+
+    catalogue = eng.reference("google-audit")
+    data = {"inventaire": analysis.get("inventaire"), "totaux": analysis.get("totaux"),
+            "controles_moteur": [{k: c.get(k) for k in ("id", "titre", "statut", "detail")} for c in analysis.get("controles", [])],
+            "score_moteur": analysis.get("score"), "termes": {k: analysis["termes"].get(k) for k in ("depense", "sans_conversion")},
+            "ngrammes_gaspilleurs": (analysis.get("ngrammes") or {}).get("top_wasted_ngrams"),
+            "auto_blocage": (analysis.get("auto_blocage") or {}).get("conflicts"), "pmax": analysis.get("pmax"),
+            "shopping": {k: (analysis.get("shopping") or {}).get(k) for k in ("product_count", "bleeder_count", "zombie_count",
+                                                                              "waste_spend_share_pct")} if analysis.get("shopping") else None,
+            "campagnes": [{k: r.get(k) for k in ("nom", "statut", "canal", "enchere", "budget", "decision", "28j")}
+                          for r in analysis.get("lignes", []) if r.get("type_ligne") == "campagne"]}
+    prompt = (f"{presse.FLUGIA}\n\n## Catalogue de contrôles (claude-ads, google-audit.md)\n{catalogue}\n\n"
+              f"## Données du compte (28 jours)\n{json.dumps(data, ensure_ascii=False, default=str)[:60000]}\n\n"
+              "Évalue chaque contrôle du catalogue.")
+    out = (caller or (lambda: presse._tool_call(presse._client(api_key), AUDIT_SYSTEM, prompt, AUDIT_TOOL, max_tokens=16000)))()
+    rows = [c for c in out.get("controles", []) if isinstance(c, dict)]
+    count = {k: sum(1 for c in rows if c.get("statut") == k) for k in ("conforme", "a_corriger", "inconnu", "sans_objet")}
+    return {"genere_le": now(), "plateforme": KEY, "resume": out.get("resume"), "controles": rows, "compte": count}
 
 
 # ------------------------------------------------------------------ rapport du matin (Claude)
@@ -553,9 +958,31 @@ def client_from_env(get=os.environ.get) -> GoogleAds | None:
                      get("GOOGLE_ADS_API_VERSION") or API_VERSION)
 
 
-def _neg_parts(a: dict) -> tuple[str, str]:
-    cid, _, text = a["cible_id"].partition("|")
-    return cid, text
+def _neg_parts(a: dict) -> tuple[str, str, str, str]:
+    """cible_id d'un négatif : « c:<campagne>|<correspondance>|<texte> » ou « g:<groupe>|… » (ancien format « <campagne>|<texte> »)."""
+    head, _, rest = a["cible_id"].partition("|")
+    if ":" not in head:
+        return "c", head, "exact", rest
+    level, _, ident = head.partition(":")
+    match, _, text = rest.partition("|")
+    return level, ident, match, text
+
+
+def _neg_query(level: str, ident: str, match: str, text: str) -> str:
+    mt = {"exact": "EXACT", "phrase": "PHRASE", "broad": "BROAD"}[match]
+    if level == "g":
+        return ("SELECT ad_group_criterion.resource_name FROM ad_group_criterion WHERE ad_group_criterion.type = 'KEYWORD' "
+                f"AND ad_group_criterion.negative = TRUE AND ad_group.id = {int(ident)} AND ad_group_criterion.status != 'REMOVED' "
+                f"AND ad_group_criterion.keyword.text = {_q(text)} AND ad_group_criterion.keyword.match_type = '{mt}'")
+    return ("SELECT campaign_criterion.resource_name FROM campaign_criterion WHERE campaign_criterion.type = 'KEYWORD' "
+            f"AND campaign_criterion.negative = TRUE AND campaign.id = {int(ident)} "
+            f"AND campaign_criterion.keyword.text = {_q(text)} AND campaign_criterion.keyword.match_type = '{mt}'")
+
+
+def _neg_rows(client: GoogleAds, a: dict) -> list[str]:
+    level, ident, match, text = _neg_parts(a)
+    key = "adGroupCriterion" if level == "g" else "campaignCriterion"
+    return [(r.get(key) or {}).get("resourceName") for r in client.search(_neg_query(level, ident, match, text))]
 
 
 def current_state(client: GoogleAds, a: dict) -> dict:
@@ -567,11 +994,7 @@ def current_state(client: GoogleAds, a: dict) -> dict:
     if a["type"] == "set_campaign_budget":
         rows = client.search(f"SELECT campaign_budget.amount_micros FROM campaign_budget WHERE campaign_budget.id = {int(a['cible_id'])}")
         return {"amount_micros": int(_f((rows[0].get("campaignBudget") or {}).get("amountMicros"), 0)) if rows else None}
-    cid, text = _neg_parts(a)
-    rows = client.search("SELECT campaign_criterion.resource_name FROM campaign_criterion WHERE campaign_criterion.type = 'KEYWORD' "
-                         f"AND campaign_criterion.negative = TRUE AND campaign.id = {int(cid)} "
-                         f"AND campaign_criterion.keyword.text = {_q(text)} AND campaign_criterion.keyword.match_type = 'EXACT'")
-    return {"negatif": bool(rows)}
+    return {"negatif": bool(_neg_rows(client, a))}
 
 
 def apply(client: GoogleAds, a: dict) -> dict | None:
@@ -584,19 +1007,20 @@ def apply(client: GoogleAds, a: dict) -> dict | None:
         client.mutate("campaignBudgets", [{"update": {"resourceName": f"customers/{cust}/campaignBudgets/{a['cible_id']}",
                                                       "amountMicros": str(a["apres"]["amount_micros"])}, "updateMask": "amountMicros"}])
         return None
-    cid, text = _neg_parts(a)
+    level, ident, match, text = _neg_parts(a)
+    service = "adGroupCriteria" if level == "g" else "campaignCriteria"
     if a["type"] == "add_negative":
-        res = client.mutate("campaignCriteria", [{"create": {"campaign": f"customers/{cust}/campaigns/{cid}", "negative": True,
-                                                             "keyword": {"text": text, "matchType": "EXACT"}}}])
+        parent = {"adGroup": f"customers/{cust}/adGroups/{int(ident)}"} if level == "g" else \
+            {"campaign": f"customers/{cust}/campaigns/{int(ident)}"}
+        res = client.mutate(service, [{"create": {**parent, "negative": True,
+                                                  "keyword": {"text": text, "matchType": match.upper()}}}])
         return {"resource_name": (res.get("results") or [{}])[0].get("resourceName")}
-    # remove_negative : retour arrière d'un négatif ajouté depuis l'interface (jamais un objet préexistant)
-    rows = client.search("SELECT campaign_criterion.resource_name FROM campaign_criterion WHERE campaign_criterion.type = 'KEYWORD' "
-                         f"AND campaign_criterion.negative = TRUE AND campaign.id = {int(cid)} "
-                         f"AND campaign_criterion.keyword.text = {_q(text)} AND campaign_criterion.keyword.match_type = 'EXACT'")
-    rn = (a.get("resultat") or {}).get("resource_name") or ((rows[0].get("campaignCriterion") or {}).get("resourceName") if rows else None)
+    # remove_negative : retrait d'un négatif (ajouté depuis l'interface, ou qui bloque un mot-clé actif) ; retour arrière = le remettre
+    rows = _neg_rows(client, a)
+    rn = (a.get("resultat") or {}).get("resource_name") or (rows[0] if rows else None)
     if not rn:
         raise RuntimeError("mot-clé négatif introuvable")
-    client.mutate("campaignCriteria", [{"remove": rn}])
+    client.mutate(service, [{"remove": rn}])
     return None
 
 
@@ -669,7 +1093,48 @@ def demo_raw() -> dict:
         "mots_cles": inv, "mots_cles_28j": k28, "mots_cles_7j": k7,
         "termes_28j": [term("assistant ia pour pme", "1", c1, "101", 210, 80, 9), term("chatgpt gratuit", "1", c1, "101", 64, 31, 0),
                        term("chatbot gratuit site web", "1", c1, "101", 48, 22, 0), term("agent ia service client", "1", c1, "101", 52, 18, 0),
-                       term("emploi comptable bruxelles", "3", c3, "103", 41, 15, 0), term("automatiser factures pme", "3", c3, "103", 90, 30, 3)],
-        "negatifs_campagne": [],
-        "conversions": [{"conversionAction": {"id": "c1", "name": "Inscription essai", "status": "ENABLED", "primaryForGoal": True}}],
+                       term("ia gratuite entreprise", "1", c1, "101", 22, 9, 0),
+                       term("emploi comptable bruxelles", "3", c3, "103", 46, 15, 0), term("automatiser factures pme", "3", c3, "103", 90, 30, 3),
+                       term("offre emploi comptable", "3", c3, "103", 21, 8, 0)],
+        "negatifs_campagne": [{"campaign": {"id": "3", "name": c3},
+                               "campaignCriterion": {"criterionId": "5001", "resourceName": "customers/1/campaignCriteria/3~5001",
+                                                     "keyword": {"text": "robot", "matchType": "PHRASE"}}}],
+        "listes_negatives": [{"sharedSet": {"id": "77", "name": "Exclusions générales"},
+                              "sharedCriterion": {"keyword": {"text": "recrutement", "matchType": "PHRASE"}}}],
+        "listes_campagnes": [{"campaign": {"id": cid}, "sharedSet": {"id": "77"}} for cid in ("1", "2", "3")],
+        "conversions": [{"conversionAction": {"id": "11", "name": "Inscription essai", "status": "ENABLED", "primaryForGoal": True,
+                                              "category": "SIGNUP", "type": "WEBPAGE", "origin": "WEBSITE", "countingType": "ONE_PER_CLICK"}},
+                        {"conversionAction": {"id": "12", "name": "GA4 sign_up (importé)", "status": "ENABLED", "primaryForGoal": True,
+                                              "category": "SIGNUP", "type": "GOOGLE_ANALYTICS_4_CUSTOM", "origin": "GOOGLE_HOSTED",
+                                              "countingType": "ONE_PER_CLICK"}},
+                        {"conversionAction": {"id": "13", "name": "Clic sur l'e-mail", "status": "ENABLED", "primaryForGoal": False,
+                                              "category": "CONTACT", "type": "WEBPAGE", "origin": "WEBSITE", "countingType": "MANY_PER_CLICK"}}],
+        "conversions_volume": [{"segments": {"conversionAction": "customers/1/conversionActions/11"}, "metrics": {"allConversions": 43}},
+                               {"segments": {"conversionAction": "customers/1/conversionActions/12"}, "metrics": {"allConversions": 39}},
+                               {"segments": {"conversionAction": "customers/1/conversionActions/13"}, "metrics": {"allConversions": 17}}],
+        "suivi_conversions": [{"customer": {"conversionTrackingSetting": {"enhancedConversionsForLeadsEnabled": False,
+                                                                           "acceptedCustomerDataTerms": True}}}],
+        "elements_campagne": [{"campaign": {"id": "1"}, "asset": {"type": "SITELINK"}, "campaignAsset": {"fieldType": "SITELINK"}},
+                              {"campaign": {"id": "1"}, "asset": {"type": "CALLOUT"}, "campaignAsset": {"fieldType": "CALLOUT"}},
+                              {"campaign": {"id": "2"}, "asset": {"type": "SITELINK"}, "campaignAsset": {"fieldType": "SITELINK"}}],
+        "elements_compte": [{"asset": {"type": "IMAGE"}, "customerAsset": {"fieldType": "BUSINESS_LOGO"}}],
+        "parametres_campagnes": [{"campaign": {"id": cid, "name": name, "status": "ENABLED", "advertisingChannelType": "SEARCH",
+                                               "biddingStrategyType": "MAXIMIZE_CONVERSIONS", "startDate": "2026-06-02",
+                                               "networkSettings": {"targetSearchNetwork": True, "targetContentNetwork": cid == "3",
+                                                                   "targetPartnerSearchNetwork": True},
+                                               "geoTargetTypeSetting": {"positiveGeoTargetType": "PRESENCE_OR_INTEREST"}}}
+                                 for cid, name in (("1", c1), ("2", c2), ("3", c3))],
+        "ciblages": [{"campaign": {"id": cid}, "campaignCriterion": {"type": "LOCATION", "negative": False}} for cid in ("1", "2", "3")],
+        "annonces": [{"campaign": {"id": "1"}, "adGroup": {"id": "101", "name": "Assistant IA"},
+                      "adGroupAd": {"status": "ENABLED", "adStrength": "AVERAGE", "policySummary": {"approvalStatus": "APPROVED"},
+                                    "ad": {"type": "RESPONSIVE_SEARCH_AD", "finalUrls": ["https://flugia.com/"],
+                                           "responsiveSearchAd": {"headlines": [{"text": "Assistant IA pour PME", "pinnedField": "HEADLINE_1"},
+                                                                                {"text": "Essai gratuit 14 jours"}, {"text": "FLUGIA"}],
+                                                                  "descriptions": [{"text": "Automatisez vos tâches répétitives en quelques minutes."}]}}}},
+                     {"campaign": {"id": "3"}, "adGroup": {"id": "103", "name": "Factures"},
+                      "adGroupAd": {"status": "ENABLED", "adStrength": "POOR", "policySummary": {"approvalStatus": "APPROVED"},
+                                    "ad": {"type": "RESPONSIVE_SEARCH_AD", "finalUrls": ["https://flugia.com/comptabilite"],
+                                           "responsiveSearchAd": {"headlines": [{"text": "Factures automatisées"}, {"text": "Comptabilité IA"}],
+                                                                  "descriptions": [{"text": "Vos factures traitées par l'IA."}]}}}}],
+        "avertissements": [],
     }

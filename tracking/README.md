@@ -225,8 +225,10 @@ modèle) et une page **Historique et réglages**. Chaque matin vers 6h40, chaque
 | | Meta | Google Ads |
 |---|---|---|
 | Décisions | par pub : à couper, à pousser, visuel fatigué, à surveiller… | par campagne et par mot-clé |
-| Actions proposées | mettre une pub en pause, budget d'un ensemble +15 % | budget d'une campagne +15 %, pause d'un mot-clé, mot-clé négatif exact |
-| Contrôles d'audit | M13, M25, M26, M37, démarrage à froid | G14, G16, G21, G37, G39, G42, G-KW1, démarrage à froid |
+| Actions proposées | mettre une pub en pause, budget d'un ensemble +15 % | budget d'une campagne +15 %, pause d'un mot-clé, mot-clé négatif (expression au niveau campagne ou exact au niveau groupe), retrait d'un négatif qui bloque un mot-clé |
+| Score de santé (moteur claude-ads) | M01 à M05, M13, M35 | G-CT1, G14, G16, G37, G39, G42, G43, G45, G54, G-KW1 |
+| Contrôles hors score | M25, M26, M37, démarrage à froid | G21, démarrage à froid ; **audit complet hebdomadaire** (~90 contrôles, Claude) |
+| Analyses avancées | apprentissage limité, attribution 1 j vue / 7 j clic, pixel et API Conversions | mots qui gaspillent sur plusieurs requêtes (n-grammes), négatifs qui bloquent vos mots-clés (groupe, campagne, listes partagées), Performance Max par canal, Shopping par produit |
 | Rédigé par Claude | synthèse et nouvelle série de pubs | synthèse, tri des termes de recherche, nouvelles annonces (RSA) |
 
 Une action n'est proposée que si cinq garde-fous passent (délai de conversion, volume, hypothèse contraire, conditions
@@ -236,6 +238,25 @@ proposé que pour un terme de recherche sans conversion, jugé hors sujet par Cl
 Avant d'écrire, l'état est relu : s'il a changé depuis la proposition, rien n'est modifié.
 Sans coût par conversion cible (fixé par plateforme dans « Historique et réglages »), aucune coupe ni hausse n'est proposée.
 
+**Score de santé** : note sur 100 par plateforme, pondérée par catégorie (mesure, mots-clés, enchères…), affichée sur la vue
+d'ensemble et sur chaque page. Il est calculé uniquement par le moteur `claude_ads_core` (intégré dans
+`flugia_tracking/vendor/`). Ce que l'API ne donne pas (mode consentement, conversions avancées, API Conversions de Meta,
+dédoublonnage, domaine vérifié, qualité de correspondance) se déclare dans « Historique et réglages » ; sinon le contrôle
+reste en « information manquante » et la note est marquée provisoire.
+
+**Atelier** (menu Publicité) : chaque outil applique une compétence claude-ads avec Claude et garde ses résultats.
+
+| Page | Outils |
+|---|---|
+| Création | profil de marque (lu sur le site, puis validé), rédaction d'annonces Google / Meta / LinkedIn avec contrôle des longueurs, audit des visuels en cours, images publicitaires, shooting produit |
+| Stratégie | plan de campagne (modèles claude-ads), budget entre plateformes (calculs d'économie unitaire), concurrents (pages publiques et liens vers les bibliothèques publicitaires), préparation d'un lancement, test A/B (taille d'échantillon et durée calculées) |
+| Pages d'arrivée | mesures de la page (vitesse, mobile, formulaire, confiance), captures ordinateur et mobile, cohérence avec les annonces |
+| Mesure et attribution | conversions annoncées par Meta et Google comparées à la mesure interne, suivi côté serveur (API Conversions, conversions avancées, consentement) |
+
+Les images ne sont générées que si un fournisseur et un modèle sont choisis dans les réglages (aucun par défaut) et que sa
+clé est dans les secrets Streamlit : `GOOGLE_API_KEY` (Gemini) ou `OPENAI_API_KEY`. Sans cela, l'outil rend les briefs et
+prompts. Captures et images sont rangées dans Supabase Storage (même bucket que les vidéos).
+
 Configuration (workflow `publicite.yml`) :
 
 | Où | Quoi |
@@ -243,13 +264,15 @@ Configuration (workflow `publicite.yml`) :
 | Meta (secrets GitHub) | `META_ACCESS_TOKEN` (`ads_read`, et `ads_management` pour appliquer), `META_AD_ACCOUNT_ID` ; variable facultative `META_ADS_API_VERSION` (défaut `v26.0`) |
 | Google Ads | les mêmes accès que le tracking : `GOOGLE_ADS_CUSTOMER_ID` et le compte de service (connexion sans clé) ou OAuth. Pour **appliquer** les actions, le compte de service doit avoir l'accès **Standard** (et non « Lecture seulement ») dans Google Ads, et le projet Google Cloud un niveau d'accès à l'API autre que « Test » |
 | Commun | `ANTHROPIC_API_KEY`, `DATABASE_URL` (déjà présents) ; `GITHUB_DISPATCH_TOKEN` dans les secrets Streamlit pour lancer l'application d'une action dès sa validation |
-| Supabase | migration `supabase/migrations/20261210_publicite.sql` (tables `ui_pubs_rapports` et `ui_pubs_actions`) |
+| Supabase | migration `supabase/migrations/20261210_publicite.sql` (tables `ui_pubs_rapports`, `ui_pubs_actions` et `ui_pubs_atelier`) |
+| Atelier (secrets Streamlit) | `ANTHROPIC_API_KEY`, `SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` (captures et images) ; facultatif `GOOGLE_API_KEY` ou `OPENAI_API_KEY` |
 
 Une plateforme sans accès configuré est simplement ignorée. En ligne de commande :
 
 ```bash
 python -m flugia_tracking pubs rapport --plateforme toutes   # analyse + rapport + propositions
 python -m flugia_tracking pubs appliquer --plateforme google  # applique les actions validées dans l'interface
+python -m flugia_tracking pubs rapport --plateforme google --audit  # rapport + audit complet immédiat
 ```
 
 Ajouter une plateforme : un module `flugia_tracking/pubs_<nom>.py` sur le modèle de `pubs_meta.py` (voir l'en-tête de

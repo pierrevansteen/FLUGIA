@@ -12,6 +12,7 @@ import os
 import random
 import re
 import time
+import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -859,6 +860,10 @@ def p_pub_home(): page_pub_home()
 def p_pub_meta(): pub_platform_page("meta")
 def p_pub_google(): pub_platform_page("google")
 def p_pub_set(): page_pub_settings()
+def p_pub_creation(): page_pub_atelier("creation")
+def p_pub_strategie(): page_pub_atelier("strategie")
+def p_pub_landing(): page_pub_atelier("landing")
+def p_pub_mesure(): page_pub_atelier("mesure")
 
 
 PG_HOME = st.Page(p_accueil, title="Vue d'ensemble", url_path="accueil", default=True, icon=":material/home:")
@@ -897,10 +902,15 @@ MENU = [
         PG_PUB_HOME := st.Page(p_pub_home, title="Vue d'ensemble", url_path="publicite", icon=":material/dashboard:"),
         PG_PUB_META := st.Page(p_pub_meta, title="Meta", url_path="publicite-meta", icon=":material/campaign:"),
         PG_PUB_GOOGLE := st.Page(p_pub_google, title="Google Ads", url_path="publicite-google", icon=":material/travel_explore:"),
+        PG_PUB_CREA := st.Page(p_pub_creation, title="Création", url_path="publicite-creation", icon=":material/palette:"),
+        PG_PUB_STRAT := st.Page(p_pub_strategie, title="Stratégie", url_path="publicite-strategie", icon=":material/strategy:"),
+        PG_PUB_LAND := st.Page(p_pub_landing, title="Pages d'arrivée", url_path="publicite-pages-arrivee", icon=":material/web:"),
+        PG_PUB_MES := st.Page(p_pub_mesure, title="Mesure et attribution", url_path="publicite-mesure", icon=":material/conversion_path:"),
         PG_PUB_SET := st.Page(p_pub_set, title="Historique et réglages", url_path="publicite-reglages", icon=":material/tune:"),
     ]),
 ]
 PUB_PAGES = {"meta": PG_PUB_META, "google": PG_PUB_GOOGLE}  # une page par plateforme (TikTok… à ajouter ici)
+ATL_PAGES = {"creation": PG_PUB_CREA, "strategie": PG_PUB_STRAT, "landing": PG_PUB_LAND, "mesure": PG_PUB_MES}
 ALL_PAGES = [x for item in MENU for x in (item[2] if isinstance(item, tuple) else [item])] + [PG_SETTINGS]
 # Menu dessiné à la main (comme l'app Appels) : sections dépliables, puis réglages et compte en bas
 nav = st.navigation(ALL_PAGES, position="hidden")
@@ -1076,7 +1086,8 @@ HEAD = st.container()  # l'en-tête de page s'affiche au-dessus de la barre de f
 PRESS_PAGES = {"presse-sujets", "presse-positions", "presse-communiques", "presse-journalistes", "presse-linkedin", "presse-veille-x",
                "automatisations", "automatisations-linkedin", "automatisations-rapport", "automatisations-comptes",  # + pages Automatisations (période propre)
                "video-nouvelle", "video-mes-videos", "video-bibliotheque",  # + Création vidéo (pas de période)
-               "publicite", "publicite-meta", "publicite-google", "publicite-reglages"}  # + Publicité (fenêtres 7 et 28 jours fixes)
+               "publicite", "publicite-meta", "publicite-google", "publicite-reglages",
+               "publicite-creation", "publicite-strategie", "publicite-pages-arrivee", "publicite-mesure"}  # + Publicité (fenêtres 7 et 28 jours fixes)
 SHOW_FILTERS = nav.url_path not in PRESS_PAGES  # la barre période / canaux ne concerne que les pages marketing
 if SHOW_FILTERS:
     bar = st.container(key="fl_toolbar").columns([3.8, 2.2, 1.7, 2.3], gap="small", vertical_alignment="bottom")
@@ -5065,13 +5076,26 @@ def _pubs():
     return pubs
 
 
+def _peng():
+    from flugia_tracking import pubs_engine
+
+    return pubs_engine
+
+
+def _patelier():
+    from flugia_tracking import pubs_atelier
+
+    return pubs_atelier
+
+
 @st.cache_data(ttl=60, show_spinner=False)
 def load_pub(db_url: str) -> dict:
     """Dernier rapport, actions et réglages de chaque plateforme."""
     from flugia_tracking.db import DB
 
     P = _pubs()
-    out = {"rapports": {}, "actions": [], "reglages": {k: dict(P.platform(k).DEFAULTS) for k in P.PLATFORMS}}
+    out = {"rapports": {}, "actions": [], "reglages": {k: dict(P.platform(k).DEFAULTS) for k in P.PLATFORMS}, "audits": {},
+           "atelier": [], "params": {}}
     try:
         db = DB(db_url, read_only=True)
     except Exception:  # noqa: BLE001
@@ -5083,6 +5107,13 @@ def load_pub(db_url: str) -> dict:
         except Exception:  # noqa: BLE001  (tables pas encore créées)
             db.conn.rollback()
         out["reglages"] = {k: P.settings(db, k) for k in P.PLATFORMS}
+        try:  # atelier et audits complets (table ui_pubs_atelier)
+            out["audits"] = {k: (P.works(db, "audit", k, limit=1) or [None])[0] for k in P.PLATFORMS}
+            out["atelier"] = [w for w in P.works(db, limit=200) if w["outil"] != "audit"]
+        except Exception:  # noqa: BLE001
+            db.conn.rollback()
+        out["params"] = {k: P.param(db, k) for k in ("pubs.atelier.marque", "pubs.atelier.images.fournisseur",
+                                                     "pubs.atelier.images.modele")}
         return out
     finally:
         db.close()
@@ -5247,12 +5278,74 @@ def pub_synthesis(syn: dict | None, err: str | None):
                     unsafe_allow_html=True)
 
 
+PUB_GRAV_COLOR = {"critical": "#C62F30", "high": "#D9480F", "medium": "#B87700", "informational": "#6B7280"}
+PUB_STATUT_COLOR = {"fail": "#C62F30", "unknown": "#6B7280", "pass": "#0A7D1E", "not_applicable": "#9CA3AF"}
+
+
+def pub_score_color(v) -> str:
+    return "#6B7280" if v is None else "#0A7D1E" if v >= 75 else "#B87700" if v >= 50 else "#C62F30"
+
+
+def pub_health_html(sc: dict | None, compact: bool = False) -> str:
+    """Score de santé du moteur claude-ads : note sur 100, couverture, barres par catégorie."""
+    if not sc or sc.get("note") is None:
+        return ("<div style='font-size:.82rem;color:var(--muted)'>Score de santé : pas assez de données pour le calculer.</div>")
+    color = pub_score_color(sc["note"])
+    head = (f"<div style='display:flex;align-items:baseline;gap:10px'><span style='font-size:{'1.6' if compact else '2.4'}rem;"
+            f"font-weight:800;color:{color}'>{brand.num(sc['note'], 0)}</span><span style='color:var(--muted)'>/ 100</span>"
+            f"<span style='font-size:.78rem;color:var(--muted)'>{esc(sc.get('statut_libelle') or '')} · couverture "
+            f"{brand.num(sc.get('couverture') or 0, 0)} %</span></div>")
+    bars = []
+    for c in sc.get("categories") or []:
+        n = c.get("note")
+        w = 0 if n is None else max(2, min(100, n))
+        bars.append(f"<div style='font-size:.76rem;margin-top:6px'><div style='display:flex;justify-content:space-between'>"
+                    f"<span>{esc(c['categorie'])} <span style='color:var(--muted)'>· poids {brand.num(c['poids'], 0)}</span></span>"
+                    f"<b style='color:{pub_score_color(n)}'>{'—' if n is None else brand.num(n, 0)}</b></div>"
+                    f"<div style='height:6px;border-radius:4px;background:var(--soft);overflow:hidden'><div style='height:6px;width:{w}%;"
+                    f"background:{pub_score_color(n)}'></div></div>"
+                    + ("" if compact else f"<span style='color:var(--muted)'>{c['conformes']} conforme(s), {c['a_corriger']} à corriger, "
+                                          f"{c['inconnus']} sans information</span>") + "</div>")
+    return f"<div>{head}{''.join(bars)}</div>"
+
+
 def pub_checks(a: dict, source: str):
-    checks = [c for c in a.get("controles", []) if not c["ok"]]
-    if checks:
-        section("Points d'attention du compte", f"Contrôles du catalogue d'audit {source} de claude-ads.", icon="health_and_safety")
-        for c in checks:
+    """Contrôles notés par le moteur claude-ads (à corriger, information manquante, conformes) et contrôles complémentaires."""
+    allc = a.get("controles", [])
+    scored = [c for c in allc if not c.get("hors_score")]
+    extra = [c for c in allc if c.get("hors_score") and not c["ok"]]
+    section("Score de santé", f"Calculé par le moteur claude-ads sur les contrôles notés {source} ; les autres contrôles n'entrent pas "
+            "dans la note.", icon="health_and_safety")
+    left, right = st.columns([1.1, 2], gap="large")
+    with left.container(border=True):
+        st.markdown(pub_health_html(a.get("score")), unsafe_allow_html=True)
+    with right:
+        bad = [c for c in scored if c.get("statut") == "fail"]
+        unk = [c for c in scored if c.get("statut") == "unknown"]
+        ok = [c for c in scored if c.get("statut") in ("pass", "not_applicable")]
+        for c in bad + unk:
+            grav = c.get("gravite")
+            st.markdown(f'{pub_chip(c["id"], PUB_STATUT_COLOR.get(c.get("statut"), "#6B7280"))} **{esc(c["titre"])}** · '
+                        f'{esc(c["detail"])}  \n<span style="color:var(--muted);font-size:.78rem">'
+                        f'{esc(_peng().STATUT.get(c.get("statut"), ""))}'
+                        f'{(" · gravité " + esc(_peng().GRAVITE.get(grav, grav))) if grav else ""}'
+                        f'{(" · " + esc(_peng().CATEGORIES.get(c.get("categorie"), c.get("categorie") or ""))) if c.get("categorie") else ""}'
+                        "</span>", unsafe_allow_html=True)
+        if unk:
+            st.caption("« Information manquante » : déclarez ces points dans Historique et réglages, ou donnez l'accès qui manque.")
+        if ok:
+            with st.expander(f"{len(ok)} contrôle(s) conforme(s)", icon=":material/check_circle:"):
+                for c in ok:
+                    st.markdown(f"✅ **{c['id']}** · {esc(c['titre'])} · {esc(c['detail'])}")
+        if not scored:
+            empty("Aucun contrôle noté pour l'instant.")
+    if extra:
+        st.markdown("**Contrôles complémentaires** <span style='color:var(--muted);font-size:.8rem'>(hors score)</span>",
+                    unsafe_allow_html=True)
+        for c in extra:
             st.markdown(f'{pub_chip(c["id"], "#B87700")} **{esc(c["titre"])}** · {esc(c["detail"])}', unsafe_allow_html=True)
+    for w in a.get("avertissements") or []:
+        st.caption(f"⚠️ Lecture partielle : {w}")
 
 
 def pub_platform_page(key: str):
@@ -5376,18 +5469,88 @@ def pub_google_detail(mod, a: dict, syn: dict | None, cur: str):
                        + (f" · qualité {brand.num(r['qs'], 0)}/10" if r.get("qs") else "") + (" · en pause" if r["statut"] != "ENABLED" else ""))
     tm = a.get("termes") or {}
     section("Termes de recherche sans conversion", f"28 jours : {pub_money(tm.get('sans_conversion'), cur)} sur "
-            f"{pub_money(tm.get('depense'), cur)} dépensés sans conversion. Chaque terme est trié par Claude avant toute exclusion.",
+            f"{pub_money(tm.get('depense'), cur)} dépensés sans conversion. Les mots qui gaspillent sur plusieurs requêtes sont "
+            "repérés (n-grammes claude-ads), puis chaque exclusion est vérifiée pour ne bloquer aucun de vos mots-clés.",
             icon="search_off")
+    ng = [x for x in (a.get("ngrammes") or {}).get("top_wasted_ngrams") or [] if x.get("term_count", 0) >= 2]
+    if ng:
+        st.markdown("**Mots qui gaspillent sur plusieurs requêtes**")
+        st.dataframe(pd.DataFrame([{"Mot ou expression": x["ngram"], "Requêtes": x["term_count"], "Dépense": x["spend"],
+                                    "Dont sans conversion": x["zero_conv_spend"], "Clics": x["clicks"], "Conversions": x["conversions"]}
+                                   for x in ng[:15]]),
+                     hide_index=True, width="stretch",
+                     column_config={"Dépense": st.column_config.NumberColumn(format="%.2f €"),
+                                    "Dont sans conversion": st.column_config.NumberColumn(format="%.2f €")})
     cands = tm.get("candidats") or []
+    st.markdown("**Exclusions proposées**")
     if not cands:
-        empty("Aucun terme coûteux sans conversion (ou volume encore trop faible pour juger).")
-    for c in cands[:20]:
+        empty("Aucun mot ni terme coûteux sans conversion (ou volume encore trop faible pour juger).")
+    for c in cands[:25]:
         verdict = ("" if c.get("pertinent") is None else
                    pub_chip("Pertinent : gardé", "#0A7D1E") if c["pertinent"] else pub_chip("Hors sujet : exclusion proposée", "#B87700"))
-        st.markdown(f"**« {esc(c['terme'])} »** · {pub_money(c['depense'], cur)}, {brand.num(c['clics'], 0)} clics · "
-                    f"<span style='color:var(--muted)'>{esc(c.get('campagne') or '')}</span> {verdict}"
+        kind = (pub_chip(f"mot sur {c.get('requetes', 0)} requêtes · expression", "#7A3FD1") if c.get("type_cand") == "ngramme"
+                else pub_chip("terme exact", "#4361EE"))
+        where = c.get("campagne") or ""
+        if c.get("groupe"):
+            where += f" › {c['groupe']}"
+        st.markdown(f"**« {esc(c['terme'])} »** {kind} · {pub_money(c['depense'], cur)}, {brand.num(c['clics'], 0)} clics · "
+                    f"<span style='color:var(--muted)'>{esc(where)}</span> {verdict}"
+                    + (f"  \n<span style='color:var(--muted);font-size:.8rem'>Exemples : {esc(', '.join(c['exemples'][:4]))}</span>"
+                       if c.get("exemples") else "")
                     + (f"  \n<span style='color:var(--muted);font-size:.8rem'>{esc(c.get('raison_tri') or '')}</span>"
                        if c.get("raison_tri") else ""), unsafe_allow_html=True)
+    if tm.get("ecartes"):
+        with st.expander(f"{len(tm['ecartes'])} exclusion(s) écartée(s) par le garde-fou", icon=":material/shield:"):
+            for x in tm["ecartes"]:
+                st.markdown(f"**« {esc(x['terme'])} »** · {esc(x.get('campagne') or '')} · {esc(x['raison'])}")
+
+    ab = a.get("auto_blocage") or {}
+    section("Négatifs qui bloquent vos propres mots-clés", "Détection complète claude-ads : négatifs de groupe, de campagne et listes "
+            "partagées, avec leur type de correspondance.", icon="block")
+    if ab.get("abstained"):
+        empty(f"Vérification impossible : {ab.get('abstain_reason') or 'données incomplètes'}.")
+    elif not ab.get("conflicts"):
+        empty(f"Aucun conflit : {ab.get('negative_count', 0)} négatif(s) vérifié(s) contre {ab.get('positive_count', 0)} mot(s)-clé(s).")
+    for c in ab.get("conflicts") or []:
+        lvl = {"ad_group": "groupe d'annonces", "campaign": "campagne", "shared_list": "liste partagée"}.get(c.get("scope"), c.get("scope"))
+        st.markdown(f"{pub_chip('bloque', '#C62F30')} Le négatif **« {esc(c['negative_keyword'])} »** "
+                    f"({esc(c.get('negative_match_type') or '')}, {esc(lvl)}) bloque le mot-clé **« {esc(c['positive_keyword'])} »** "
+                    f"<span style='color:var(--muted)'>· {esc(c.get('campaign_name') or '')}"
+                    f"{(' › ' + esc(c['ad_group_name'])) if c.get('ad_group_name') else ''}</span>"
+                    + ("  \n<span style='color:var(--muted);font-size:.8rem'>Liste partagée : à corriger à la main dans Google Ads "
+                       "(elle sert aussi à d'autres campagnes).</span>" if c.get("scope") == "shared_list" else ""),
+                    unsafe_allow_html=True)
+
+    pm = a.get("pmax")
+    section("Performance Max", "Répartition de la dépense par canal : Display, YouTube et partenaires sans résultat sont signalés.",
+            icon="hub")
+    if not pm or not pm.get("channels"):
+        empty("Pas de campagne Performance Max (ou détail par canal indisponible).")
+    else:
+        bl = pm.get("non_search_shopping_bleed") or {}
+        if bl.get("flagged"):
+            st.markdown(f"{pub_chip('fuite', '#C62F30')} {brand.num(bl.get('spend_share_pct') or 0, 0)} % de la dépense Performance Max "
+                        f"part en Display, YouTube ou partenaires ({pub_money(bl.get('spend'), cur)}, "
+                        f"{brand.num(bl.get('conversions') or 0, 0)} conversions).", unsafe_allow_html=True)
+        st.dataframe(pd.DataFrame([{"Canal": x.get("channel"), "Dépense": x.get("spend"), "Part (%)": x.get("spend_share_pct"),
+                                    "Conversions": x.get("conversions"), "Valeur": x.get("conversion_value")} for x in pm["channels"]]),
+                     hide_index=True, width="stretch", column_config={"Dépense": st.column_config.NumberColumn(format="%.2f €")})
+
+    sh = a.get("shopping")
+    section("Shopping et produits", "Produits qui coûtent sans vendre, produits sans impression, produits refusés.", icon="shopping_bag")
+    if not sh or not sh.get("product_count"):
+        empty("Pas de campagne Shopping ni de flux produits (normal pour une offre SaaS).")
+    else:
+        kpi_cards([{"titre": "Produits", "valeur": str(sh["product_count"])},
+                   {"titre": "Coûtent sans vendre", "valeur": str(sh.get("bleeder_count", 0)),
+                    "aide": f"{brand.num(sh.get('bleeder_spend_share_pct') or 0, 0)} % de la dépense"},
+                   {"titre": "Sans impression", "valeur": str(sh.get("zombie_count", 0))},
+                   {"titre": "Refusés", "valeur": str(sh.get("disapproved_count", 0))}])
+        for x in (sh.get("bleeder_skus") or [])[:10]:
+            st.markdown(f"**{esc(str(x.get('title') or x.get('product_id')))}** · {pub_money(x.get('spend'), cur)}, "
+                        f"{brand.num(x.get('clicks') or 0, 0)} clics, 0 conversion")
+    pub_full_audit("google", a)
+
     section("Nouvelles annonces à tester", "Annonces responsives proposées par Claude : titres de 30 caractères, descriptions de 90.",
             icon="auto_awesome")
     serie = (syn or {}).get("serie") or []
@@ -5409,12 +5572,69 @@ def pub_google_detail(mod, a: dict, syn: dict | None, cur: str):
                 st.caption(f"Pourquoi : {s.get('pourquoi', '')}")
 
 
+def pub_full_audit(key: str, a: dict):
+    """Audit complet : les ~90 contrôles du catalogue claude-ads évalués par Claude (hors score de santé)."""
+    P = _pubs()
+    mod = P.platform(key)
+    section("Audit complet du compte", "Les quelque 90 contrôles du catalogue claude-ads (structure, extensions, suivi des conversions, "
+            "enchères, Performance Max…), évalués par Claude chaque semaine. Il n'entre pas dans le score de santé.", icon="fact_check")
+    jk = f"pub_audit_{key}"
+    job_error(jk)
+    if (j := busy_job(jk)) is not None:
+        job_live(j.id, f"{mod.LABEL} : audit complet en cours")
+    aud = load_pub(DB_URL)["audits"].get(key)
+    c1, c2 = st.columns([4, 1.3], vertical_alignment="center")
+    if aud:
+        c1.caption(f"Dernier audit : {brand.day(pd.to_datetime(aud['cree_le'], utc=True).date(), True)}. Le suivant arrive avec le "
+                   f"rapport du matin, {P.AUDIT_EVERY_DAYS} jours après.")
+    else:
+        c1.caption("Aucun audit pour l'instant : il est fait automatiquement une fois par semaine avec le rapport du matin.")
+    if c2.button("Lancer l'audit complet", icon=":material/fact_check:", width="stretch", key=f"pub_audit_btn_{key}",
+                 disabled=busy_job(jk) is not None):
+        api = _anthropic_key()
+        if not api:
+            st.error("Clé ANTHROPIC_API_KEY absente des secrets de l'interface.", icon=":material/key_off:")
+        else:
+            def job(j):
+                j.log("Claude évalue le catalogue de contrôles")
+                res = mod.full_audit(a, api)
+                return bg_write(lambda db: (P.init(db), P.save_work(db, "audit", f"Audit complet {mod.LABEL}", {"score": a.get("score")},
+                                                                   res, source=key, auteur=None)))
+            start_job(jk, f"{mod.LABEL} : audit complet", job, page=PUB_PAGES[key], refresh=(load_pub,))
+            st.rerun()
+    res = (aud or {}).get("resultat")
+    if not res:
+        return
+    cnt = res.get("compte") or {}
+    kpi_cards([{"titre": "À corriger", "valeur": str(cnt.get("a_corriger", 0))}, {"titre": "Conformes", "valeur": str(cnt.get("conforme", 0))},
+               {"titre": "Sans information", "valeur": str(cnt.get("inconnu", 0))}, {"titre": "Sans objet", "valeur": str(cnt.get("sans_objet", 0))}])
+    if res.get("resume"):
+        st.markdown(f'<div class="fl-focus">{esc(res["resume"])}</div>', unsafe_allow_html=True)
+    rows = res.get("controles") or []
+    order = {"critique": 0, "elevee": 1, "moyenne": 2, "faible": 3}
+    labels = {"a_corriger": ("À corriger", "#C62F30"), "inconnu": ("Sans information", "#6B7280"), "conforme": ("Conformes", "#0A7D1E"),
+              "sans_objet": ("Sans objet", "#9CA3AF")}
+    tabs = st.tabs([f"{labels[k][0]} ({sum(1 for r in rows if r.get('statut') == k)})" for k in labels])
+    for tab, k in zip(tabs, labels):
+        with tab:
+            sel = sorted([r for r in rows if r.get("statut") == k], key=lambda r: (order.get(r.get("gravite"), 9), r.get("categorie", "")))
+            if not sel:
+                empty("Rien dans cette catégorie.")
+            for r in sel:
+                st.markdown(f'{pub_chip(r.get("id", ""), labels[k][1])} **{esc(r.get("titre", ""))}** '
+                            f'<span style="color:var(--muted);font-size:.78rem">· {esc(r.get("categorie", ""))} · gravité '
+                            f'{esc(r.get("gravite", ""))}</span>  \n{esc(r.get("constat", ""))}'
+                            + (f"  \n<span style='font-size:.85rem'>→ {esc(r['action'])}</span>" if r.get("action") else ""),
+                            unsafe_allow_html=True)
+
+
 def page_pub_home():
     P = _pubs()
     page_header(PUB_STAGE, "Vue d'ensemble", "Combien les publicités coûtent, ce qu'elles rapportent, et ce qu'il faut décider ce matin ?",
                 sup="Toutes les plateformes", cta=(PG_PUB_SET, "Historique et réglages", ":material/tune:"))
     pub_flash()
     states = {k: pub_state(k) for k in P.PLATFORMS}
+    data = load_pub(DB_URL)
     real = {k: v for k, v in states.items() if not v[3]}
     use = real or states
     if not real:
@@ -5433,13 +5653,14 @@ def page_pub_home():
         {"titre": "Actions à valider", "valeur": str(sum(pending.values())), "aide": " · ".join(f"{P.platform(k).LABEL} {n}" for k, n in pending.items())},
     ], hero=True, hero_label="Toutes plateformes · 7 derniers jours")
 
-    section("Par plateforme", "Chiffres des derniers rapports du matin (fenêtres 7 et 28 jours arrêtées à hier).", icon="compare_arrows")
+    section("Par plateforme", "Chiffres des derniers rapports du matin (7 et 28 jours arrêtés à hier) et score de santé du moteur "
+            "claude-ads : sur 100, pondéré par catégorie (mesure, mots-clés, enchères…).", icon="compare_arrows")
     cols = st.columns(len(use), gap="medium")
     for c, (k, (a, syn, acts, demo, _err)) in zip(cols, use.items()):
         mod, cur = P.platform(k), a.get("devise", "EUR")
         w7, w28 = a["totaux"]["7j"], a["totaux"]["28j"]
         target = a["seuils"].get("cpa_cible")
-        alerts = [x for x in a.get("controles", []) if not x["ok"]]
+        alerts = [x for x in a.get("controles", []) if x.get("statut", "pass" if x["ok"] else "fail") == "fail"]
         with c.container(border=True):
             st.markdown(f"<span class='material-symbols-rounded' style='vertical-align:middle;color:var(--cta)'>{PUB_LOGO.get(k, 'ads_click')}"
                         f"</span> **{esc(mod.LABEL)}**" + (" " + pub_chip("exemple", "#6B7280") if demo else ""), unsafe_allow_html=True)
@@ -5451,6 +5672,13 @@ def page_pub_home():
                         f"<span style='color:var(--muted)'>28 jours : {pub_money(w28['depense'], cur)} · "
                         f"{brand.num(w28['conversions'] or 0, 0)} conversions · coût {pub_money(w28['cpa'], cur)}</span></div>",
                         unsafe_allow_html=True)
+            st.markdown("<div style='margin:8px 0 4px;font-size:.78rem;font-weight:600;color:var(--muted)'>SCORE DE SANTÉ</div>"
+                        + pub_health_html(a.get("score"), compact=True), unsafe_allow_html=True)
+            aud = data["audits"].get(k)
+            if aud and aud.get("resultat"):
+                cnt = aud["resultat"].get("compte") or {}
+                st.caption(f"Audit complet du {brand.day(pd.to_datetime(aud['cree_le'], utc=True).date(), True)} : "
+                           f"{cnt.get('a_corriger', 0)} à corriger, {cnt.get('conforme', 0)} conformes, {cnt.get('inconnu', 0)} sans information.")
             st.markdown(f"{pub_chip(f'{pending[k]} à valider', '#B87700' if pending[k] else '#6B7280')} "
                         f"{pub_chip(f'{len(alerts)} point(s) d attention'.replace(' d ', ' d’'), '#C62F30' if alerts else '#0A7D1E')}",
                         unsafe_allow_html=True)
@@ -5522,9 +5750,48 @@ def page_pub_settings():
     for tab, key in zip(tabs, P.PLATFORMS):
         with tab:
             (pub_settings_meta if key == "meta" else pub_settings_google)(data["reglages"][key])
-    st.caption("Méthode : claude-ads de Daniel Agrici (licence MIT). Meta : fatigue des visuels 7 j / 28 j et contrôles M13, M25, M26, "
-               "M37. Google Ads : contrôles G14, G16, G21, G37, G39, G42, G-KW1. Cinq garde-fous avant toute action : délai de "
-               "conversion, volume suffisant, hypothèse contraire, conditions limites, retour arrière exact.")
+    pub_settings_images(data["params"])
+    st.caption("Méthode : claude-ads de Daniel Agrici (licence MIT), moteur claude_ads_core intégré. Score de santé : Meta M01 à M05, "
+               "M13, M35 ; Google Ads G-CT1, G14, G16, G37, G39, G42, G43, G45, G54, G-KW1. Contrôles complémentaires hors score "
+               "(Meta M25, M26, M37 ; Google G21) et audit complet hebdomadaire du catalogue Google (environ 90 contrôles). Cinq "
+               "garde-fous avant toute action : délai de conversion, volume suffisant, hypothèse contraire, conditions limites, retour "
+               "arrière exact.")
+
+
+def pub_settings_images(params: dict):
+    A = _patelier()
+    section("Génération d'images", "Aucun modèle n'est choisi par défaut (règle claude-ads) : choisissez le fournisseur et le modèle, "
+            "puis ajoutez sa clé dans les secrets Streamlit.", icon="image")
+    with st.form("pub_settings_images"):
+        provs = [""] + list(A.PROVIDERS)
+        cur = params.get("pubs.atelier.images.fournisseur") or ""
+        c1, c2 = st.columns(2)
+        prov = c1.selectbox("Fournisseur", provs, index=provs.index(cur) if cur in provs else 0,
+                            format_func=lambda x: "Aucun (briefs seulement)" if not x else f"{A.PROVIDERS[x][0]} · secret {A.PROVIDERS[x][1]}")
+        model = c2.text_input("Modèle", params.get("pubs.atelier.images.modele") or "",
+                              help="Nom exact du modèle chez le fournisseur choisi (voir sa documentation).")
+        if prov and not _secret(A.PROVIDERS[prov][1]):
+            st.caption(f"⚠️ Secret {A.PROVIDERS[prov][1]} absent : à ajouter dans les secrets Streamlit (jamais dans un chat).")
+        if st.form_submit_button("Enregistrer", icon=":material/save:", type="primary"):
+            if pub_write(lambda db: (_pubs().set_param(db, "pubs.atelier.images.fournisseur", prov),
+                                     _pubs().set_param(db, "pubs.atelier.images.modele", model.strip()))):
+                st.success("Fournisseur d'images enregistré.", icon=":material/check:")
+
+
+PUB_SIGNAL_CHOICES = {"inconnu": "Je ne sais pas", "oui": "Oui", "non": "Non", "sans_objet": "Sans objet"}
+
+
+def pub_signal_inputs(key: str, signals: dict, p: dict) -> dict:
+    """Points que l'API ne donne pas : déclarés ici, ils entrent dans le score de santé (sinon « information manquante »)."""
+    st.markdown("**Points à déclarer** <span style='color:var(--muted);font-size:.8rem'>(l'API ne les donne pas ; « Je ne sais pas » "
+                "laisse le contrôle en information manquante)</span>", unsafe_allow_html=True)
+    out, cols = {}, st.columns(len(signals))
+    opts = list(PUB_SIGNAL_CHOICES)
+    for c, (sk, sig_label) in zip(cols, signals.items()):
+        k = f"pubs.{key}.signal.{sk}"
+        cur = p.get(k) if p.get(k) in opts else "inconnu"
+        out[k] = c.selectbox(sig_label, opts, index=opts.index(cur), format_func=PUB_SIGNAL_CHOICES.get, key=f"pub_sig_{key}_{sk}")
+    return out
 
 
 def _cpa_ok(v: str) -> bool:
@@ -5549,10 +5816,14 @@ def pub_settings_meta(p: dict):
         mind = d1.number_input("Dépense minimale sur 7 jours (€)", 0.0, 10000.0, float(p.get("pubs.meta.min_depense") or 50), 10.0)
         mini = d2.number_input("Impressions minimales sur 7 jours", 0, 1_000_000, int(float(p.get("pubs.meta.min_impressions") or 1000)), 500)
         minc = d3.number_input("Conversions minimales pour pousser (7 j)", 1, 1000, int(float(p.get("pubs.meta.min_conversions") or 10)), 1)
-        if st.form_submit_button("Enregistrer", icon=":material/save:", type="primary") and _cpa_ok(cpa):
+        sig = pub_signal_inputs("meta", pm.SIGNALS, p)
+        emq = st.text_input("Qualité de correspondance des événements (note sur 10, Events Manager)",
+                            p.get("pubs.meta.signal.event_match_quality", ""), help="Vide : inconnue. Contrôle M04 : 6 ou plus.")
+        if st.form_submit_button("Enregistrer", icon=":material/save:", type="primary") and _cpa_ok(cpa) and _cpa_ok(emq):
             if pub_write(lambda db: P.save_settings(db, "meta", {"pubs.meta.cpa_cible": cpa.strip(), "pubs.meta.evenement": ev,
                                                                  "pubs.meta.hausse_pct": str(hausse), "pubs.meta.min_depense": str(mind),
-                                                                 "pubs.meta.min_impressions": str(mini), "pubs.meta.min_conversions": str(minc)})):
+                                                                 "pubs.meta.min_impressions": str(mini), "pubs.meta.min_conversions": str(minc),
+                                                                 "pubs.meta.signal.event_match_quality": emq.strip(), **sig})):
                 st.success("Réglages Meta enregistrés : ils s'appliquent au prochain rapport.", icon=":material/check:")
 
 
@@ -5566,15 +5837,398 @@ def pub_settings_google(p: dict):
                            key="pub_g_hausse")
         term = c3.text_input("Dépense minimale d'un terme sans conversion (€)", p.get("pubs.google.min_depense_terme", ""),
                              help="À partir de ce montant sur 28 jours, le terme est trié par Claude. Vide : le coût cible.")
-        d1, d2, _d3 = st.columns(3)
+        d1, d2, d3 = st.columns(3)
         minc = d1.number_input("Clics minimum pour juger (28 j)", 1, 10000, int(float(p.get("pubs.google.min_clics") or 30)), 5)
         minv = d2.number_input("Conversions minimales pour monter un budget (28 j)", 1, 1000,
                                int(float(p.get("pubs.google.min_conversions") or 15)), 1)
+        minn = d3.number_input("Clics minimum avant d'exclure un mot (28 j)", 1, 1000,
+                               int(float(p.get("pubs.google.min_clics_negatif") or 10)), 1,
+                               help="Seuil claude-ads : 10 clics sans conversion avant de proposer un mot-clé négatif.")
+        sig = pub_signal_inputs("google", _pubs().platform("google").SIGNALS, p)
         if st.form_submit_button("Enregistrer", icon=":material/save:", type="primary") and _cpa_ok(cpa) and _cpa_ok(term):
             if pub_write(lambda db: P.save_settings(db, "google", {"pubs.google.cpa_cible": cpa.strip(), "pubs.google.hausse_pct": str(hausse),
                                                                    "pubs.google.min_depense_terme": term.strip(),
-                                                                   "pubs.google.min_clics": str(minc), "pubs.google.min_conversions": str(minv)})):
+                                                                   "pubs.google.min_clics": str(minc), "pubs.google.min_conversions": str(minv),
+                                                                   "pubs.google.min_clics_negatif": str(minn), **sig})):
                 st.success("Réglages Google Ads enregistrés : ils s'appliquent au prochain rapport.", icon=":material/check:")
+
+
+# ------------------------------------------------------------------ atelier publicité (compétences claude-ads hors optimisation)
+ATL_GROUP_META = {
+    "creation": ("Création", "Profil de marque, annonces, visuels : ce qu'on met en ligne, et pourquoi.", "palette"),
+    "strategie": ("Stratégie", "Plan de campagne, budget entre plateformes, concurrents, lancement, tests A/B.", "strategy"),
+    "landing": ("Pages d'arrivée", "Ce que voit la personne qui clique : vitesse, mobile, formulaire, confiance, cohérence avec l'annonce.",
+                "web"),
+    "mesure": ("Mesure et attribution", "Ce que les plateformes s'attribuent, ce que vous mesurez vraiment, et le suivi côté serveur.",
+               "conversion_path"),
+}
+ATL_GRADE = {"PASS": "conforme", "WARNING": "à surveiller", "FAIL": "à corriger"}
+ATL_PLATFORMS = ["Google Ads", "Meta (Facebook, Instagram)", "LinkedIn", "TikTok"]
+
+
+def atl_fields(tool: str, data: dict) -> list[tuple]:
+    """Champs du formulaire de chaque outil : (clé, type, libellé, défaut, options)."""
+    A = _patelier()
+    pages = list(((pub_state("google")[0].get("inventaire") or {}).get("pages_arrivee") or {}).keys()) or ["https://flugia.com/"]
+    return {
+        "marque": [("urls", "lines", "Pages à lire (une par ligne, 4 au plus)", "https://flugia.com/", None)],
+        "redaction": [("objectif", "text", "Objectif de la campagne", "Inscriptions à l'essai gratuit", None),
+                      ("public", "text", "Public visé", "Dirigeants de PME belges", None),
+                      ("angle", "area", "Offre, angle ou contrainte (facultatif)", "", None),
+                      ("plateformes", "multi", "Plateformes", ATL_PLATFORMS[:2], ATL_PLATFORMS)],
+        "audit_creatif": [("notes", "area", "Ce que vous voulez savoir (facultatif)", "", None)],
+        "images": [("brief", "area", "Sujet de l'image", "", None), ("format", "select", "Format", "1:1", list(A.RATIOS)),
+                   ("variantes", "int", "Nombre de variantes", 2, (1, 4)), ("plateforme", "select", "Plateforme", ATL_PLATFORMS[1], ATL_PLATFORMS)],
+        "photoshoot": [("produit", "area", "Produit à mettre en scène", "", None), ("reference", "image", "Photo du produit (PNG)", None, None),
+                       ("styles", "multi", "Styles", ["Studio", "Mise en situation"],
+                        ["Studio", "Mise en situation", "Lifestyle", "À plat", "Gros plan"]),
+                       ("format", "select", "Format", "1:1", list(A.RATIOS)), ("variantes", "int", "Nombre de variantes", 2, (1, 4))],
+        "plan": [("objectif", "text", "Objectif", "", None), ("budget_mensuel", "num", "Budget mensuel (€)", 1500.0, None),
+                 ("horizon", "select", "Horizon", "3 mois", ["1 mois", "3 mois", "6 mois", "12 mois"]),
+                 ("modele", "select", "Modèle de plan claude-ads", "saas" if "saas" in _peng().assets("ads-plan") else "",
+                  [""] + _peng().assets("ads-plan")), ("notes", "area", "Contexte (facultatif)", "", None)],
+        "budget": [("budget_mensuel", "num", "Budget mensuel total (€)", 1500.0, None), ("marge_pct", "num", "Marge brute (%)", 80.0, None),
+                   ("valeur_client", "num", "Valeur d'un client sur sa durée de vie (€)", 0.0, None),
+                   ("objectif", "text", "Objectif", "Inscriptions à l'essai gratuit", None)],
+        "concurrents": [("concurrents", "table", "Concurrents (nom et page à lire)", [{"nom": "", "url": ""}], None),
+                        ("notes", "area", "Ce que vous cherchez (facultatif)", "", None)],
+        "lancement": [("quoi", "area", "Ce qui est lancé", "", None), ("date", "text", "Date visée", "", None),
+                      ("plateformes", "multi", "Plateformes", ATL_PLATFORMS[:2], ATL_PLATFORMS),
+                      ("budget", "num", "Budget de lancement (€)", 1000.0, None)],
+        "test_ab": [("sujet", "text", "Ce qu'on teste", "", None), ("taux_base_pct", "num", "Taux de conversion actuel (%)", 3.0, None),
+                    ("effet_minimal_pct", "num", "Hausse minimale à détecter (% relatif)", 20.0, None),
+                    ("visiteurs_jour", "num", "Visiteurs par jour sur la page testée", 400.0, None),
+                    ("variantes", "int", "Nombre de versions (dont l'actuelle)", 2, (2, 4))],
+        "landing": [("url", "select_free", "Page à auditer", pages[0], pages), ("notes", "area", "Contexte (facultatif)", "", None)],
+        "attribution": [("notes", "area", "Question ou contexte (facultatif)", "", None)],
+        "suivi_serveur": [("outils", "text", "Site et outils (ex. Webflow, Stripe, HubSpot)", "", None),
+                          ("notes", "area", "Contexte (facultatif)", "", None)],
+    }[tool]
+
+
+def atl_form(tool: str, data: dict) -> dict | None:
+    """Formulaire de l'outil ; retourne les entrées à l'envoi."""
+    vals: dict = {}
+    with st.form(f"atl_form_{tool}"):
+        for k, kind, flabel, default, opts in atl_fields(tool, data):
+            fk = f"atl_{tool}_{k}"
+            if kind == "text":
+                vals[k] = st.text_input(flabel, default, key=fk)
+            elif kind == "area":
+                vals[k] = st.text_area(flabel, default, key=fk, height=90)
+            elif kind == "lines":
+                vals[k] = [u.strip() for u in st.text_area(flabel, default, key=fk, height=90).splitlines() if u.strip()]
+            elif kind == "num":
+                vals[k] = st.number_input(flabel, value=float(default), min_value=0.0, key=fk)
+            elif kind == "int":
+                vals[k] = st.number_input(flabel, value=int(default), min_value=opts[0], max_value=opts[1], step=1, key=fk)
+            elif kind == "select":
+                vals[k] = st.selectbox(flabel, opts, index=opts.index(default) if default in opts else 0, key=fk,
+                                       format_func=lambda x: x or "Aucun")
+            elif kind == "select_free":
+                pick = st.selectbox(flabel, opts, key=fk, help="Pages vers lesquelles pointent vos annonces Google.")
+                other = st.text_input("Ou une autre adresse", "", key=fk + "_autre")
+                vals[k] = other.strip() or pick
+            elif kind == "multi":
+                vals[k] = st.multiselect(flabel, opts, default=default, key=fk)
+            elif kind == "image":
+                up = st.file_uploader(flabel, type=["png", "jpg", "jpeg", "webp"], key=fk)
+                vals[k] = up.getvalue() if up else None
+            elif kind == "table":
+                df = st.data_editor(pd.DataFrame(default), num_rows="dynamic", hide_index=True, width="stretch", key=fk,
+                                    column_config={"nom": "Nom", "url": "Page (https://…)"})
+                vals[k] = [{"nom": str(r.get("nom") or "").strip(), "url": str(r.get("url") or "").strip()}
+                           for r in df.to_dict("records") if str(r.get("nom") or "").strip()]
+        go = st.form_submit_button("Lancer", icon=":material/play_arrow:", type="primary")
+    return vals if go else None
+
+
+def atl_internal() -> dict:
+    """Mesure interne (collecte FLUGIA) sur 28 jours : inscriptions, démos, par canal."""
+    keep = ["web_signups", "web_demo_requests", "demos_booked", "demos_held", "ad_conversions", "sessions"]
+    m28 = m_all[(m_all["metric"].isin(keep)) & (m_all["day"] > pd.Timestamp(last_day) - pd.Timedelta(days=28))]
+    if m28.empty:
+        return {}
+    out = {"fenetre": "28 jours arrêtés au " + str(last_day),
+           "totaux": {k: float(v) for k, v in m28.groupby("metric")["value"].sum().items()}}
+    if "channel" in m28:
+        by = m28[m28["metric"].isin(["web_signups", "ad_conversions"])].groupby(["metric", "channel"])["value"].sum()
+        out["par_canal"] = {f"{a}·{b}": float(v) for (a, b), v in by.items() if v}
+    return out
+
+
+def atl_ctx(data: dict) -> dict:
+    """Contexte donné aux outils : profil de marque, comptes (analyses compactes), mesure."""
+    P = _pubs()
+    try:
+        marque = json.loads(data["params"].get("pubs.atelier.marque") or "null")
+    except ValueError:
+        marque = None
+    analyses, totaux, mesure = {}, {}, {}
+    for k in P.PLATFORMS:
+        a, syn, _acts, demo, _err = pub_state(k)
+        if demo:
+            continue
+        mod = P.platform(k)
+        t28 = a["totaux"]["28j"]
+        totaux[mod.LABEL] = {"depense": t28.get("depense"), "conversions": t28.get("conversions"), "valeur": t28.get("valeur"),
+                             "clics": t28.get("clics"), "impressions": t28.get("impressions")}
+        analyses[mod.LABEL] = {
+            "totaux": a["totaux"], "score": a.get("score"), "seuils": a.get("seuils"),
+            "controles_a_corriger": [{"id": c["id"], "titre": c["titre"], "detail": c["detail"]} for c in a.get("controles", [])
+                                     if c.get("statut") == "fail"],
+            "lignes": [{"nom": r.get("nom"), "decision": r.get("decision"), "7j": r.get("7j"), "28j": r.get("28j"),
+                        "pourquoi": r.get("pourquoi")} for r in sorted(a.get("lignes", []), key=lambda r: -r["28j"]["depense"])[:25]],
+            "annonces": ((a.get("inventaire") or {}).get("annonces_rsa") or [])[:10], "synthese": (syn or {}).get("resume")}
+        sig = {kk.split(".")[-1]: v for kk, v in data["reglages"][k].items() if ".signal." in kk}
+        mesure[mod.LABEL] = {"signaux_declares": sig,
+                             "controles_mesure": [{"id": c["id"], "titre": c["titre"], "statut": c.get("statut"), "detail": c["detail"]}
+                                                  for c in a.get("controles", []) if c.get("categorie") in
+                                                  ("measurement", "attribution", "conversion-tracking", None) or c["id"].startswith(("M0", "G4", "G-CT"))],
+                             "suivi_conversions": (a.get("inventaire") or {}).get("suivi_conversions"),
+                             "conversions_annoncees_28j": t28.get("conversions"), "evenement": a.get("evenement_libelle")}
+    ga = pub_state("google")[0]
+    prov = data["params"].get("pubs.atelier.images.fournisseur") or None
+    return {"marque": marque, "analyses": analyses or None, "totaux": totaux, "mesure": mesure or None, "interne": atl_internal(),
+            "annonces_page": ((ga.get("inventaire") or {}).get("annonces_rsa") or [])[:10],
+            "fournisseur_images": (prov, data["params"].get("pubs.atelier.images.modele") or None)}
+
+
+def atl_launch(tool: str, inputs: dict, data: dict, page) -> None:
+    A, P = _patelier(), _pubs()
+    api = _anthropic_key()
+    if not api:
+        st.error("Clé ANTHROPIC_API_KEY absente des secrets de l'interface.", icon=":material/key_off:")
+        return
+    ctx = atl_ctx(data)
+    spec = A.TOOLS[tool]
+    storage = video_storage()
+    prefix = f"pubs/atelier/{uuid.uuid4().hex[:12]}/"
+    who = viewer()
+    title = {"landing": inputs.get("url"), "concurrents": ", ".join(c["nom"] for c in inputs.get("concurrents") or []),
+             "test_ab": inputs.get("sujet"), "redaction": inputs.get("objectif"), "plan": inputs.get("objectif"),
+             "images": short(inputs.get("brief") or "", 60), "photoshoot": short(inputs.get("produit") or "", 60)}.get(tool) or spec["label"]
+    saved_inputs = {k: v for k, v in inputs.items() if not isinstance(v, (bytes, bytearray))}
+
+    def job(j):
+        try:
+            out, files = A.run(tool, inputs, ctx, api, log=j.log, storage=storage, secrets=_secret, prefix=prefix)
+        except Exception as e:  # noqa: BLE001
+            msg = f"{type(e).__name__}: {str(e)[:400]}"
+            bg_write(lambda db: (P.init(db), P.save_work(db, tool, title, saved_inputs, None, source=spec["groupe"], auteur=who,
+                                                          erreur=msg)))
+            raise
+        return bg_write(lambda db: (P.init(db), P.save_work(db, tool, title, saved_inputs, out, source=spec["groupe"], fichiers=files,
+                                                             auteur=who)))
+    start_job(f"pub_atl_{tool}", f"{spec['label']} : {short(title, 50)}", job, page=page, refresh=(load_pub,))
+
+
+def atl_file_url(path: str) -> str | None:
+    try:
+        return video_storage().signed_url(path, 3600)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def atl_render(w: dict) -> None:
+    """Affiche le résultat d'un outil de l'atelier."""
+    A = _patelier()
+    r = w.get("resultat") or {}
+    tool = w["outil"]
+    if w.get("erreur"):
+        st.error(short(w["erreur"], 300), icon=":material/error:")
+        return
+    if r.get("resume"):
+        st.markdown(f'<div class="fl-focus">{esc(r["resume"])}</div>', unsafe_allow_html=True)
+    if tool == "marque":
+        c1, c2 = st.columns(2)
+        c1.markdown(f"**{esc(r.get('nom', ''))}** · {esc(r.get('offre', ''))}  \n**Promesse** : {esc(r.get('promesse', ''))}  \n"
+                    f"**Publics** : {esc(', '.join(r.get('publics') or []))}  \n**Ton** : {esc(', '.join(r.get('ton') or []))}")
+        c1.caption("Style visuel : " + (r.get("style_visuel") or ""))
+        if r.get("couleurs"):
+            c2.markdown(" ".join(f"<span style='display:inline-block;width:26px;height:26px;border-radius:6px;background:{esc(x)};"
+                                 f"border:1px solid var(--line)' title='{esc(x)}'></span>" for x in r["couleurs"][:8]),
+                        unsafe_allow_html=True)
+        for lbl, k in (("Preuves", "preuves"), ("Mots à utiliser", "mots_a_utiliser"), ("Mots à éviter", "mots_a_eviter"),
+                       ("Mentions obligatoires", "mentions_obligatoires"), ("À confirmer", "a_confirmer")):
+            if r.get(k):
+                c2.markdown(f"**{lbl}** : " + esc(" · ".join(r[k])))
+        return
+    if tool == "redaction":
+        for d in r.get("depassements") or []:
+            st.caption(f"⚠️ {d}")
+        for c in r.get("concepts") or []:
+            with st.container(border=True):
+                st.markdown(f"{pub_chip(c.get('nom', ''), '#7A3FD1')} **{esc(c.get('accroche', ''))}**", unsafe_allow_html=True)
+                st.caption(f"Idée : {c.get('idee', '')} · Promesse : {c.get('promesse', '')} · Preuve : {c.get('preuve') or '—'}")
+                g, m, li = c.get("google") or {}, c.get("meta") or {}, c.get("linkedin") or {}
+                cols = st.columns(3)
+                if g:
+                    cols[0].markdown("**Google**  \n" + "  \n".join(
+                        f"{esc(t)} <span style='color:{'#C62F30' if len(t) > 30 else 'var(--muted)'};font-size:.72rem'>{len(t)}</span>"
+                        for t in g.get("titres") or []) + "  \n" + "  \n".join(
+                        f"<i>{esc(t)}</i> <span style='color:{'#C62F30' if len(t) > 90 else 'var(--muted)'};font-size:.72rem'>{len(t)}</span>"
+                        for t in g.get("descriptions") or []), unsafe_allow_html=True)
+                if m:
+                    cols[1].markdown(f"**Meta**  \n{esc(m.get('texte_principal', ''))}  \n**{esc(m.get('titre', ''))}** · "
+                                     f"{esc(m.get('description', ''))}  \nBouton : {esc(m.get('appel_action', ''))}")
+                if li:
+                    cols[2].markdown(f"**LinkedIn**  \n{esc(li.get('texte', ''))}  \n**{esc(li.get('titre', ''))}**")
+                st.caption(f"Test : {c.get('hypothese_test', '')}")
+        if r.get("affirmations_a_valider"):
+            st.markdown("**Affirmations à valider avant diffusion** : " + esc(" · ".join(r["affirmations_a_valider"])))
+        return
+    if tool in ("images", "photoshoot"):
+        if r.get("statut") == "a_configurer":
+            st.info(r.get("message", ""), icon=":material/settings:")
+        files = w.get("fichiers") or []
+        if files:
+            cols = st.columns(min(3, len(files)))
+            for i, f_ in enumerate(files):
+                url = atl_file_url(f_["chemin"])
+                if url:
+                    cols[i % len(cols)].image(url, caption=f_.get("nom"))
+        if r.get("fournisseur"):
+            st.caption(f"Généré avec {r['fournisseur']['nom']} · {r['fournisseur']['modele']}")
+        for v in r.get("variantes") or []:
+            with st.expander(f"{v.get('nom', '')} · {short(v.get('hypothese', ''), 80)}"):
+                st.code(v.get("prompt", ""), language=None)
+                if v.get("texte_dans_image"):
+                    st.caption(f"Texte à incruster : {v['texte_dans_image']}")
+                if v.get("verifications"):
+                    st.caption("À vérifier : " + " · ".join(v["verifications"]))
+                if v.get("erreur"):
+                    st.caption(f"⚠️ {v['erreur']}")
+        return
+    if tool == "test_ab" and r.get("calcul"):
+        c = r["calcul"]
+        kpi_cards([{"titre": "Visiteurs par version", "valeur": brand.num(c.get("par_variante") or 0, 0)},
+                   {"titre": "Visiteurs au total", "valeur": brand.num(c.get("total") or 0, 0)},
+                   {"titre": "Durée minimale", "valeur": f"{c.get('jours', '—')} jours"}])
+    if tool == "landing":
+        ms = r.get("mesures") or {}
+        grades = ms.get("note") if isinstance(ms.get("note"), dict) else {}
+        if grades:
+            names = {"G59_mobile_speed": "Vitesse mobile (G59)", "G60_relevance": "Titre principal (G60)", "G61_schema": "Données structurées (G61)",
+                     "cta_above_fold": "Bouton visible sans défiler", "mobile_responsive": "Adapté au mobile", "form_friction": "Formulaire court",
+                     "trust_signals": "Signaux de confiance"}
+            colors = {"PASS": "#0A7D1E", "WARNING": "#B87700", "FAIL": "#C62F30"}
+            st.markdown(" ".join(pub_chip(f"{names.get(k, k)} · {ATL_GRADE.get(v, v)}", colors.get(v, "#6B7280")) for k, v in grades.items()),
+                        unsafe_allow_html=True)
+        perf = ms.get("performance") or {}
+        if perf.get("lcp_ms"):
+            st.caption(f"Affichage du contenu principal : {brand.num(perf['lcp_ms'] / 1000, 1)} s")
+        files = w.get("fichiers") or []
+        if files:
+            cols = st.columns([2, 1])
+            for f_ in files:
+                url = atl_file_url(f_["chemin"])
+                if not url:
+                    continue
+                if f_["nom"] == "mobile":
+                    cols[1].image(url, caption="Mobile")
+                elif f_["nom"] == "ordinateur":
+                    cols[0].image(url, caption="Ordinateur (premier écran)")
+            full = next((f_ for f_ in files if f_["nom"] == "page_entiere"), None)
+            if full and (u := atl_file_url(full["chemin"])):
+                with st.expander("Page entière", icon=":material/fullscreen:"):
+                    st.image(u)
+        if ms:
+            with st.expander("Mesures brutes", icon=":material/data_object:"):
+                st.json(ms, expanded=False)
+    if tool == "concurrents" and r.get("bibliotheques"):
+        for nom, links in r["bibliotheques"].items():
+            st.markdown(f"**{esc(nom)}** · " + " · ".join(f"[{esc(k)}]({v})" for k, v in links.items()))
+    for s_ in r.get("sections") or []:
+        st.markdown(f"**{esc(s_.get('titre', ''))}**")
+        st.markdown("\n".join(f"- {esc(p_)}" for p_ in s_.get("points") or []))
+    tab = r.get("tableau")
+    if tab and tab.get("colonnes"):
+        st.markdown(f"**{esc(tab.get('titre', ''))}**")
+        n = len(tab["colonnes"])
+        st.dataframe(pd.DataFrame([(row + [""] * n)[:n] for row in tab.get("lignes") or []], columns=tab["colonnes"]),
+                     hide_index=True, width="stretch")
+    acts = r.get("actions") or []
+    if acts:
+        st.markdown("**Actions**")
+        for x in acts:
+            color = {"haute": "#C62F30", "moyenne": "#B87700"}.get(x.get("priorite"), "#6B7280")
+            ev = A.PREUVE.get(x.get("preuve"), "")
+            extra = " · ".join(filter(None, [x.get("responsable"), x.get("echeance"),
+                                             f"succès : {x['mesure_succes']}" if x.get("mesure_succes") else "",
+                                             f"sortie : {x['retour_arriere']}" if x.get("retour_arriere") else ""]))
+            st.markdown(f"{pub_chip(x.get('priorite', ''), color)} {esc(x.get('action', ''))}"
+                        + (f" {pub_chip(ev, '#4361EE')}" if ev else "")
+                        + (f"  \n<span style='color:var(--muted);font-size:.8rem'>{esc(extra)}</span>" if extra else ""),
+                        unsafe_allow_html=True)
+    for lbl, k in (("Hypothèses à confirmer", "hypotheses_a_confirmer"), ("Données manquantes", "donnees_manquantes")):
+        if r.get(k):
+            st.caption(f"{lbl} : " + " · ".join(r[k]))
+
+
+def page_pub_atelier(group: str):
+    A, P = _patelier(), _pubs()
+    title, question, icon = ATL_GROUP_META[group]
+    page = ATL_PAGES[group]
+    page_header(PUB_STAGE, title, question, sup="Atelier", cta=(PG_PUB_HOME, "Vue d'ensemble", ":material/dashboard:"))
+    pub_flash()
+    data = load_pub(DB_URL)
+    tools = [k for k, v in A.TOOLS.items() if v["groupe"] == group]
+    if group == "creation":
+        try:
+            prof = json.loads(data["params"].get("pubs.atelier.marque") or "null")
+        except ValueError:
+            prof = None
+        st.markdown('<div class="fl-focus">' + (f"<b>Profil de marque utilisé</b> : {esc(prof.get('nom', ''))} · "
+                                                f"{esc(prof.get('promesse', ''))} · ton {esc(', '.join(prof.get('ton') or []))}"
+                                                if prof else "<b>Aucun profil de marque validé.</b> Commencez par « Profil de marque » : "
+                                                "tous les autres outils s'en servent.") + "</div>", unsafe_allow_html=True)
+    tool = st.segmented_control("Outil", tools, format_func=lambda k: A.TOOLS[k]["label"], default=tools[0],
+                                key=f"atl_tool_{group}", label_visibility="collapsed") or tools[0]
+    spec = A.TOOLS[tool]
+    jk = f"pub_atl_{tool}"
+    job_error(jk)
+    if (j := busy_job(jk)) is not None:
+        job_live(j.id, f"{spec['label']} en cours")
+    section(spec["label"], f"{spec['aide']} Compétence claude-ads : {spec['skill']}.", icon=icon)
+    if tool in ("images", "photoshoot"):
+        prov = data["params"].get("pubs.atelier.images.fournisseur")
+        st.caption(f"Fournisseur d'images : {A.PROVIDERS[prov][0]} · {data['params'].get('pubs.atelier.images.modele') or 'modèle à choisir'}"
+                   if prov in A.PROVIDERS else "Aucun fournisseur d'images choisi : vous recevrez les briefs et prompts, sans les "
+                   "images (réglage dans Historique et réglages).")
+    if tool in ("audit_creatif", "attribution", "suivi_serveur", "budget") and not any(not pub_state(k)[3] for k in P.PLATFORMS):
+        st.caption("⚠️ Aucun rapport Meta ou Google réel pour l'instant : l'outil travaillera sans les chiffres des comptes.")
+    inputs = atl_form(tool, data)
+    if inputs is not None:
+        if busy_job(jk) is not None:
+            st.warning("Une analyse de ce type est déjà en cours.", icon=":material/hourglass_top:")
+        elif tool == "landing" and not str(inputs.get("url", "")).startswith(("http://", "https://")):
+            st.error("Adresse invalide : elle doit commencer par https://", icon=":material/link_off:")
+        elif tool == "concurrents" and not inputs.get("concurrents"):
+            st.error("Indiquez au moins un concurrent.", icon=":material/group_off:")
+        elif tool == "marque" and not inputs.get("urls"):
+            st.error("Indiquez au moins une page.", icon=":material/link_off:")
+        else:
+            atl_launch(tool, inputs, data, page)
+            st.rerun()
+
+    hist = [w for w in data["atelier"] if w["outil"] == tool]
+    section("Résultats", "Le plus récent en premier ; chaque résultat est conservé.", icon="history")
+    if not hist:
+        empty("Aucun résultat pour l'instant.")
+    for i, w in enumerate(hist[:12]):
+        when = pd.to_datetime(w["cree_le"], utc=True).tz_convert("Europe/Brussels")
+        label = f"{w.get('titre') or spec['label']} · {brand.day(when.date(), True)} {when:%H:%M}" + (" · échec" if w.get("erreur") else "")
+        with st.expander(label, expanded=i == 0, icon=":material/description:"):
+            atl_render(w)
+            c1, c2 = st.columns(2)
+            if tool == "marque" and w.get("resultat"):
+                if c1.button("Utiliser comme profil de marque", key=f"atl_use_{w['id']}", icon=":material/verified:", width="stretch"):
+                    if pub_write(lambda db: P.set_param(db, "pubs.atelier.marque", json.dumps(w["resultat"], ensure_ascii=False))):
+                        st.rerun()
+            if c2.button("Supprimer", key=f"atl_del_{w['id']}", icon=":material/delete:", width="stretch"):
+                if pub_write(lambda db: P.delete_work(db, w["id"])):
+                    st.rerun()
 
 
 # ------------------------------------------------------------------ menu latéral

@@ -55,6 +55,19 @@ SCHEMA = [
         annule_action TEXT,
         resultat TEXT
     )""",
+    # Atelier (création, stratégie, pages d'arrivée, mesure) et audits complets : un travail = une entrée
+    """CREATE TABLE IF NOT EXISTS ui_pubs_atelier (
+        id TEXT PRIMARY KEY,
+        cree_le TEXT NOT NULL,
+        outil TEXT NOT NULL,
+        source TEXT,
+        titre TEXT,
+        entree TEXT,
+        resultat TEXT,
+        fichiers TEXT,
+        auteur TEXT,
+        erreur TEXT
+    )""",
 ]
 STATUTS = {"proposee": "À valider", "validee": "Validée, en cours d'application", "appliquee": "Appliquée", "refusee": "Refusée",
            "erreur": "Erreur", "annulee": "Annulée (retour arrière)"}
@@ -123,6 +136,76 @@ def save_settings(db, key: str, values: dict[str, str]) -> None:
         if v not in (None, ""):
             db.execute("INSERT INTO ui_parametres (cle, valeur, updated_at) VALUES (?, ?, ?)", (k, str(v), now()))
     db.commit()
+
+
+def param(db, key: str, default: str = "") -> str:
+    """Paramètre libre de la publicité (profil de marque, fournisseur d'images…), table ui_parametres."""
+    try:
+        rows = db.query("SELECT valeur FROM ui_parametres WHERE cle = ?", (key,))
+    except Exception:  # noqa: BLE001
+        db.conn.rollback()
+        return default
+    return str(rows[0]["valeur"]) if rows and rows[0]["valeur"] is not None else default
+
+
+def set_param(db, key: str, value: str | None) -> None:
+    if not key.startswith("pubs."):
+        raise ValueError("clé de publicité attendue")
+    db.execute("DELETE FROM ui_parametres WHERE cle = ?", (key,))
+    if value not in (None, ""):
+        db.execute("INSERT INTO ui_parametres (cle, valeur, updated_at) VALUES (?, ?, ?)", (key, str(value), now()))
+    db.commit()
+
+
+# ------------------------------------------------------------------ atelier et audits complets (table ui_pubs_atelier)
+def save_work(db, outil: str, titre: str, entree: dict | None, resultat: dict | None, source: str | None = None,
+              fichiers: list | None = None, auteur: str | None = None, erreur: str | None = None) -> str:
+    wid = uuid.uuid4().hex[:12]
+    db.execute("INSERT INTO ui_pubs_atelier (id, cree_le, outil, source, titre, entree, resultat, fichiers, auteur, erreur) "
+               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+               (wid, now(), outil, source, titre, json.dumps(entree or {}, ensure_ascii=False, default=str),
+                json.dumps(resultat, ensure_ascii=False, default=str) if resultat is not None else None,
+                json.dumps(fichiers or [], ensure_ascii=False), auteur, erreur))
+    db.commit()
+    return wid
+
+
+def works(db, outil: str | None = None, source: str | None = None, limit: int = 50) -> list[dict]:
+    sql, args = "SELECT * FROM ui_pubs_atelier WHERE 1 = 1", []
+    if outil:
+        sql, args = sql + " AND outil = ?", args + [outil]
+    if source:
+        sql, args = sql + " AND source = ?", args + [source]
+    rows = db.query(sql + " ORDER BY cree_le DESC LIMIT ?", tuple(args + [limit]))
+    out = []
+    for r in rows:
+        r = dict(r)
+        for k, empty in (("entree", {}), ("resultat", None), ("fichiers", [])):
+            try:
+                r[k] = json.loads(r[k]) if r.get(k) else empty
+            except ValueError:
+                r[k] = empty
+        out.append(r)
+    return out
+
+
+def delete_work(db, wid: str) -> None:
+    db.execute("DELETE FROM ui_pubs_atelier WHERE id = ?", (wid,))
+    db.commit()
+
+
+AUDIT_EVERY_DAYS = 7
+
+
+def audit_due(db, key: str) -> bool:
+    last = works(db, "audit", key, limit=1)
+    if not last:
+        return True
+    try:
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(str(last[0]["cree_le"]))
+    except ValueError:
+        return True
+    return age.days >= AUDIT_EVERY_DAYS
 
 
 # ------------------------------------------------------------------ rapport rédigé par Claude
@@ -259,7 +342,8 @@ def apply_validated(db, key: str, client, log: Callable[[str], None] = print) ->
 
 # ------------------------------------------------------------------ rapport du matin d'une plateforme
 def run_report(db, key: str, client, api_key: str | None = None, log: Callable[[str], None] = print,
-               ai: bool = True) -> tuple[str, dict, dict | None]:
+               ai: bool = True, audit: bool | None = None) -> tuple[str, dict, dict | None]:
+    """Rapport du matin ; audit complet (catalogue claude-ads, Claude) si demandé, ou une fois par semaine (audit=None)."""
     init(db)
     mod = platform(key)
     analysis = mod.analyze(mod.fetch(client, log), settings(db, key))
@@ -274,6 +358,13 @@ def run_report(db, key: str, client, api_key: str | None = None, log: Callable[[
             synthese = write_report(mod, analysis, api_key)
         except Exception as e:  # noqa: BLE001  (sans rapport rédigé, l'analyse et les propositions restent utiles)
             errs.append(f"Rapport rédigé indisponible : {type(e).__name__}: {str(e)[:200]}")
+    if ai and hasattr(mod, "full_audit") and (audit or (audit is None and audit_due(db, key))):
+        try:
+            log(f"{mod.LABEL} : audit complet du compte (catalogue claude-ads)")
+            res = mod.full_audit(analysis, api_key)
+            save_work(db, "audit", f"Audit complet {mod.LABEL}", {"score": analysis.get("score")}, res, source=key)
+        except Exception as e:  # noqa: BLE001
+            errs.append(f"Audit complet indisponible : {type(e).__name__}: {str(e)[:200]}")
     for e in errs:
         log(e)
     rid = save_report(db, key, analysis, synthese, "\n".join(errs) or None)
