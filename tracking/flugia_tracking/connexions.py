@@ -60,6 +60,12 @@ def now() -> str:
 
 
 def init(db) -> None:
+    """Crée la table si besoin. L'utilisateur de l'app n'a pas le droit de créer des tables : on vérifie d'abord."""
+    try:
+        db.query("SELECT plateforme FROM ui_connexions LIMIT 1")
+        return
+    except Exception:  # noqa: BLE001
+        db.conn.rollback()
     db.execute(SCHEMA)
     db.commit()
 
