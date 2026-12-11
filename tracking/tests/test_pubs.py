@@ -440,3 +440,15 @@ def test_rapport_avancement_reel(tmp_path):
     assert pcts == sorted(pcts) and pcts[-1] == 100 and len(seen) >= pm.FETCH_STEPS + 2
     assert seen[0][1] == "Lecture du compte"
     db.close()
+
+
+def test_synthese_en_texte_reparee():
+    """Claude renvoie parfois ses points en texte JSON mal formé : on retrouve titre, détail et priorité."""
+    from flugia_tracking.pubs import clean_report, coerce_items
+
+    bad = ('[{"titre":"Mettre en pause","detail":"Aucun prospect."},"priorite":"haute"},'
+           '{"titre":"Relance","detail":"0 impression","priorite":"moyenne"}]')
+    pts = coerce_items(bad)
+    assert [p["titre"] for p in pts] == ["Mettre en pause", "Relance"]
+    assert [p["priorite"] for p in pts] == ["haute", "moyenne"]
+    assert clean_report({"points": '[{"titre": "a"}]', "resume": "texte"}) == {"points": [{"titre": "a"}], "resume": "texte"}

@@ -496,6 +496,7 @@ def fl_card(title: str = "", body: str = "", tags=(), kv=(), foot: str = "", ide
 
 def as_items(items, key: str = "titre") -> list[dict]:
     """Liste rédigée par Claude : garde les objets, transforme une phrase seule en {key: phrase}, ignore le reste."""
+    items = _pubs().coerce_items(items)
     if isinstance(items, (str, dict)):
         items = [items]
     out = []
@@ -984,6 +985,25 @@ st.markdown(
     .fl-ic .todo {{ background: var(--softer); border-radius: 10px; padding: 8px 10px; font-size: .84rem; line-height: 1.45; color: var(--ink-2); }}
     .fl-ic .todo b {{ display: block; font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; color: var(--cta); margin-bottom: 2px; }}
     .fl-check .cat {{ margin-top: auto; padding-top: 4px; font-size: .75rem; color: var(--muted); }}
+    .fl-adgroup {{ display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 18px 2px 8px; }}
+    .fl-adgroup b {{ font-size: .95rem; color: var(--ink); }}
+    .fl-adgroup span {{ font-size: .8rem; color: var(--muted); margin-left: 8px; }}
+    .fl-adgroup .k {{ margin: 0; color: var(--ink-2); font-variant-numeric: tabular-nums; }}
+    .fl-ad {{ display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr); gap: 18px; background: var(--surface); border: 1px solid var(--line);
+        border-radius: 14px; padding: 16px 18px; margin-bottom: 10px; }}
+    @media (max-width: 760px) {{ .fl-ad {{ grid-template-columns: 1fr; }} }}
+    .fl-ad .l {{ display: flex; flex-direction: column; gap: 6px; min-width: 0; }}
+    .fl-ad .tag {{ font-size: .72rem; font-weight: 700; color: var(--c); background: color-mix(in srgb, var(--c) 10%, white); padding: 3px 9px; border-radius: 999px; }}
+    .fl-ad .ttl {{ font-weight: 700; font-size: .98rem; color: var(--ink); overflow-wrap: anywhere; }}
+    .fl-ad .sub {{ font-size: .8rem; color: var(--muted); }}
+    .fl-ad p {{ margin: 2px 0 0; font-size: .86rem; line-height: 1.45; color: var(--ink-2); }}
+    .fl-mt {{ width: 100%; border-collapse: collapse; font-size: .8rem; font-variant-numeric: tabular-nums; }}
+    .fl-mt th, .fl-mt td {{ padding: 4px 6px; text-align: right; border-bottom: 1px solid var(--soft); }}
+    .fl-mt thead th {{ font-size: .68rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }}
+    .fl-mt tbody th {{ text-align: left; font-weight: 500; color: var(--muted); }}
+    .fl-mt td {{ color: var(--ink); font-weight: 600; }}
+    .fl-mt td + td {{ color: var(--ink-2); font-weight: 400; }}
+    .fl-mt tr:last-child th, .fl-mt tr:last-child td {{ border-bottom: 0; }}
     .fl-table {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); overflow: auto; max-height: 560px; }}
     .fl-table table {{ width: 100%; border-collapse: separate; border-spacing: 0; font-size: .875rem; color: var(--ink); }}
     .fl-table th {{ position: sticky; top: 0; z-index: 1; background: var(--surface); text-align: left; font-size: .75rem; font-weight: 600;
@@ -5928,39 +5948,68 @@ def pub_platform_page(key: str):
     (pub_meta_detail if key == "meta" else pub_google_detail)(mod, a, syn, cur)
 
 
-def pub_metric_block(w7: dict, w28: dict, cur: str, extra: str = "") -> str:
-    return ("<div style='font-size:.8rem;line-height:1.6'>"
-            f"Dépense <b>{pub_money(w7['depense'], cur)}</b> <span style='color:var(--muted)'>/ {pub_money(w28['depense'], cur)}</span><br>"
-            f"Conversions <b>{brand.num(w7['conversions'] or 0, 0)}</b> <span style='color:var(--muted)'>/ "
-            f"{brand.num(w28['conversions'] or 0, 0)}</span> · coût <b>{pub_money(w7['cpa'], cur)}</b><br>"
-            f"Clic <b>{'—' if w7['ctr'] is None else brand.num(w7['ctr'], 2) + ' %'}</b>{extra}"
-            "<br><span style='color:var(--muted)'>7 jours / 28 jours</span></div>")
+def pub_metric_table(r: dict, cur: str, extra=()) -> str:
+    """Petit tableau 7 jours / 28 jours : dépense, conversions, coût par conversion, taux de clic (+ lignes propres à la plateforme)."""
+    w7, w28 = r["7j"], r["28j"]
+    pct = lambda v: "—" if v is None else f"{brand.num(v, 2)} %"
+    rows = [("Dépense", pub_money(w7["depense"], cur), pub_money(w28["depense"], cur)),
+            ("Conversions", brand.num(w7["conversions"] or 0, 0), brand.num(w28["conversions"] or 0, 0)),
+            ("Coût / conversion", pub_money(w7["cpa"], cur), pub_money(w28["cpa"], cur)),
+            ("Taux de clic", pct(w7["ctr"]), pct(w28["ctr"]))] + list(extra)
+    body = "".join(f"<tr><th>{esc(k)}</th><td>{esc(a)}</td><td>{esc(b)}</td></tr>" for k, a, b in rows)
+    return f'<table class="fl-mt"><thead><tr><th></th><th>7 jours</th><th>28 jours</th></tr></thead><tbody>{body}</tbody></table>'
 
 
-def pub_rows(mod, rows: list, cur: str, key: str, order: list, sub, extra=lambda r: ""):
-    filt = st.segmented_control("Afficher", ["Tout"] + [mod.DECISIONS[k][0] for k in order if k in mod.DECISIONS], default="Tout",
-                                key=f"pub_filter_{key}", label_visibility="collapsed")
+def pub_row_card(mod, r: dict, cur: str, sub: str, extra=()) -> str:
+    lbl, color = mod.DECISIONS.get(r["decision"], (r["decision"], "#6B7280"))
+    return (f'<div class="fl-ad"><div class="l"><div class="top"><span class="tag" style="--c:{color}">{esc(lbl)}</span></div>'
+            f'<div class="ttl">{esc(r.get("nom") or "")}</div>' + (f'<div class="sub">{esc(sub)}</div>' if sub else "")
+            + f'<p>{esc(r.get("pourquoi") or "")}</p></div><div class="r">{pub_metric_table(r, cur, extra)}</div></div>')
+
+
+def pub_rows(mod, rows: list, cur: str, key: str, order: list, sub, extra=lambda r: (), group=None):
+    """Lignes (pubs, campagnes, mots-clés) en cartes, regroupées par campagne si `group` est donné, avec filtres."""
+    labels = [mod.DECISIONS[k][0] for k in order if k in mod.DECISIONS]
+    camps = sorted({group(r) or "Sans campagne" for r in rows}) if group else []
+    if group and len(camps) > 1:
+        f1, f2 = st.columns([2.2, 1], vertical_alignment="bottom")
+        filt = f1.segmented_control("Décision", ["Tout"] + labels, default="Tout", key=f"pub_filter_{key}")
+        camp = f2.selectbox("Campagne", ["Toutes les campagnes"] + camps, key=f"pub_camp_{key}")
+    else:
+        filt = st.segmented_control("Décision", ["Tout"] + labels, default="Tout", key=f"pub_filter_{key}",
+                                    label_visibility="collapsed")
+        camp = "Toutes les campagnes"
     idx = {k: i for i, k in enumerate(order)}
-    shown = 0
-    for r in sorted(rows, key=lambda r: (idx.get(r["decision"], 9), -r["7j"]["depense"])):
-        if filt and filt != "Tout" and mod.DECISIONS.get(r["decision"], ("",))[0] != filt:
-            continue
-        shown += 1
-        with st.container(border=True):
-            c1, c2 = st.columns([3, 2], vertical_alignment="top")
-            c1.markdown(f"**{esc(r['nom'] or '')}** &nbsp; {pub_decision(mod, r['decision'])}  \n<span style='color:var(--muted);"
-                        f"font-size:.8rem'>{esc(sub(r))}</span>", unsafe_allow_html=True)
-            c1.caption(r["pourquoi"])
-            c2.markdown(pub_metric_block(r["7j"], r["28j"], cur, extra(r)), unsafe_allow_html=True)
-    if not shown:
+    keep = [r for r in rows if (not filt or filt == "Tout" or mod.DECISIONS.get(r["decision"], ("",))[0] == filt)
+            and (camp == "Toutes les campagnes" or (group(r) or "Sans campagne") == camp)]
+    if not keep:
         empty("Rien dans cette catégorie.")
+        return
+    srt = lambda rs: sorted(rs, key=lambda r: (idx.get(r["decision"], 9), -r["7j"]["depense"]))
+    if not group:
+        st.markdown("".join(pub_row_card(mod, r, cur, sub(r), extra(r)) for r in srt(keep)), unsafe_allow_html=True)
+        return
+    from collections import defaultdict
+
+    by = defaultdict(list)
+    for r in keep:
+        by[group(r) or "Sans campagne"].append(r)
+    for name, rs in sorted(by.items(), key=lambda kv: -sum(r["7j"]["depense"] or 0 for r in kv[1])):
+        dep = sum(r["7j"]["depense"] or 0 for r in rs)
+        conv = sum(r["7j"]["conversions"] or 0 for r in rs)
+        n_cut = sum(1 for r in rs if r["decision"] in ("couper", "renouveler"))
+        st.markdown(f'<div class="fl-adgroup"><div><b>{esc(name)}</b><span>{len(rs)} {"élément" if len(rs) == 1 else "éléments"}'
+                    f'{f" · {n_cut} à traiter" if n_cut else ""}</span></div>'
+                    f'<span class="k">7 jours : {esc(pub_money(dep, cur))} · {brand.num(conv, 0)} conversion{"s" if conv != 1 else ""}</span></div>'
+                    + "".join(pub_row_card(mod, r, cur, sub(r), extra(r)) for r in srt(rs)), unsafe_allow_html=True)
 
 
 def pub_meta_detail(mod, a: dict, syn: dict | None, cur: str):
     section("Toutes les pubs", "Décision par pub, 7 jours comparés à 28 jours.", icon="table_rows")
+    freq = lambda w: "—" if w.get("frequence") is None else brand.num(w["frequence"], 1)
     pub_rows(mod, a["lignes"], cur, "meta", ["couper", "renouveler", "pousser", "surveiller", "garder", "attendre"],
-             lambda r: f"{r.get('campagne') or ''} › {r.get('ensemble') or ''}" + (" · en pause" if r["statut"] != "ACTIVE" else ""),
-             lambda r: f" · fréquence <b>{'—' if r['7j']['frequence'] is None else brand.num(r['7j']['frequence'], 1)}</b>")
+             lambda r: f"Ensemble : {r.get('ensemble') or '—'}" + (" · en pause" if r["statut"] != "ACTIVE" else ""),
+             lambda r: [("Fréquence", freq(r["7j"]), freq(r["28j"]))], group=lambda r: r.get("campagne"))
     section("Nouvelle série à tester", "Proposée par Claude à partir de ce qui marche et de ce qui s'use.", icon="auto_awesome")
     serie = as_items((syn or {}).get("serie"), "angle")
     if not serie:
@@ -5977,6 +6026,7 @@ def pub_meta_detail(mod, a: dict, syn: dict | None, cur: str):
                 st.caption(f"Pourquoi : {s.get('pourquoi', '')}")
 
 
+GADS_MATCH = {"EXACT": "exacte", "PHRASE": "expression", "BROAD": "large"}
 GADS_LABELS = {"SEARCH": "Search", "PERFORMANCE_MAX": "Performance Max", "DISPLAY": "Display", "VIDEO": "Vidéo", "DEMAND_GEN": "Demand Gen",
                "SHOPPING": "Shopping", "MAXIMIZE_CONVERSIONS": "Maximiser les conversions", "TARGET_CPA": "CPA cible",
                "MAXIMIZE_CONVERSION_VALUE": "Maximiser la valeur", "TARGET_ROAS": "ROAS cible", "TARGET_SPEND": "Maximiser les clics",
@@ -5991,19 +6041,21 @@ def pub_google_detail(mod, a: dict, syn: dict | None, cur: str):
             icon="table_rows")
 
     def is_line(r):
-        w = r["7j"]
+        w, w28 = r["7j"], r["28j"]
         if w.get("perte_budget") is None:
-            return ""
-        return (f"<br>Impressions perdues : budget <b>{brand.num((w['perte_budget'] or 0) * 100, 0)} %</b> · classement "
-                f"<b>{brand.num((w['perte_rang'] or 0) * 100, 0)} %</b>")
+            return []
+        p_ = lambda v: "—" if v is None else f"{brand.num((v or 0) * 100, 0)} %"
+        return [("Perdu (budget)", p_(w.get("perte_budget")), p_(w28.get("perte_budget"))),
+                ("Perdu (classement)", p_(w.get("perte_rang")), p_(w28.get("perte_rang")))]
     pub_rows(mod, camps, cur, "google_camp", order,
              lambda r: " · ".join(filter(None, [GADS_LABELS.get(r.get("canal"), r.get("canal")), GADS_LABELS.get(r.get("enchere"), r.get("enchere")),
                                                 f"budget {pub_money(r['budget'], cur)} / jour" if r.get("budget") else "",
                                                 "en pause" if r["statut"] != "ENABLED" else ""])), is_line)
     section("Mots-clés", "Décision par mot-clé : coût par conversion sur 28 jours confirmé sur 7 jours.", icon="key")
     pub_rows(mod, kws, cur, "google_kw", order,
-             lambda r: f"{r.get('campagne') or ''} › {r.get('groupe') or ''} · {(r.get('correspondance') or '').lower()}"
-                       + (f" · qualité {brand.num(r['qs'], 0)}/10" if r.get("qs") else "") + (" · en pause" if r["statut"] != "ENABLED" else ""))
+             lambda r: f"Groupe : {r.get('groupe') or '—'} · correspondance {GADS_MATCH.get(r.get('correspondance'), (r.get('correspondance') or '').lower())}"
+                       + (f" · qualité {brand.num(r['qs'], 0)}/10" if r.get("qs") else "") + (" · en pause" if r["statut"] != "ENABLED" else ""),
+             group=lambda r: r.get("campagne"))
     tm = a.get("termes") or {}
     section("Termes de recherche sans conversion", f"28 jours : {pub_money(tm.get('sans_conversion'), cur)} sur "
             f"{pub_money(tm.get('depense'), cur)} dépensés sans conversion. Les mots qui gaspillent sur plusieurs requêtes sont "
