@@ -288,8 +288,8 @@ def add_action(db, key: str, p: dict, rapport_id: str | None = None, statut: str
     db.execute("INSERT INTO ui_pubs_actions (id, cree_le, source, rapport_id, type, cible_id, cible_nom, avant, apres, raison, statut, "
                "decide_par, decide_le, annule_action) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                (aid, now(), key, rapport_id, p["type"], p["cible_id"], p.get("cible_nom"), json.dumps(p.get("avant") or {}),
-                json.dumps(p.get("apres") or {}), json.dumps({"raison": p.get("raison"), "garde_fous": p.get("garde_fous", [])},
-                                                             ensure_ascii=False), statut, by, now() if by else None, annule))
+                json.dumps(p.get("apres") or {}), json.dumps({"raison": p.get("raison"), "garde_fous": p.get("garde_fous", []),
+                                                              **(p.get("meta") or {})}, ensure_ascii=False), statut, by, now() if by else None, annule))
     if commit:
         db.commit()
     return aid
@@ -358,47 +358,52 @@ def check_bounds(a: dict) -> None:
                 raise RuntimeError(f"hausse supérieure à {MAX_HAUSSE:.0f} % refusée")
 
 
+def apply_one(db, mod, client, a: dict, log: Callable[[str], None] = print) -> bool:
+    """Applique une action validée : garde-fous, état inchangé, essai à blanc, écriture, relecture. True si confirmée."""
+    label = f"{mod.ACTIONS.get(a['type'], a['type'])} · {a.get('cible_nom') or a['cible_id']}"
+    try:
+        check_bounds(a)
+        state = mod.current_state(client, a)
+        if state != a["avant"]:
+            raise RuntimeError(f"l'état a changé depuis la proposition ({state} au lieu de {a['avant']}) : rien n'a été modifié")
+        if hasattr(mod, "validate"):  # essai à blanc : refus (droits, valeur) détecté avant toute écriture
+            mod.validate(client, a)
+        res = mod.apply(client, a) or {}
+        after = None
+        for _ in range(3):  # relecture : la modification doit être visible sur la plateforme
+            after = mod.current_state(client, a)
+            if after == a["apres"]:
+                break
+            time.sleep(VERIFY_PAUSE)
+        res["verifie"] = after == a["apres"]
+        res["etat_relu"] = after
+        if not res["verifie"]:
+            db.execute("UPDATE ui_pubs_actions SET statut = 'erreur', applique_le = ?, erreur = ?, resultat = ? WHERE id = ?",
+                       (now(), f"modification envoyée, mais l'état relu sur la plateforme est {after} au lieu de {a['apres']} : "
+                        "à vérifier dans la plateforme", json.dumps(res), a["id"]))
+            db.commit()
+            log(f"Non confirmée : {label}")
+            return False
+        db.execute("UPDATE ui_pubs_actions SET statut = 'appliquee', applique_le = ?, erreur = NULL, resultat = ? WHERE id = ?",
+                   (now(), json.dumps(res), a["id"]))
+        if a.get("annule_action"):
+            db.execute("UPDATE ui_pubs_actions SET statut = 'annulee' WHERE id = ?", (a["annule_action"],))
+        db.commit()
+        log(f"Appliquée : {label}")
+        return True
+    except Exception as e:  # noqa: BLE001  (une action en échec n'empêche pas les suivantes)
+        db.conn.rollback()
+        db.execute("UPDATE ui_pubs_actions SET statut = 'erreur', erreur = ? WHERE id = ?", (str(e)[:500], a["id"]))
+        db.commit()
+        log(f"Échec : {label} : {e}")
+        return False
+
+
 def apply_validated(db, key: str, client, log: Callable[[str], None] = print) -> int:
     """Applique les actions validées d'une plateforme. Refuse si l'état a changé depuis la proposition (pas d'écrasement)."""
-    mod, done = platform(key), 0
-    for a in [x for x in actions(db, key, 500) if x["statut"] == "validee"]:
-        label = f"{mod.ACTIONS.get(a['type'], a['type'])} · {a.get('cible_nom') or a['cible_id']}"
-        try:
-            check_bounds(a)
-            state = mod.current_state(client, a)
-            if state != a["avant"]:
-                raise RuntimeError(f"l'état a changé depuis la proposition ({state} au lieu de {a['avant']}) : rien n'a été modifié")
-            if hasattr(mod, "validate"):  # essai à blanc : refus (droits, valeur) détecté avant toute écriture
-                mod.validate(client, a)
-            res = mod.apply(client, a) or {}
-            after = None
-            for _ in range(3):  # relecture : la modification doit être visible sur la plateforme
-                after = mod.current_state(client, a)
-                if after == a["apres"]:
-                    break
-                time.sleep(VERIFY_PAUSE)
-            res["verifie"] = after == a["apres"]
-            res["etat_relu"] = after
-            if not res["verifie"]:
-                db.execute("UPDATE ui_pubs_actions SET statut = 'erreur', applique_le = ?, erreur = ?, resultat = ? WHERE id = ?",
-                           (now(), f"modification envoyée, mais l'état relu sur la plateforme est {after} au lieu de {a['apres']} : "
-                            "à vérifier dans la plateforme", json.dumps(res), a["id"]))
-                db.commit()
-                log(f"Non confirmée : {label}")
-                continue
-            db.execute("UPDATE ui_pubs_actions SET statut = 'appliquee', applique_le = ?, erreur = NULL, resultat = ? WHERE id = ?",
-                       (now(), json.dumps(res), a["id"]))
-            if a.get("annule_action"):
-                db.execute("UPDATE ui_pubs_actions SET statut = 'annulee' WHERE id = ?", (a["annule_action"],))
-            db.commit()
-            done += 1
-            log(f"Appliquée : {label}")
-        except Exception as e:  # noqa: BLE001  (une action en échec n'empêche pas les suivantes)
-            db.conn.rollback()
-            db.execute("UPDATE ui_pubs_actions SET statut = 'erreur', erreur = ? WHERE id = ?", (str(e)[:500], a["id"]))
-            db.commit()
-            log(f"Échec : {label} : {e}")
-    return done
+    mod = platform(key)
+    return sum(apply_one(db, mod, client, a, log) for a in [x for x in actions(db, key, 500) if x["statut"] == "validee"]
+               if not (a.get("raison") or {}).get("reco"))  # celles d'une recommandation sont appliquées par sa propre tâche
 
 
 def check_access(db, key: str, client, log: Callable[[str], None] = print) -> dict:

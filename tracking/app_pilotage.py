@@ -995,6 +995,17 @@ st.markdown(
     .fl-check .ttl {{ font-weight: 700; font-size: .95rem; color: var(--ink); line-height: 1.3; }}
     .fl-check p {{ margin: 0; font-size: .85rem; line-height: 1.45; color: var(--ink-2); }}
     .fl-ic.plain {{ display: flex; flex-direction: column; gap: 6px; }}
+    .fl-check.plain {{ background: none; border: 0; padding: 0; }}
+    .fl-reco-done {{ font-size: .8rem; line-height: 1.5; color: var(--ink-2); margin: 2px 0 0; }}
+    .fl-reco-done li {{ list-style: none; margin: 0 0 2px -18px; font-size: .8rem; line-height: 1.45; color: var(--ink-2); }}
+    [class*="st-key-reco_ok_"] button:disabled, [class*="st-key-reco_man_"] button:disabled {{ background: var(--soft) !important;
+        border-color: var(--soft) !important; color: var(--ink-2) !important; opacity: 1 !important; }}
+    [class*="st-key-reco_cta_"] div[data-testid="stPopover"] > div > button, [class*="st-key-reco_cta_"] div[data-testid="stPopoverButton"] {{
+        background: var(--cta) !important; border-color: var(--cta) !important; color: #fff !important; }}
+    [class*="st-key-reco_cta_"] div[data-testid="stPopover"] button * {{ color: #fff !important; }}
+    [class*="st-key-reco_ok_"] button:disabled span[data-testid="stIconMaterial"] {{ color: #0A7D1E !important; }}
+    .fl-reco-done li::before {{ content: "✓"; color: #0A7D1E; font-weight: 700; margin-right: 6px; }}
+    .fl-reco-done li.m::before {{ content: "•"; color: var(--muted); }}
     .fl-ic .tag {{ font-size: .72rem; font-weight: 700; color: var(--c); background: color-mix(in srgb, var(--c) 10%, white); padding: 3px 9px; border-radius: 999px; }}
     .fl-ic .tag.n {{ color: var(--ink-2); background: var(--soft); font-weight: 600; }}
     .fl-ic ul {{ margin: 0; padding-left: 18px; font-size: .85rem; line-height: 1.5; color: var(--ink-2); }}
@@ -5577,7 +5588,7 @@ def load_pub(db_url: str) -> dict:
 
     P = _pubs()
     out = {"rapports": {}, "actions": [], "reglages": {k: dict(P.platform(k).DEFAULTS) for k in P.PLATFORMS}, "audits": {},
-           "atelier": [], "params": {}, "verifications": {}}
+           "atelier": [], "params": {}, "verifications": {}, "recos": {}}
     try:
         db = DB(db_url, read_only=True)
     except Exception:  # noqa: BLE001
@@ -5595,6 +5606,9 @@ def load_pub(db_url: str) -> dict:
             out["verifications"] = {k: (P.works(db, "verification", k, limit=1) or [None])[0] for k in P.PLATFORMS}
         except Exception:  # noqa: BLE001
             db.conn.rollback()
+        from flugia_tracking import pubs_reco
+
+        out["recos"] = pubs_reco.all_states(db)
         out["params"] = {k: P.param(db, k) for k in ("pubs.atelier.marque", "pubs.atelier.images.fournisseur",
                                                      "pubs.atelier.images.modele")}
         return out
@@ -5798,7 +5812,101 @@ def pub_kpis(a: dict, n_pending: int, label: str):
     ], hero=True, hero_label=f"{label} · 7 derniers jours")
 
 
-def pub_synthesis(syn: dict | None, err: str | None):
+def _preco():
+    from flugia_tracking import pubs_reco
+
+    return pubs_reco
+
+
+def reco_cta(key: str, reco: dict, demo: bool) -> None:
+    """Bouton « Appliquer sur … » d'une recommandation : Claude traduit la recommandation en modifications du compte, tout est
+    essayé à blanc puis appliqué et relu ; progression en direct, puis bouton grisé « Modifié »."""
+    P, R = _pubs(), _preco()
+    mod = P.platform(key)
+    rk = R.reco_key(key, reco)
+    data = load_pub(DB_URL)
+    stt = data.get("recos", {}).get(rk) or {}
+    jk = f"pub_reco_{rk}"
+    if job := busy_job(jk):
+        job_live(job.id, "Modification en cours")
+        return
+    statut = stt.get("statut")
+    rows = [x for x in data["actions"] if (x.get("raison") or {}).get("reco") == rk]
+    done = [f"{mod.ACTIONS.get(x['type'], x['type'])} · {x.get('cible_nom') or x.get('cible_id') or ''}"
+            for x in rows if x.get("statut") == "appliquee"] + list(stt.get("deja_fait") or [])
+    manual = [str(m) for m in stt.get("manuel") or []]
+
+    def items(ok, todo):
+        lis = "".join(f"<li>{esc(t)}</li>" for t in ok) + "".join(f'<li class="m">À faire à la main : {esc(t)}</li>' for t in todo)
+        return f'<ul class="fl-reco-done">{lis}</ul>' if lis else ""
+
+    if statut == "fait":
+        st.button("Modifié", icon=":material/check_circle:", disabled=True, width="stretch", key=f"reco_ok_{rk}")
+        if lst := items(done, manual):
+            st.markdown(lst, unsafe_allow_html=True)
+        return
+    if statut == "manuel":
+        st.button("À faire à la main", icon=":material/back_hand:", disabled=True, width="stretch", key=f"reco_man_{rk}")
+        st.markdown(items([], manual or [stt.get("resume") or "Aucune modification automatique possible pour ce point."]),
+                    unsafe_allow_html=True)
+        return
+    retry = statut in ("erreur", "partiel", "en_cours")
+    if statut == "partiel":
+        st.markdown(items(done, []), unsafe_allow_html=True)
+    if retry:
+        fl_issue("Modification partielle" if statut == "partiel" else "La modification n'a pas abouti",
+                 "Les modifications listées au-dessus sont faites ; les autres n'ont pas été appliquées." if statut == "partiel"
+                 else "Rien n'a été modifié sur le compte.", "Réessayez dans un instant.",
+                 stt.get("erreur") or "La tâche s'est interrompue.", level="warn")
+    label = ("Réessayer sur " if retry else "Appliquer sur ") + mod.LABEL
+    if demo:
+        st.button(label, icon=":material/bolt:", disabled=True, width="stretch", key=f"reco_demo_{rk}",
+                  help="Disponible avec un vrai rapport.")
+        return
+    client = mod.client_from_env(_secret)
+    if client is None:
+        st.button(label, icon=":material/bolt:", disabled=True, width="stretch", key=f"reco_na_{rk}",
+                  help=f"L'accès à {mod.LABEL} n'est pas disponible dans l'interface.")
+        return
+    with st.container(key=f"reco_cta_{rk}"), st.popover(label, icon=":material/bolt:", type="primary", width="stretch"):
+        st.markdown(f"**{esc(reco.get('titre') or 'Recommandation')}**")
+        st.caption(f"Claude traduit ce point en modifications de votre compte {mod.LABEL}. Chacune est d'abord essayée à blanc : "
+                   "si l'une est refusée, rien n'est modifié. Les hausses de budget restent plafonnées, et chaque modification "
+                   "peut être annulée depuis l'historique.")
+        if st.button("Confirmer et appliquer", type="primary", icon=":material/check:", width="stretch", key=f"reco_go_{rk}"):
+            by, api, cur = viewer(), _anthropic_key(), (pub_state(key)[0] or {}).get("devise", "EUR")
+
+            def job(j):
+                j.set_progress(0, "Connexion au compte")
+                res = bg_write(lambda db: (P.init(db), R.run(db, key, client, reco, api, by, progress=j.set_progress, log=j.log,
+                                                             devise=cur))[1])
+                if res.get("statut") == "erreur":
+                    raise RuntimeError(res.get("erreur") or "échec")
+                return res
+            start_job(jk, f"{mod.LABEL} : {short(reco.get('titre') or 'recommandation', 60)}", job, page=PUB_PAGES[key],
+                      refresh=(load_pub,))
+            st.rerun()
+
+
+def reco_grid(key: str | None, cards: list[tuple[str, dict]], demo: bool, ncols: int = 2, title: str = "", hint: str = "") -> None:
+    """Cartes de recommandations, chacune avec son bouton d'application (sans plateforme : cartes simples)."""
+    if not cards:
+        return
+    if key is None:
+        st.markdown(fl_cards([h for h, _ in cards], title=title, hint=hint), unsafe_allow_html=True)
+        return
+    if title or hint:
+        st.markdown((f'<div class="fl-ckhead">{esc(title)} <span>{len(cards)}</span></div>' if title else "")
+                    + (f'<div class="fl-ckhint">{esc(hint)}</div>' if hint else ""), unsafe_allow_html=True)
+    for i in range(0, len(cards), ncols):
+        cols = st.columns(ncols, gap="small")
+        for c, (card, reco) in zip(cols, cards[i:i + ncols]):
+            with c.container(border=True):
+                st.markdown(card.replace('class="fl-check', 'class="fl-check plain', 1), unsafe_allow_html=True)
+                reco_cta(key, reco, demo)
+
+
+def pub_synthesis(syn: dict | None, err: str | None, key: str | None = None):
     if err:
         fl_issue("La synthèse de Claude n'a pas pu être rédigée", "Les chiffres et les actions ci-dessous restent à jour.",
                  details=err, level="warn")
@@ -5808,9 +5916,10 @@ def pub_synthesis(syn: dict | None, err: str | None):
     st.markdown(f'<div class="fl-focus">{esc(syn.get("resume", ""))}</div>', unsafe_allow_html=True)
     pts = as_items(syn.get("points"), "detail")
     if pts:
-        st.markdown(fl_cards([fl_card(p.get("titre", ""), p.get("detail", ""),
-                                      tags=[(f"Priorité {p['priorite']}", PRIO_COLOR.get(p["priorite"]))] if p.get("priorite") else [])
-                              for p in sorted(pts, key=lambda p: PRIO_ORDER.get(p.get("priorite"), 9))]), unsafe_allow_html=True)
+        reco_grid(key, [(fl_card(p.get("titre", ""), p.get("detail", ""),
+                                 tags=[(f"Priorité {p['priorite']}", PRIO_COLOR.get(p["priorite"]))] if p.get("priorite") else []),
+                         {"titre": p.get("titre", ""), "detail": p.get("detail", "")})
+                        for p in sorted(pts, key=lambda p: PRIO_ORDER.get(p.get("priorite"), 9))], demo=False, ncols=3)
 
 
 PRIO_COLOR = {"haute": "#C62F30", "moyenne": "#B87700", "basse": None}
@@ -5860,6 +5969,10 @@ def pub_check_card(c: dict) -> str:
             f'<p>{esc(pub_check_detail(c.get("detail", "")))}</p>' + (f'<div class="cat">{esc(cat)}</div>' if cat else "") + "</div>")
 
 
+def pub_check_reco(c: dict) -> dict:
+    return {"id": c.get("id", ""), "titre": c.get("titre", ""), "detail": pub_check_detail(c.get("detail", ""))}
+
+
 def pub_check_detail(d: str) -> str:
     """Retire le préfixe « Information manquante : » et la mention « Le contrôle n'est pas noté. », déjà portés par le groupe."""
     d = re.sub(r"^\s*information manquante\s*:\s*", "", d or "", flags=re.I).replace(" Le contrôle n'est pas noté.", "")
@@ -5873,7 +5986,7 @@ def pub_check_group(title: str, items: list, hint: str = "") -> str:
     return f'{head}<div class="fl-ckgrid">{"".join(pub_check_card(c) for c in items)}</div>'
 
 
-def pub_checks(a: dict, source: str):
+def pub_checks(a: dict, source: str, key: str | None = None, demo: bool = True):
     """Contrôles notés par le moteur claude-ads (à corriger, information manquante, conformes) et contrôles complémentaires."""
     allc = a.get("controles", [])
     scored = [c for c in allc if not c.get("hors_score")]
@@ -5888,7 +6001,8 @@ def pub_checks(a: dict, source: str):
         unk = [c for c in scored if c.get("statut") == "unknown"]
         ok = [c for c in scored if c.get("statut") in ("pass", "not_applicable")]
         if bad:
-            st.markdown(pub_check_group("À corriger", bad), unsafe_allow_html=True)
+            reco_grid(key, [(pub_check_card(c), pub_check_reco(c)) for c in sorted(bad, key=lambda c: PUB_GRAV_ORDER.get(c.get("gravite"), 9))],
+                      demo, title="À corriger")
         if unk:
             st.markdown(pub_check_group("Information manquante", unk,
                                         "Déclarez ces points dans Historique et réglages, ou donnez l'accès qui manque."),
@@ -5902,7 +6016,8 @@ def pub_checks(a: dict, source: str):
     if extra:
         st.markdown("**Contrôles complémentaires** <span style='color:var(--muted);font-size:.8rem'>(hors score)</span>",
                     unsafe_allow_html=True)
-        st.markdown(pub_check_group("", extra), unsafe_allow_html=True)
+        reco_grid(key, [(pub_check_card(c), pub_check_reco(c)) for c in sorted(extra, key=lambda c: PUB_GRAV_ORDER.get(c.get("gravite"), 9))],
+                  demo, ncols=3)
     warns = a.get("avertissements") or []
     if warns:
         labels = getattr(_pubs().platform(a.get("plateforme") or ("google" if "customer_id" in a else "meta")), "EXTRA_LABELS", {})
@@ -5972,7 +6087,7 @@ def pub_platform_page(key: str):
         st.rerun()
     pending = pub_pending(key, a, acts, demo)
     pub_kpis(a, len(pending), mod.LABEL)
-    pub_synthesis(syn, err)
+    pub_synthesis(syn, err, key)
 
     section("Actions à valider", "Calculées par les règles de claude-ads : une action n'est proposée que si ses cinq garde-fous passent.",
             icon="task_alt")
@@ -5985,7 +6100,7 @@ def pub_platform_page(key: str):
             with c:
                 pub_action_card(key, p, cur, demo)
     pub_in_progress(key, acts, cur)
-    pub_checks(a, mod.LABEL)
+    pub_checks(a, mod.LABEL, key, demo)
     (pub_meta_detail if key == "meta" else pub_google_detail)(mod, a, syn, cur)
 
 
@@ -6257,12 +6372,15 @@ def pub_full_audit(key: str, a: dict):
             if not sel:
                 empty("Rien dans cette catégorie.")
             if sel:
-                st.markdown(fl_cards([fl_card(r.get("titre", ""), r.get("constat", ""), ident=r.get("id", ""),
-                                              tags=[(f"Gravité {_peng().GRAVITE.get(r.get('gravite'), r.get('gravite') or '')}",
-                                                     PUB_GRAV_COLOR.get(r.get("gravite")) if r.get("gravite") in ("critical", "high") else None)]
-                                              if r.get("gravite") else [],
-                                              todo=r.get("action") or "", foot=r.get("categorie", "")) for r in sel]),
-                            unsafe_allow_html=True)
+                reco_grid(key if k == "a_corriger" else None,
+                          [(fl_card(r.get("titre", ""), r.get("constat", ""), ident=r.get("id", ""),
+                                    tags=[(f"Gravité {_peng().GRAVITE.get(r.get('gravite'), r.get('gravite') or '')}",
+                                           PUB_GRAV_COLOR.get(r.get("gravite")) if r.get("gravite") in ("critical", "high") else None)]
+                                    if r.get("gravite") else [],
+                                    todo=r.get("action") or "", foot=r.get("categorie", "")),
+                            {"id": r.get("id", ""), "titre": r.get("titre", ""),
+                             "detail": " ".join(x for x in (r.get("constat"), r.get("action")) if x)}) for r in sel],
+                          demo=False, ncols=3)
 
 
 def page_pub_home():

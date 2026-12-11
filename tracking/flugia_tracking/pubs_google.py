@@ -38,7 +38,53 @@ ZERO_IMPR_FAIL_PCT = 30.0  # ZERO_IMPR_KW_FAIL_PCT
 
 ACTIONS = {"pause_keyword": "Mettre le mot-clé en pause", "enable_keyword": "Réactiver le mot-clé",
            "set_campaign_budget": "Changer le budget quotidien", "add_negative": "Ajouter un mot-clé négatif",
-           "remove_negative": "Retirer un mot-clé négatif"}
+           "remove_negative": "Retirer un mot-clé négatif",
+           # modifications issues d'une recommandation validée (voir pubs_reco)
+           "set_conversion_primary": "Changer le rôle d'une conversion (principale ou secondaire)",
+           "set_conversion_counting": "Changer le comptage d'une conversion", "pause_campaign": "Mettre la campagne en pause",
+           "enable_campaign": "Réactiver la campagne", "pause_ad": "Mettre l'annonce en pause", "enable_ad": "Réactiver l'annonce",
+           "set_display_network": "Réseau Display de la campagne", "set_search_partners": "Partenaires du Réseau de Recherche"}
+# Champ modifié par chaque type « simple » : (service, ressource, requête de lecture, champ API (camelCase), masque, champ d'état)
+SIMPLE_OPS = {
+    "set_conversion_primary": ("conversionActions", "conversionActions/{id}",
+                               "SELECT conversion_action.primary_for_goal FROM conversion_action WHERE conversion_action.id = {id}",
+                               ("conversionAction", "primaryForGoal"), "primaryForGoal", "primary_for_goal"),
+    "set_conversion_counting": ("conversionActions", "conversionActions/{id}",
+                                "SELECT conversion_action.counting_type FROM conversion_action WHERE conversion_action.id = {id}",
+                                ("conversionAction", "countingType"), "countingType", "counting_type"),
+    "pause_campaign": ("campaigns", "campaigns/{id}", "SELECT campaign.status FROM campaign WHERE campaign.id = {id}",
+                       ("campaign", "status"), "status", "status"),
+    "enable_campaign": ("campaigns", "campaigns/{id}", "SELECT campaign.status FROM campaign WHERE campaign.id = {id}",
+                        ("campaign", "status"), "status", "status"),
+    "set_display_network": ("campaigns", "campaigns/{id}",
+                            "SELECT campaign.network_settings.target_content_network FROM campaign WHERE campaign.id = {id}",
+                            ("campaign", "networkSettings", "targetContentNetwork"), "networkSettings.targetContentNetwork",
+                            "target_content_network"),
+    "set_search_partners": ("campaigns", "campaigns/{id}",
+                            "SELECT campaign.network_settings.target_partner_search_network FROM campaign WHERE campaign.id = {id}",
+                            ("campaign", "networkSettings", "targetPartnerSearchNetwork"), "networkSettings.targetPartnerSearchNetwork",
+                            "target_partner_search_network"),
+    "pause_ad": ("adGroupAds", "adGroupAds/{id}",
+                 "SELECT ad_group_ad.status FROM ad_group_ad WHERE ad_group.id = {ag} AND ad_group_ad.ad.id = {ad}",
+                 ("adGroupAd", "status"), "status", "status"),
+    "enable_ad": ("adGroupAds", "adGroupAds/{id}",
+                  "SELECT ad_group_ad.status FROM ad_group_ad WHERE ad_group.id = {ag} AND ad_group_ad.ad.id = {ad}",
+                  ("adGroupAd", "status"), "status", "status"),
+}
+
+
+def _dig(d: dict, path: tuple):
+    for k in path:
+        d = (d or {}).get(k)
+    return d
+
+
+def _simple_query(a: dict) -> str:
+    q = SIMPLE_OPS[a["type"]][2]
+    if "~" in str(a["cible_id"]):
+        ag, ad = str(a["cible_id"]).split("~")
+        return q.format(ag=int(ag), ad=int(ad))
+    return q.format(id=int(a["cible_id"]))
 MATCH = {"exact": "exact", "phrase": "expression", "broad": "large"}
 SIGNALS = {  # signaux que l'API ne donne pas (ou pas toujours) : déclarés dans les réglages
     "consent_mode": "Mode consentement Google v2 configuré sur le site",
@@ -1044,6 +1090,13 @@ def _neg_rows(client: GoogleAds, a: dict) -> list[str]:
 
 
 def current_state(client: GoogleAds, a: dict) -> dict:
+    if a["type"] in SIMPLE_OPS:
+        _svc, _res, _q, path, _mask, field = SIMPLE_OPS[a["type"]]
+        rows = client.search(_simple_query(a))
+        val = _dig(rows[0], path) if rows else None
+        if field in ("primary_for_goal", "target_content_network", "target_partner_search_network") and rows:
+            val = bool(val)  # l'API omet les booléens à false
+        return {field: val}
     if a["type"] in ("pause_keyword", "enable_keyword"):
         ag, crit = a["cible_id"].split("~")
         rows = client.search(f"SELECT ad_group_criterion.status FROM ad_group_criterion WHERE ad_group.id = {int(ag)} "
@@ -1058,6 +1111,14 @@ def current_state(client: GoogleAds, a: dict) -> dict:
 def _operation(client: GoogleAds, a: dict) -> tuple[str, dict]:
     """(service, opération) de l'API Google Ads pour une action."""
     cust = client.customer
+    if a["type"] in SIMPLE_OPS:
+        service, res, _q, path, mask, field = SIMPLE_OPS[a["type"]]
+        upd = {"resourceName": f"customers/{cust}/" + res.format(id=a["cible_id"])}
+        node = upd
+        for k in path[1:-1]:
+            node = node.setdefault(k, {})
+        node[path[-1]] = a["apres"][field]
+        return service, {"update": upd, "updateMask": mask}
     if a["type"] in ("pause_keyword", "enable_keyword"):
         return "adGroupCriteria", {"update": {"resourceName": f"customers/{cust}/adGroupCriteria/{a['cible_id']}",
                                               "status": a["apres"]["status"]}, "updateMask": "status"}
@@ -1127,7 +1188,8 @@ def check_write(client: GoogleAds) -> dict:
 
 def inverse(a: dict) -> dict:
     kind = {"pause_keyword": "enable_keyword", "enable_keyword": "pause_keyword", "set_campaign_budget": "set_campaign_budget",
-            "add_negative": "remove_negative", "remove_negative": "add_negative"}[a["type"]]
+            "add_negative": "remove_negative", "remove_negative": "add_negative", "pause_campaign": "enable_campaign",
+            "enable_campaign": "pause_campaign", "pause_ad": "enable_ad", "enable_ad": "pause_ad"}.get(a["type"], a["type"])
     return {"type": kind, "cible_id": a["cible_id"], "cible_nom": a.get("cible_nom"), "avant": a["apres"], "apres": a["avant"]}
 
 

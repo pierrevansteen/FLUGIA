@@ -25,7 +25,11 @@ KEY, LABEL = "meta", "Meta"
 API_VERSION = os.environ.get("META_ADS_API_VERSION", "v27.0")
 TIMEOUT = 60
 
-ACTIONS = {"pause_ad": "Mettre la pub en pause", "activate_ad": "Réactiver la pub", "set_budget": "Changer le budget quotidien"}
+ACTIONS = {"pause_ad": "Mettre la pub en pause", "activate_ad": "Réactiver la pub", "set_budget": "Changer le budget quotidien",
+           # modifications issues d'une recommandation validée (voir pubs_reco)
+           "pause_adset": "Mettre l'ensemble de pubs en pause", "activate_adset": "Réactiver l'ensemble de pubs",
+           "pause_campaign": "Mettre la campagne en pause", "activate_campaign": "Réactiver la campagne"}
+STATUS_ACTIONS = {"pause_ad", "activate_ad", "pause_adset", "activate_adset", "pause_campaign", "activate_campaign"}
 DECISIONS = {
     "couper": ("À couper", "#C62F30"),
     "pousser": ("À pousser", "#0A7D1E"),
@@ -524,7 +528,7 @@ def client_from_env(get=os.environ.get) -> MetaAds | None:
 
 
 def current_state(client: MetaAds, a: dict) -> dict:
-    if a["type"] in ("pause_ad", "activate_ad"):
+    if a["type"] in STATUS_ACTIONS:
         return {"status": client.get(a["cible_id"], "status").get("status")}
     return {"daily_budget": int(_f(client.get(a["cible_id"], "daily_budget").get("daily_budget"), 0))}
 
@@ -570,7 +574,8 @@ def check_write(client: MetaAds) -> dict:
 
 
 def inverse(a: dict) -> dict:
-    kind = {"pause_ad": "activate_ad", "activate_ad": "pause_ad", "set_budget": "set_budget"}[a["type"]]
+    kind = {"pause_ad": "activate_ad", "activate_ad": "pause_ad", "set_budget": "set_budget", "pause_adset": "activate_adset",
+            "activate_adset": "pause_adset", "pause_campaign": "activate_campaign", "activate_campaign": "pause_campaign"}[a["type"]]
     return {"type": kind, "cible_id": a["cible_id"], "cible_nom": a.get("cible_nom"), "avant": a["apres"], "apres": a["avant"]}
 
 
