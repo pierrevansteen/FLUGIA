@@ -494,6 +494,23 @@ def fl_card(title: str = "", body: str = "", tags=(), kv=(), foot: str = "", ide
     return f'<div class="fl-check fl-ic">{top}{ttl}{bod}{lst}{dl}{td}{ft}</div>'
 
 
+def as_items(items, key: str = "titre") -> list[dict]:
+    """Liste rédigée par Claude : garde les objets, transforme une phrase seule en {key: phrase}, ignore le reste."""
+    if isinstance(items, (str, dict)):
+        items = [items]
+    out = []
+    for x in items or []:
+        if isinstance(x, dict):
+            out.append(x)
+        elif isinstance(x, str) and x.strip():
+            out.append({key: x.strip()})
+    return out
+
+
+def as_list(v) -> list:
+    return v if isinstance(v, list) else [v] if v else []
+
+
 def fl_cards(cards, min_w: int = 300, title: str = "", hint: str = "") -> str:
     """Grille de cartes (fl_card) avec un petit titre de groupe facultatif."""
     head = (f'<div class="fl-ckhead">{esc(title)}</div>' if title else "") + (f'<div class="fl-ckhint">{esc(hint)}</div>' if hint else "")
@@ -5733,10 +5750,10 @@ def pub_synthesis(syn: dict | None, err: str | None):
         return
     section("Synthèse", "Rédigée par Claude à partir des chiffres du compte.", icon="summarize")
     st.markdown(f'<div class="fl-focus">{esc(syn.get("resume", ""))}</div>', unsafe_allow_html=True)
-    pts = syn.get("points") or []
+    pts = as_items(syn.get("points"), "detail")
     if pts:
         st.markdown(fl_cards([fl_card(p.get("titre", ""), p.get("detail", ""),
-                                      tags=[(f"Priorité {p.get('priorite', '')}".strip(), PRIO_COLOR.get(p.get("priorite")))])
+                                      tags=[(f"Priorité {p['priorite']}", PRIO_COLOR.get(p["priorite"]))] if p.get("priorite") else [])
                               for p in sorted(pts, key=lambda p: PRIO_ORDER.get(p.get("priorite"), 9))]), unsafe_allow_html=True)
 
 
@@ -5945,7 +5962,7 @@ def pub_meta_detail(mod, a: dict, syn: dict | None, cur: str):
              lambda r: f"{r.get('campagne') or ''} › {r.get('ensemble') or ''}" + (" · en pause" if r["statut"] != "ACTIVE" else ""),
              lambda r: f" · fréquence <b>{'—' if r['7j']['frequence'] is None else brand.num(r['7j']['frequence'], 1)}</b>")
     section("Nouvelle série à tester", "Proposée par Claude à partir de ce qui marche et de ce qui s'use.", icon="auto_awesome")
-    serie = (syn or {}).get("serie") or []
+    serie = as_items((syn or {}).get("serie"), "angle")
     if not serie:
         empty("La nouvelle série apparaît avec le rapport rédigé par Claude (clé ANTHROPIC_API_KEY dans les secrets GitHub).")
     for row in range(0, len(serie), 2):
@@ -6079,7 +6096,7 @@ def pub_google_detail(mod, a: dict, syn: dict | None, cur: str):
 
     section("Nouvelles annonces à tester", "Annonces responsives proposées par Claude : titres de 30 caractères, descriptions de 90.",
             icon="auto_awesome")
-    serie = (syn or {}).get("serie") or []
+    serie = as_items((syn or {}).get("serie"), "angle")
     if not serie:
         empty("Les nouvelles annonces apparaissent avec le rapport rédigé par Claude (clé ANTHROPIC_API_KEY dans les secrets GitHub).")
     for row in range(0, len(serie), 2):
@@ -6136,7 +6153,7 @@ def pub_full_audit(key: str, a: dict):
                {"titre": "Sans information", "valeur": str(cnt.get("inconnu", 0))}, {"titre": "Sans objet", "valeur": str(cnt.get("sans_objet", 0))}])
     if res.get("resume"):
         st.markdown(f'<div class="fl-focus">{esc(res["resume"])}</div>', unsafe_allow_html=True)
-    rows = res.get("controles") or []
+    rows = as_items(res.get("controles"), "constat")
     order = {"critique": 0, "elevee": 1, "moyenne": 2, "faible": 3}
     labels = {"a_corriger": ("À corriger", "#C62F30"), "inconnu": ("Sans information", "#6B7280"), "conforme": ("Conformes", "#0A7D1E"),
               "sans_objet": ("Sans objet", "#9CA3AF")}
@@ -6623,7 +6640,7 @@ def atl_render(w: dict) -> None:
     if tool == "redaction":
         for d in r.get("depassements") or []:
             st.caption(f"⚠️ {d}")
-        for c in r.get("concepts") or []:
+        for c in as_items(r.get("concepts"), "accroche"):
             with st.container(border=True):
                 st.markdown(f"{pub_chip(c.get('nom', ''), '#7A3FD1')} **{esc(c.get('accroche', ''))}**", unsafe_allow_html=True)
                 st.markdown(fl_card(kv=[("Idée", c.get("idee")), ("Promesse", c.get("promesse")), ("Preuve", c.get("preuve") or "—"),
@@ -6706,9 +6723,9 @@ def atl_render(w: dict) -> None:
     if tool == "concurrents" and r.get("bibliotheques"):
         for nom, links in r["bibliotheques"].items():
             st.markdown(f"**{esc(nom)}** · " + " · ".join(f"[{esc(k)}]({v})" for k, v in links.items()))
-    secs = r.get("sections") or []
+    secs = as_items(r.get("sections"))
     if secs:
-        st.markdown(fl_cards([fl_card(s_.get("titre", ""), bullets=s_.get("points") or []) for s_ in secs], min_w=340),
+        st.markdown(fl_cards([fl_card(s_.get("titre", ""), bullets=[str(b) for b in as_list(s_.get("points"))]) for s_ in secs], min_w=340),
                     unsafe_allow_html=True)
     tab = r.get("tableau")
     if tab and tab.get("colonnes"):
@@ -6719,11 +6736,11 @@ def atl_render(w: dict) -> None:
     acts = r.get("actions") or []
     if acts:
         st.markdown(fl_cards([fl_card(x.get("action", ""),
-                                      tags=[(f"Priorité {x.get('priorite', '')}".strip(), PRIO_COLOR.get(x.get("priorite"))),
+                                      tags=[(f"Priorité {x['priorite']}" if x.get("priorite") else "", PRIO_COLOR.get(x.get("priorite"))),
                                             (A.PREUVE.get(x.get("preuve"), ""), None)],
                                       kv=[("Qui", x.get("responsable")), ("Quand", x.get("echeance")),
                                           ("Réussi si", x.get("mesure_succes")), ("Sinon", x.get("retour_arriere"))])
-                              for x in sorted(acts, key=lambda x: PRIO_ORDER.get(x.get("priorite"), 9))], min_w=340, title="Actions"),
+                              for x in sorted(as_items(acts, "action"), key=lambda x: PRIO_ORDER.get(x.get("priorite"), 9))], min_w=340, title="Actions"),
                     unsafe_allow_html=True)
     extra = [fl_card(lbl, bullets=r[k]) for lbl, k in (("Hypothèses à confirmer", "hypotheses_a_confirmer"),
                                                         ("Données manquantes", "donnees_manquantes")) if r.get(k)]
