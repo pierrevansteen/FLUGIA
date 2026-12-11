@@ -508,6 +508,25 @@ def as_items(items, key: str = "titre") -> list[dict]:
     return out
 
 
+ISSUE_STYLE = {"error": ("error", "#C62F30"), "warn": ("warning", "#B87700"), "info": ("info", "#4361EE")}
+
+
+def fl_issue(title: str, impact: str = "", todo: str = "", details=None, level: str = "error", target=None) -> None:
+    """Design type d'un problème technique : ce qui ne marche pas (titre), ce que ça change (impact), quoi faire,
+    et le message technique replié sous « Détails techniques ». details : texte, liste de textes ou exception."""
+    icon, color = ISSUE_STYLE.get(level, ISSUE_STYLE["error"])
+    if isinstance(details, BaseException):
+        details = f"{type(details).__name__} : {details}"
+    items = [str(d) for d in (details if isinstance(details, (list, tuple)) else [details]) if d]
+    det = ("<details><summary>Détails techniques</summary>"
+           + ("<ul>" + "".join(f"<li><code>{esc(d[:600])}</code></li>" for d in items) + "</ul>" if len(items) > 1
+              else f"<code>{esc(items[0][:900])}</code>") + "</details>") if items else ""
+    (target or st).markdown(
+        f'<div class="fl-issue" style="--c:{color}"><span class="ico material-symbols-rounded">{icon}</span><div class="b">'
+        f'<b>{esc(title)}</b>' + (f"<p>{esc(impact)}</p>" if impact else "") + (f'<p class="todo">{esc(todo)}</p>' if todo else "")
+        + f"{det}</div></div>", unsafe_allow_html=True)
+
+
 def as_list(v) -> list:
     return v if isinstance(v, list) else [v] if v else []
 
@@ -1004,6 +1023,18 @@ st.markdown(
     .fl-mt td {{ color: var(--ink); font-weight: 600; }}
     .fl-mt td + td {{ color: var(--ink-2); font-weight: 400; }}
     .fl-mt tr:last-child th, .fl-mt tr:last-child td {{ border-bottom: 0; }}
+    .fl-issue {{ display: flex; gap: 12px; align-items: flex-start; background: color-mix(in srgb, var(--c) 5%, white);
+        border: 1px solid color-mix(in srgb, var(--c) 25%, white); border-radius: 14px; padding: 14px 16px; margin: 4px 0 12px; }}
+    .fl-issue .ico {{ color: var(--c); font-size: 22px; line-height: 1.2; flex: none; }}
+    .fl-issue .b {{ display: flex; flex-direction: column; gap: 4px; min-width: 0; }}
+    .fl-issue b {{ font-size: .92rem; color: var(--ink); }}
+    .fl-issue p {{ margin: 0; font-size: .85rem; line-height: 1.45; color: var(--ink-2); }}
+    .fl-issue p.todo {{ color: var(--ink); font-weight: 500; }}
+    .fl-issue details {{ margin-top: 4px; font-size: .78rem; color: var(--muted); }}
+    .fl-issue summary {{ cursor: pointer; font-weight: 600; }}
+    .fl-issue code {{ display: block; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface); border: 1px solid var(--line);
+        border-radius: 8px; padding: 6px 8px; margin-top: 6px; font-size: .74rem; color: var(--ink-2); }}
+    .fl-issue ul {{ margin: 0; padding-left: 16px; }}
     .fl-table {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); overflow: auto; max-height: 560px; }}
     .fl-table table {{ width: 100%; border-collapse: separate; border-spacing: 0; font-size: .875rem; color: var(--ink); }}
     .fl-table th {{ position: sticky; top: 0; z-index: 1; background: var(--surface); text-align: left; font-size: .75rem; font-weight: 600;
@@ -1204,7 +1235,7 @@ def job_error(key: str):
     seen = st.session_state.setdefault("jobs_err_seen", set())
     if j and j.status == "erreur" and j.id not in seen:
         seen.add(j.id)
-        st.error(f"La tâche « {j.label} » a échoué ({(j.error or '').split(':')[0]}). Réessayez dans un instant.", icon=":material/error:")
+        fl_issue(f"La tâche « {j.label} » n'a pas abouti", "Rien n'a été modifié.", "Relancez-la dans un instant.", j.error)
 
 
 def notify_finished() -> list:
@@ -2351,8 +2382,8 @@ def conn_write(action) -> bool:
             db.close()
         return True
     except Exception as e:  # noqa: BLE001
-        st.error(f"Enregistrement impossible ({type(e).__name__} : {str(e)[:160]}). Vérifiez que la table ui_connexions existe "
-                 "(migration supabase/migrations/20261211_connexions.sql).", icon=":material/error:")
+        fl_issue("La connexion n'a pas pu être enregistrée", "Le compte reste dans son état précédent.",
+                 "Vérifiez la migration 20261211_connexions.sql et les droits d'écriture de la base.", e)
         return False
     finally:
         load_connexions.clear()
@@ -2519,7 +2550,8 @@ def objectives_settings():
                 st.rerun()
             except Exception as e:  # noqa: BLE001
                 ss["persist_error"] = True
-                st.error(f"Enregistrement impossible : la base n'autorise pas encore l'écriture ({type(e).__name__}). Voir ci-dessous.")
+                fl_issue("Les objectifs n'ont pas pu être enregistrés", "La base n'autorise pas encore l'écriture.",
+                         "Voir « Enregistrement des réglages » plus bas.", e)
 
     section("Rythme actuel par rapport aux objectifs", f"Période affichée : {fmt_period(start, end)} ({days_n} jours).")
     fv = funnel_values()
@@ -2770,8 +2802,8 @@ def presse_write(action) -> bool:
         load_presse.clear()
         return True
     except Exception as e:  # noqa: BLE001
-        st.error(f"Enregistrement impossible ({type(e).__name__}). Vérifiez les droits d'écriture sur les tables ui_presse_* "
-                 "(voir Paramétrages › Relations presse).", icon=":material/error:")
+        fl_issue("Le changement n'a pas pu être enregistré", "Rien n'a été modifié dans les relations presse.",
+                 "Vérifiez les droits d'écriture sur les tables ui_presse_* (Paramétrages › Relations presse).", e)
         return False
 
 
@@ -3553,8 +3585,8 @@ def page_presse_journalistes():
                                         ok = True
                                     except Exception as e:  # noqa: BLE001
                                         ok = False
-                                        st.error(f"Envoi impossible : {e}. Vérifiez l'adresse et les réglages d'envoi (Paramétrages › Relations presse).",
-                                                 icon=":material/error:")
+                                        fl_issue("Le message n'est pas parti", "Le journaliste n'a rien reçu.",
+                                                 "Vérifiez l'adresse et les réglages d'envoi (Paramétrages › Relations presse).", e)
                                 if ok and presse_write(lambda db: save_fields(db, statut="envoye")):
                                     st.session_state["jr_flash"] = f"E-mail envoyé à {j.get('nom')} avec « {fname} » en pièce jointe."
                                     st.rerun()
@@ -4029,7 +4061,7 @@ def presse_settings():
                 st.success(f"E-mail de test envoyé à {smtp['user']} " + ("avec le PDF." if att else "avec le Word (PDF indisponible sur le serveur)."),
                            icon=":material/mark_email_read:")
             except Exception as e:  # noqa: BLE001
-                st.error(f"Envoi impossible : {e}", icon=":material/error:")
+                fl_issue("L'envoi n'a pas abouti", "Rien n'a été envoyé.", "Réessayez dans un instant.", e)
     else:
         st.markdown(
             '<div class="fl-checks"><ul>'
@@ -4094,8 +4126,8 @@ def dm_write(action) -> bool:
         load_dm.clear()
         return True
     except Exception as e:  # noqa: BLE001
-        st.error(f"Enregistrement impossible ({type(e).__name__}). Vérifiez les droits d'écriture sur les tables ui_dm_* "
-                 "(voir « Connecter Instagram et Facebook »).", icon=":material/error:")
+        fl_issue("Le changement n'a pas pu être enregistré", "Rien n'a été modifié dans les messages.",
+                 "Vérifiez les droits d'écriture sur les tables ui_dm_*.", e)
         return False
 
 
@@ -4280,7 +4312,7 @@ def page_dm_comptes():
     elif qp.get("connexion") == "annulee":
         st.info("Connexion annulée dans la fenêtre de Facebook.", icon=":material/info:")
     elif qp.get("connexion") == "erreur":
-        st.error(f"La connexion a échoué : {qp.get('detail', '')}", icon=":material/error:")
+        fl_issue("La connexion Meta a échoué", "Aucun compte n'a été ajouté.", "Relancez la connexion.", qp.get("detail"))
     app_id = meta_app_id()
     if not app_id:
         st.info("L'app Meta n'est pas encore configurée dans Supabase (secrets META_APP_ID et META_APP_SECRET).", icon=":material/info:")
@@ -4300,7 +4332,7 @@ def page_dm_comptes():
                 with st.spinner("Connexion des Pages…"):
                     res = meta_connect(tok)
                 if res.get("error"):
-                    st.error(res["error"], icon=":material/error:")
+                    fl_issue("La vérification n'a pas abouti", details=res["error"])
                 else:
                     pages = res.get("pages") or []
                     st.success(f"{len(pages)} Page(s) connectée(s).", icon=":material/check_circle:")
@@ -4314,7 +4346,8 @@ def page_dm_comptes():
         st.success(f"{qp.get('pages', '0')} page(s) LinkedIn accessibles. Cochez ci-dessous celles à utiliser.", icon=":material/check_circle:")
         load_dm.clear()
     elif qp.get("li_connexion") in ("erreur", "annulee"):
-        st.error(f"La connexion LinkedIn a échoué : {qp.get('detail', '') or 'annulée'}", icon=":material/error:")
+        fl_issue("La connexion LinkedIn a échoué" if qp.get("li_connexion") == "erreur" else "Connexion LinkedIn annulée",
+                 "Aucune page n'a été ajoutée.", "Relancez la connexion.", qp.get("detail"), level="warn")
     comptes_selector(linkedin, "linkedin", "Aucune page LinkedIn connectée pour l'instant.")
     li_url = dm_link_base().replace("/r/", "/linkedin-connect")
     if not linkedin_configured():
@@ -4507,7 +4540,7 @@ def page_dm_automations():
     last = next((e for e in data["evenements"] if e["type"] in ("commentaire", "lien_envoye", "erreur")), None)
     errs = [e for e in data["evenements"][:50] if e["type"] == "erreur"]
     if errs:
-        st.warning(f"Dernière erreur ({brand.day(str(errs[0]['le'])[:10])}) : {errs[0]['detail']}", icon=":material/error:")
+        fl_issue(f"Dernière erreur le {brand.day(str(errs[0]['le'])[:10])}", details=errs[0]["detail"], level="warn")
     nc = sum(1 for c in data.get("comptes") or [] if int(c.get("actif") or 0))
     if not nc:
         st.info("Aucun compte Facebook ou Instagram sélectionné : cochez les comptes à utiliser dans « Comptes connectés ».",
@@ -4800,8 +4833,8 @@ def video_write(action):
         finally:
             db.close()
     except Exception as e:  # noqa: BLE001
-        st.error(f"Enregistrement impossible ({type(e).__name__} : {str(e)[:160]}). Vérifiez que la table ui_videos existe et que "
-                 "l'utilisateur de l'interface peut y écrire (voir tracking/README.md, section Création vidéo).", icon=":material/error:")
+        fl_issue("La vidéo n'a pas pu être enregistrée", "Rien n'a été modifié.",
+                 "Vérifiez la table ui_videos et les droits d'écriture de la base.", e)
         return False
     finally:
         load_videos.clear()
@@ -4830,7 +4863,7 @@ def launch_render(v: dict) -> None:
         sent = vd.dispatch(_secret("GITHUB_DISPATCH_TOKEN"), _secret("GITHUB_REPOSITORY") or "pierrevansteen/FLUGIA",
                            _secret("GITHUB_REF") or "claude/laughing-bell-bxh91i", v["id"])
     except Exception as e:  # noqa: BLE001
-        st.error(f"Le rendu n'a pas pu être lancé sur GitHub : {str(e)[:200]}", icon=":material/error:")
+        fl_issue("Le rendu n'a pas pu être lancé", "La vidéo n'est pas en cours de fabrication.", "Réessayez dans un instant.", e)
         return
     if sent:
         st.session_state["vid_flash"] = "Rendu lancé : la vidéo sera prête dans 3 à 6 minutes, dans « Mes vidéos »."
@@ -4850,7 +4883,7 @@ def launch_agent(v: dict, phase: str, retours: str | None = None) -> None:
                               extra={"phase": phase})
     except Exception as e:  # noqa: BLE001
         video_write(lambda db: _vd().save(db, v["id"], statut="erreur", erreur=f"Lancement impossible : {str(e)[:300]}"))
-        st.error(f"Le réalisateur IA n'a pas pu être lancé sur GitHub : {str(e)[:200]}", icon=":material/error:")
+        fl_issue("Le réalisateur IA n'a pas pu être lancé", "Rien n'est en cours.", "Réessayez dans un instant.", e)
         return
     what = "écrit le storyboard (5 à 10 minutes)" if phase == "storyboard" else "réalise le film (20 à 60 minutes)"
     st.session_state["vid_flash"] = (f"Le réalisateur IA {what}. Suivez son journal ici." if sent else
@@ -5029,7 +5062,8 @@ def video_brief_form(mode: str = "studio"):
             brief["captures"].append({"ref": f"capture-{i + 1}", "path": path, "nom": f.name,
                                       "description": lines[i] if i < len(lines) else ""})
     except Exception as e:  # noqa: BLE001
-        st.error(f"Envoi des captures impossible : {str(e)[:200]}. Vérifiez SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY.", icon=":material/error:")
+        fl_issue("Les captures n'ont pas pu être envoyées", "La vidéo n'a pas été créée.",
+                 "Vérifiez les secrets SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY.", e)
         return
     video_write(lambda db: vd.save(db, vid, brief=brief))
     st.session_state["vid_current"] = vid
@@ -5199,7 +5233,7 @@ def video_editor(v: dict):
         launch_render(v)
         st.rerun()
     if v["statut"] == "erreur" and v.get("erreur"):
-        st.error(f"Le dernier rendu a échoué : {short(v['erreur'], 300)}", icon=":material/error:")
+        fl_issue("Le dernier rendu a échoué", "La vidéo précédente reste disponible si elle existait.", "Relancez le rendu.", v["erreur"])
     if v["statut"] == "pret":
         st.success("La vidéo est prête : retrouvez-la dans « Mes vidéos ». Relancez le rendu après vos modifications.", icon=":material/check_circle:")
 
@@ -5271,7 +5305,8 @@ def video_agent_view(v: dict):
                 "le travail continue sur GitHub Actions.", icon="smart_toy")
         agent_journal(v["id"], statut)
     if statut == "erreur":
-        st.error(f"Le réalisateur IA s'est arrêté : {short(v.get('erreur') or 'erreur inconnue', 400)}", icon=":material/error:")
+        fl_issue("Le réalisateur IA s'est arrêté", "Le travail en cours n'a pas été terminé.", "Relancez-le ci-dessous.",
+                 v.get("erreur") or "erreur inconnue")
         phase = agent.get("phase") or "storyboard"
         c1, c2 = st.columns(2, gap="medium")
         if c1.button(f"Relancer la phase « {phase} »", icon=":material/replay:", type="primary", width="stretch"):
@@ -5401,7 +5436,7 @@ def page_video_list():
                             st.download_button("Télécharger le MP4", storage.download(v["fichier"]), f"{name}.mp4", mime="video/mp4",
                                                icon=":material/download:", width="stretch", key=f"vid_dl_{v['id']}")
                 elif v["statut"] == "erreur":
-                    st.error(short(v.get("erreur") or "Erreur inconnue", 240), icon=":material/error:")
+                    fl_issue("Le rendu a échoué", details=v.get("erreur") or "Erreur inconnue")
                 elif v["statut"] in ("en_file", "rendu"):
                     st.info("Rendu en cours…" if v["statut"] == "rendu" else "En attente de rendu…", icon=":material/hourglass_top:")
                 elif v["statut"] in AGENT_RUNNING:
@@ -5577,8 +5612,8 @@ def pub_write(action):
         finally:
             db.close()
     except Exception as e:  # noqa: BLE001
-        st.error(f"Enregistrement impossible ({type(e).__name__} : {str(e)[:160]}). Vérifiez que les tables ui_pubs_* existent "
-                 "(migration supabase/migrations/20261210_publicite.sql).", icon=":material/error:")
+        fl_issue("Le changement n'a pas pu être enregistré", "Rien n'a été modifié sur les comptes publicitaires.",
+                 "Vérifiez les tables ui_pubs_* et les droits d'écriture de la base.", e)
         return False
     finally:
         load_pub.clear()
@@ -5624,7 +5659,7 @@ def pub_launch(mode: str, key: str) -> None:
         sent = P.dispatch(_secret("GITHUB_DISPATCH_TOKEN"), _secret("GITHUB_REPOSITORY") or "pierrevansteen/FLUGIA",
                           _secret("GITHUB_REF") or "claude/laughing-bell-bxh91i", mode, key)
     except Exception as e:  # noqa: BLE001
-        st.error(f"Lancement impossible sur GitHub : {str(e)[:200]}", icon=":material/error:")
+        fl_issue("Le lancement n'a pas abouti", "Rien n'est en cours.", "Réessayez dans un instant.", e)
         return
     st.session_state["pub_flash"] = (
         (f"{mod.LABEL} : actions envoyées, appliquées puis vérifiées d'ici une à deux minutes." if mode == "appliquer" else
@@ -5765,7 +5800,8 @@ def pub_kpis(a: dict, n_pending: int, label: str):
 
 def pub_synthesis(syn: dict | None, err: str | None):
     if err:
-        st.caption(f"⚠️ {err}")
+        fl_issue("La synthèse de Claude n'a pas pu être rédigée", "Les chiffres et les actions ci-dessous restent à jour.",
+                 details=err, level="warn")
     if not syn:
         return
     section("Synthèse", "Rédigée par Claude à partir des chiffres du compte.", icon="summarize")
@@ -5867,8 +5903,13 @@ def pub_checks(a: dict, source: str):
         st.markdown("**Contrôles complémentaires** <span style='color:var(--muted);font-size:.8rem'>(hors score)</span>",
                     unsafe_allow_html=True)
         st.markdown(pub_check_group("", extra), unsafe_allow_html=True)
-    for w in a.get("avertissements") or []:
-        st.caption(f"⚠️ Lecture partielle : {w}")
+    warns = a.get("avertissements") or []
+    if warns:
+        labels = getattr(_pubs().platform(a.get("plateforme") or ("google" if "customer_id" in a else "meta")), "EXTRA_LABELS", {})
+        names = [labels.get(w.split(" : ", 1)[0], w.split(" : ", 1)[0]) for w in warns]
+        fl_issue(f"{len(warns)} donnée{'s' if len(warns) > 1 else ''} non lue{'s' if len(warns) > 1 else ''} : " + ", ".join(dict.fromkeys(names)),
+                 "Le reste du rapport est complet ; les contrôles qui en dépendent sont marqués « information manquante ».",
+                 "Rien à faire de votre côté : la lecture sera retentée au prochain rapport.", warns, level="warn")
 
 
 def pub_in_progress(key: str, acts: list, cur: str):
@@ -6672,7 +6713,7 @@ def atl_render(w: dict) -> None:
     r = w.get("resultat") or {}
     tool = w["outil"]
     if w.get("erreur"):
-        st.error(short(w["erreur"], 300), icon=":material/error:")
+        fl_issue("Ce travail n'a pas abouti", "Aucun résultat n'a été enregistré.", "Relancez l'outil.", w["erreur"])
         return
     if r.get("resume"):
         st.markdown(f'<div class="fl-focus">{esc(r["resume"])}</div>', unsafe_allow_html=True)
@@ -6734,7 +6775,7 @@ def atl_render(w: dict) -> None:
                 if v.get("verifications"):
                     st.caption("À vérifier : " + " · ".join(v["verifications"]))
                 if v.get("erreur"):
-                    st.caption(f"⚠️ {v['erreur']}")
+                    fl_issue("Cette image n'a pas pu être générée", details=v["erreur"], level="warn")
         return
     if tool == "test_ab" and r.get("calcul"):
         c = r["calcul"]

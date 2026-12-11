@@ -107,10 +107,10 @@ class GoogleAds:
                 err = r.json()
                 err = err[0] if isinstance(err, list) else err
                 msg = err.get("error", {}).get("message", r.text)
-                details = str(err.get("error", {}).get("details", ""))[:300]
+                details = _failure_summary(err.get("error", {}).get("details"))
             except ValueError:
                 msg, details = r.text, ""
-            raise RuntimeError(f"Google Ads {r.status_code} sur {path} : {str(msg)[:300]} {details}".strip())
+            raise RuntimeError(f"Google Ads {r.status_code} : {details or str(msg)[:300]}".strip())
         return r.json() if r.content else {}
 
     def search(self, query: str) -> list[dict]:
@@ -179,6 +179,35 @@ EXTRA = {
                  "WHERE segments.date BETWEEN '{a}' AND '{b}'"),
     "recommandations_auto": "SELECT recommendation_subscription.type, recommendation_subscription.status FROM recommendation_subscription",
 }
+# Versions plus simples d'une lecture, essayées dans l'ordre si Google refuse la requête complète (champ retiré d'une version
+# de l'API, champ non disponible pour ce type de compte…)
+EXTRA_FALLBACK = {
+    "elements_campagne": [
+        "SELECT campaign.id, campaign_asset.field_type FROM campaign_asset WHERE campaign_asset.status = 'ENABLED'",
+        "SELECT campaign.id, campaign_asset.field_type FROM campaign_asset",
+    ],
+    "parametres_campagnes": [
+        ("SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, campaign.bidding_strategy_type, "
+         "campaign.network_settings.target_search_network, campaign.network_settings.target_content_network, "
+         "campaign.network_settings.target_partner_search_network, campaign.geo_target_type_setting.positive_geo_target_type, "
+         "campaign.start_date FROM campaign WHERE campaign.status != 'REMOVED'"),
+        ("SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, campaign.bidding_strategy_type "
+         "FROM campaign WHERE campaign.status != 'REMOVED'"),
+    ],
+}
+
+
+def _failure_summary(details) -> str:
+    """Raison lisible d'un refus Google Ads : code d'erreur, message et champ en cause."""
+    out = []
+    for d in details or []:
+        for e in (d.get("errors") or []) if isinstance(d, dict) else []:
+            code = " / ".join(f"{v}" for v in (e.get("errorCode") or {}).values())
+            field = ".".join(x.get("fieldName", "") for x in ((e.get("location") or {}).get("fieldPathElements") or []))
+            out.append(" · ".join(filter(None, [e.get("message"), code, f"champ {field}" if field else ""])))
+    return " | ".join(out)[:400]
+
+
 EXTRA_LABELS = {"negatifs_campagne": "Mots-clés négatifs", "listes_negatives": "Listes de mots-clés négatifs",
                 "listes_campagnes": "Listes de mots-clés négatifs", "conversions": "Suivi des conversions",
                 "conversions_volume": "Suivi des conversions", "suivi_conversions": "Suivi des conversions",
@@ -226,11 +255,18 @@ def fetch(client: GoogleAds, log: Callable[[str], None] = print, today: date | N
         if name == "produits" and not channels & {"SHOPPING", "PERFORMANCE_MAX"}:
             continue
         step(EXTRA_LABELS.get(name, "Lectures complémentaires"))
-        try:
-            raw[name] = client.search(query.replace("{a}", a).replace("{b}", b))
-        except Exception as exc:  # noqa: BLE001
+        errs = []
+        for q in [query] + EXTRA_FALLBACK.get(name, []):
+            try:
+                raw[name] = client.search(q.replace("{a}", a).replace("{b}", b))
+                if errs:
+                    log(f"{name} : lu avec une requête simplifiée ({errs[0]})")
+                break
+            except Exception as exc:  # noqa: BLE001
+                errs.append(str(exc)[:400])
+        else:
             raw[name] = []
-            raw["avertissements"].append(f"{name} : {str(exc)[:200]}")
+            raw["avertissements"].append(f"{name} : {errs[0]}")
     log(f"{len(raw['campagnes_28j'])} campagnes, {len(raw['mots_cles'])} mots-clés, {len(raw['termes_28j'])} lignes de termes "
         f"de recherche, {len(raw.get('annonces', []))} annonces" + (f" ({len(raw['avertissements'])} lecture(s) partielle(s))"
                                                                     if raw["avertissements"] else ""))
@@ -324,7 +360,8 @@ def snapshot(raw: dict, p: dict[str, str]) -> dict:
                 "SUBMIT_LEAD_FORM", "IMPORTED_LEAD", "QUALIFIED_LEAD", "CONVERTED_LEAD", "CONTACT", "SIGNUP", "BOOK_APPOINTMENT"):
             rec["enhanced_conversions_enabled"] = bool(tracking.get("enhancedConversionsForLeadsEnabled"))
         convs.append({k: v for k, v in rec.items() if v is not None})
-    asset_types = {str((r.get("asset") or {}).get("type")) for r in raw.get("elements_campagne", []) + raw.get("elements_compte", [])}
+    asset_types = {str((r.get("asset") or {}).get("type") or (r.get("campaignAsset") or r.get("customerAsset") or {}).get("fieldType"))
+                   for r in raw.get("elements_campagne", []) + raw.get("elements_compte", [])}
     signals = {}
     for name in SIGNALS:
         v = _signal(p.get(f"pubs.google.signal.{name}"))
