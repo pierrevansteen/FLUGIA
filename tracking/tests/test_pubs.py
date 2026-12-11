@@ -440,3 +440,36 @@ def test_rapport_avancement_reel(tmp_path):
     assert pcts == sorted(pcts) and pcts[-1] == 100 and len(seen) >= pm.FETCH_STEPS + 2
     assert seen[0][1] == "Lecture du compte"
     db.close()
+
+
+def test_synthese_en_texte_reparee():
+    """Claude renvoie parfois ses points en texte JSON mal formé : on retrouve titre, détail et priorité."""
+    from flugia_tracking.pubs import clean_report, coerce_items
+
+    bad = ('[{"titre":"Mettre en pause","detail":"Aucun prospect."},"priorite":"haute"},'
+           '{"titre":"Relance","detail":"0 impression","priorite":"moyenne"}]')
+    pts = coerce_items(bad)
+    assert [p["titre"] for p in pts] == ["Mettre en pause", "Relance"]
+    assert [p["priorite"] for p in pts] == ["haute", "moyenne"]
+    assert clean_report({"points": '[{"titre": "a"}]', "resume": "texte"}) == {"points": [{"titre": "a"}], "resume": "texte"}
+
+
+def test_google_lecture_simplifiee_si_requete_refusee():
+    """Une lecture complémentaire refusée par Google (champ retiré d'une version de l'API) est retentée en version simplifiée."""
+    from flugia_tracking import pubs_google as G
+
+    class Fake:
+        customer = "123"
+
+        def search(self, q):
+            if "url_expansion_opt_out" in q or ("campaign_asset" in q and "asset.type" in q):
+                raise RuntimeError("Google Ads 400 : Unrecognized field · UNRECOGNIZED_FIELD")
+            if q.startswith("SELECT campaign.id, campaign.name, campaign.status") and "FROM campaign WHERE" in q:
+                return [{"campaign": {"id": "1", "name": "Search"}}]
+            if "FROM campaign_asset" in q:
+                return [{"campaign": {"id": "1"}, "campaignAsset": {"fieldType": "CALL"}}]
+            return []
+
+    raw = G.fetch(Fake(), lambda *_: None)
+    assert raw["parametres_campagnes"] and raw["elements_campagne"]
+    assert not [w for w in raw["avertissements"] if w.startswith(("parametres_campagnes", "elements_campagne"))]

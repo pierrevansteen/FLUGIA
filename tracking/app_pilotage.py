@@ -496,6 +496,7 @@ def fl_card(title: str = "", body: str = "", tags=(), kv=(), foot: str = "", ide
 
 def as_items(items, key: str = "titre") -> list[dict]:
     """Liste rédigée par Claude : garde les objets, transforme une phrase seule en {key: phrase}, ignore le reste."""
+    items = _pubs().coerce_items(items)
     if isinstance(items, (str, dict)):
         items = [items]
     out = []
@@ -505,6 +506,25 @@ def as_items(items, key: str = "titre") -> list[dict]:
         elif isinstance(x, str) and x.strip():
             out.append({key: x.strip()})
     return out
+
+
+ISSUE_STYLE = {"error": ("error", "#C62F30"), "warn": ("warning", "#B87700"), "info": ("info", "#4361EE")}
+
+
+def fl_issue(title: str, impact: str = "", todo: str = "", details=None, level: str = "error", target=None) -> None:
+    """Design type d'un problème technique : ce qui ne marche pas (titre), ce que ça change (impact), quoi faire,
+    et le message technique replié sous « Détails techniques ». details : texte, liste de textes ou exception."""
+    icon, color = ISSUE_STYLE.get(level, ISSUE_STYLE["error"])
+    if isinstance(details, BaseException):
+        details = f"{type(details).__name__} : {details}"
+    items = [str(d) for d in (details if isinstance(details, (list, tuple)) else [details]) if d]
+    det = ("<details><summary>Détails techniques</summary>"
+           + ("<ul>" + "".join(f"<li><code>{esc(d[:600])}</code></li>" for d in items) + "</ul>" if len(items) > 1
+              else f"<code>{esc(items[0][:900])}</code>") + "</details>") if items else ""
+    (target or st).markdown(
+        f'<div class="fl-issue" style="--c:{color}"><span class="ico material-symbols-rounded">{icon}</span><div class="b">'
+        f'<b>{esc(title)}</b>' + (f"<p>{esc(impact)}</p>" if impact else "") + (f'<p class="todo">{esc(todo)}</p>' if todo else "")
+        + f"{det}</div></div>", unsafe_allow_html=True)
 
 
 def as_list(v) -> list:
@@ -975,6 +995,17 @@ st.markdown(
     .fl-check .ttl {{ font-weight: 700; font-size: .95rem; color: var(--ink); line-height: 1.3; }}
     .fl-check p {{ margin: 0; font-size: .85rem; line-height: 1.45; color: var(--ink-2); }}
     .fl-ic.plain {{ display: flex; flex-direction: column; gap: 6px; }}
+    .fl-check.plain {{ background: none; border: 0; padding: 0; }}
+    .fl-reco-done {{ font-size: .8rem; line-height: 1.5; color: var(--ink-2); margin: 2px 0 0; }}
+    .fl-reco-done li {{ list-style: none; margin: 0 0 2px -18px; font-size: .8rem; line-height: 1.45; color: var(--ink-2); }}
+    [class*="st-key-reco_ok_"] button:disabled, [class*="st-key-reco_man_"] button:disabled {{ background: var(--soft) !important;
+        border-color: var(--soft) !important; color: var(--ink-2) !important; opacity: 1 !important; }}
+    [class*="st-key-reco_cta_"] div[data-testid="stPopover"] > div > button, [class*="st-key-reco_cta_"] div[data-testid="stPopoverButton"] {{
+        background: var(--cta) !important; border-color: var(--cta) !important; color: #fff !important; }}
+    [class*="st-key-reco_cta_"] div[data-testid="stPopover"] button * {{ color: #fff !important; }}
+    [class*="st-key-reco_ok_"] button:disabled span[data-testid="stIconMaterial"] {{ color: #0A7D1E !important; }}
+    .fl-reco-done li::before {{ content: "✓"; color: #0A7D1E; font-weight: 700; margin-right: 6px; }}
+    .fl-reco-done li.m::before {{ content: "•"; color: var(--muted); }}
     .fl-ic .tag {{ font-size: .72rem; font-weight: 700; color: var(--c); background: color-mix(in srgb, var(--c) 10%, white); padding: 3px 9px; border-radius: 999px; }}
     .fl-ic .tag.n {{ color: var(--ink-2); background: var(--soft); font-weight: 600; }}
     .fl-ic ul {{ margin: 0; padding-left: 18px; font-size: .85rem; line-height: 1.5; color: var(--ink-2); }}
@@ -984,6 +1015,37 @@ st.markdown(
     .fl-ic .todo {{ background: var(--softer); border-radius: 10px; padding: 8px 10px; font-size: .84rem; line-height: 1.45; color: var(--ink-2); }}
     .fl-ic .todo b {{ display: block; font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; color: var(--cta); margin-bottom: 2px; }}
     .fl-check .cat {{ margin-top: auto; padding-top: 4px; font-size: .75rem; color: var(--muted); }}
+    .fl-adgroup {{ display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 18px 2px 8px; }}
+    .fl-adgroup b {{ font-size: .95rem; color: var(--ink); }}
+    .fl-adgroup span {{ font-size: .8rem; color: var(--muted); margin-left: 8px; }}
+    .fl-adgroup .k {{ margin: 0; color: var(--ink-2); font-variant-numeric: tabular-nums; }}
+    .fl-ad {{ display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr); gap: 18px; background: var(--surface); border: 1px solid var(--line);
+        border-radius: 14px; padding: 16px 18px; margin-bottom: 10px; }}
+    @media (max-width: 760px) {{ .fl-ad {{ grid-template-columns: 1fr; }} }}
+    .fl-ad .l {{ display: flex; flex-direction: column; gap: 6px; min-width: 0; }}
+    .fl-ad .tag {{ font-size: .72rem; font-weight: 700; color: var(--c); background: color-mix(in srgb, var(--c) 10%, white); padding: 3px 9px; border-radius: 999px; }}
+    .fl-ad .ttl {{ font-weight: 700; font-size: .98rem; color: var(--ink); overflow-wrap: anywhere; }}
+    .fl-ad .sub {{ font-size: .8rem; color: var(--muted); }}
+    .fl-ad p {{ margin: 2px 0 0; font-size: .86rem; line-height: 1.45; color: var(--ink-2); }}
+    .fl-mt {{ width: 100%; border-collapse: collapse; font-size: .8rem; font-variant-numeric: tabular-nums; }}
+    .fl-mt th, .fl-mt td {{ padding: 4px 6px; text-align: right; border-bottom: 1px solid var(--soft); }}
+    .fl-mt thead th {{ font-size: .68rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }}
+    .fl-mt tbody th {{ text-align: left; font-weight: 500; color: var(--muted); }}
+    .fl-mt td {{ color: var(--ink); font-weight: 600; }}
+    .fl-mt td + td {{ color: var(--ink-2); font-weight: 400; }}
+    .fl-mt tr:last-child th, .fl-mt tr:last-child td {{ border-bottom: 0; }}
+    .fl-issue {{ display: flex; gap: 12px; align-items: flex-start; background: color-mix(in srgb, var(--c) 5%, white);
+        border: 1px solid color-mix(in srgb, var(--c) 25%, white); border-radius: 14px; padding: 14px 16px; margin: 4px 0 12px; }}
+    .fl-issue .ico {{ color: var(--c); font-size: 22px; line-height: 1.2; flex: none; }}
+    .fl-issue .b {{ display: flex; flex-direction: column; gap: 4px; min-width: 0; }}
+    .fl-issue b {{ font-size: .92rem; color: var(--ink); }}
+    .fl-issue p {{ margin: 0; font-size: .85rem; line-height: 1.45; color: var(--ink-2); }}
+    .fl-issue p.todo {{ color: var(--ink); font-weight: 500; }}
+    .fl-issue details {{ margin-top: 4px; font-size: .78rem; color: var(--muted); }}
+    .fl-issue summary {{ cursor: pointer; font-weight: 600; }}
+    .fl-issue code {{ display: block; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface); border: 1px solid var(--line);
+        border-radius: 8px; padding: 6px 8px; margin-top: 6px; font-size: .74rem; color: var(--ink-2); }}
+    .fl-issue ul {{ margin: 0; padding-left: 16px; }}
     .fl-table {{ background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); overflow: auto; max-height: 560px; }}
     .fl-table table {{ width: 100%; border-collapse: separate; border-spacing: 0; font-size: .875rem; color: var(--ink); }}
     .fl-table th {{ position: sticky; top: 0; z-index: 1; background: var(--surface); text-align: left; font-size: .75rem; font-weight: 600;
@@ -1184,7 +1246,7 @@ def job_error(key: str):
     seen = st.session_state.setdefault("jobs_err_seen", set())
     if j and j.status == "erreur" and j.id not in seen:
         seen.add(j.id)
-        st.error(f"La tâche « {j.label} » a échoué ({(j.error or '').split(':')[0]}). Réessayez dans un instant.", icon=":material/error:")
+        fl_issue(f"La tâche « {j.label} » n'a pas abouti", "Rien n'a été modifié.", "Relancez-la dans un instant.", j.error)
 
 
 def notify_finished() -> list:
@@ -2331,8 +2393,8 @@ def conn_write(action) -> bool:
             db.close()
         return True
     except Exception as e:  # noqa: BLE001
-        st.error(f"Enregistrement impossible ({type(e).__name__} : {str(e)[:160]}). Vérifiez que la table ui_connexions existe "
-                 "(migration supabase/migrations/20261211_connexions.sql).", icon=":material/error:")
+        fl_issue("La connexion n'a pas pu être enregistrée", "Le compte reste dans son état précédent.",
+                 "Vérifiez la migration 20261211_connexions.sql et les droits d'écriture de la base.", e)
         return False
     finally:
         load_connexions.clear()
@@ -2499,7 +2561,8 @@ def objectives_settings():
                 st.rerun()
             except Exception as e:  # noqa: BLE001
                 ss["persist_error"] = True
-                st.error(f"Enregistrement impossible : la base n'autorise pas encore l'écriture ({type(e).__name__}). Voir ci-dessous.")
+                fl_issue("Les objectifs n'ont pas pu être enregistrés", "La base n'autorise pas encore l'écriture.",
+                         "Voir « Enregistrement des réglages » plus bas.", e)
 
     section("Rythme actuel par rapport aux objectifs", f"Période affichée : {fmt_period(start, end)} ({days_n} jours).")
     fv = funnel_values()
@@ -2750,8 +2813,8 @@ def presse_write(action) -> bool:
         load_presse.clear()
         return True
     except Exception as e:  # noqa: BLE001
-        st.error(f"Enregistrement impossible ({type(e).__name__}). Vérifiez les droits d'écriture sur les tables ui_presse_* "
-                 "(voir Paramétrages › Relations presse).", icon=":material/error:")
+        fl_issue("Le changement n'a pas pu être enregistré", "Rien n'a été modifié dans les relations presse.",
+                 "Vérifiez les droits d'écriture sur les tables ui_presse_* (Paramétrages › Relations presse).", e)
         return False
 
 
@@ -3533,8 +3596,8 @@ def page_presse_journalistes():
                                         ok = True
                                     except Exception as e:  # noqa: BLE001
                                         ok = False
-                                        st.error(f"Envoi impossible : {e}. Vérifiez l'adresse et les réglages d'envoi (Paramétrages › Relations presse).",
-                                                 icon=":material/error:")
+                                        fl_issue("Le message n'est pas parti", "Le journaliste n'a rien reçu.",
+                                                 "Vérifiez l'adresse et les réglages d'envoi (Paramétrages › Relations presse).", e)
                                 if ok and presse_write(lambda db: save_fields(db, statut="envoye")):
                                     st.session_state["jr_flash"] = f"E-mail envoyé à {j.get('nom')} avec « {fname} » en pièce jointe."
                                     st.rerun()
@@ -4009,7 +4072,7 @@ def presse_settings():
                 st.success(f"E-mail de test envoyé à {smtp['user']} " + ("avec le PDF." if att else "avec le Word (PDF indisponible sur le serveur)."),
                            icon=":material/mark_email_read:")
             except Exception as e:  # noqa: BLE001
-                st.error(f"Envoi impossible : {e}", icon=":material/error:")
+                fl_issue("L'envoi n'a pas abouti", "Rien n'a été envoyé.", "Réessayez dans un instant.", e)
     else:
         st.markdown(
             '<div class="fl-checks"><ul>'
@@ -4074,8 +4137,8 @@ def dm_write(action) -> bool:
         load_dm.clear()
         return True
     except Exception as e:  # noqa: BLE001
-        st.error(f"Enregistrement impossible ({type(e).__name__}). Vérifiez les droits d'écriture sur les tables ui_dm_* "
-                 "(voir « Connecter Instagram et Facebook »).", icon=":material/error:")
+        fl_issue("Le changement n'a pas pu être enregistré", "Rien n'a été modifié dans les messages.",
+                 "Vérifiez les droits d'écriture sur les tables ui_dm_*.", e)
         return False
 
 
@@ -4260,7 +4323,7 @@ def page_dm_comptes():
     elif qp.get("connexion") == "annulee":
         st.info("Connexion annulée dans la fenêtre de Facebook.", icon=":material/info:")
     elif qp.get("connexion") == "erreur":
-        st.error(f"La connexion a échoué : {qp.get('detail', '')}", icon=":material/error:")
+        fl_issue("La connexion Meta a échoué", "Aucun compte n'a été ajouté.", "Relancez la connexion.", qp.get("detail"))
     app_id = meta_app_id()
     if not app_id:
         st.info("L'app Meta n'est pas encore configurée dans Supabase (secrets META_APP_ID et META_APP_SECRET).", icon=":material/info:")
@@ -4280,7 +4343,7 @@ def page_dm_comptes():
                 with st.spinner("Connexion des Pages…"):
                     res = meta_connect(tok)
                 if res.get("error"):
-                    st.error(res["error"], icon=":material/error:")
+                    fl_issue("La vérification n'a pas abouti", details=res["error"])
                 else:
                     pages = res.get("pages") or []
                     st.success(f"{len(pages)} Page(s) connectée(s).", icon=":material/check_circle:")
@@ -4294,7 +4357,8 @@ def page_dm_comptes():
         st.success(f"{qp.get('pages', '0')} page(s) LinkedIn accessibles. Cochez ci-dessous celles à utiliser.", icon=":material/check_circle:")
         load_dm.clear()
     elif qp.get("li_connexion") in ("erreur", "annulee"):
-        st.error(f"La connexion LinkedIn a échoué : {qp.get('detail', '') or 'annulée'}", icon=":material/error:")
+        fl_issue("La connexion LinkedIn a échoué" if qp.get("li_connexion") == "erreur" else "Connexion LinkedIn annulée",
+                 "Aucune page n'a été ajoutée.", "Relancez la connexion.", qp.get("detail"), level="warn")
     comptes_selector(linkedin, "linkedin", "Aucune page LinkedIn connectée pour l'instant.")
     li_url = dm_link_base().replace("/r/", "/linkedin-connect")
     if not linkedin_configured():
@@ -4487,7 +4551,7 @@ def page_dm_automations():
     last = next((e for e in data["evenements"] if e["type"] in ("commentaire", "lien_envoye", "erreur")), None)
     errs = [e for e in data["evenements"][:50] if e["type"] == "erreur"]
     if errs:
-        st.warning(f"Dernière erreur ({brand.day(str(errs[0]['le'])[:10])}) : {errs[0]['detail']}", icon=":material/error:")
+        fl_issue(f"Dernière erreur le {brand.day(str(errs[0]['le'])[:10])}", details=errs[0]["detail"], level="warn")
     nc = sum(1 for c in data.get("comptes") or [] if int(c.get("actif") or 0))
     if not nc:
         st.info("Aucun compte Facebook ou Instagram sélectionné : cochez les comptes à utiliser dans « Comptes connectés ».",
@@ -4780,8 +4844,8 @@ def video_write(action):
         finally:
             db.close()
     except Exception as e:  # noqa: BLE001
-        st.error(f"Enregistrement impossible ({type(e).__name__} : {str(e)[:160]}). Vérifiez que la table ui_videos existe et que "
-                 "l'utilisateur de l'interface peut y écrire (voir tracking/README.md, section Création vidéo).", icon=":material/error:")
+        fl_issue("La vidéo n'a pas pu être enregistrée", "Rien n'a été modifié.",
+                 "Vérifiez la table ui_videos et les droits d'écriture de la base.", e)
         return False
     finally:
         load_videos.clear()
@@ -4810,7 +4874,7 @@ def launch_render(v: dict) -> None:
         sent = vd.dispatch(_secret("GITHUB_DISPATCH_TOKEN"), _secret("GITHUB_REPOSITORY") or "pierrevansteen/FLUGIA",
                            _secret("GITHUB_REF") or "claude/laughing-bell-bxh91i", v["id"])
     except Exception as e:  # noqa: BLE001
-        st.error(f"Le rendu n'a pas pu être lancé sur GitHub : {str(e)[:200]}", icon=":material/error:")
+        fl_issue("Le rendu n'a pas pu être lancé", "La vidéo n'est pas en cours de fabrication.", "Réessayez dans un instant.", e)
         return
     if sent:
         st.session_state["vid_flash"] = "Rendu lancé : la vidéo sera prête dans 3 à 6 minutes, dans « Mes vidéos »."
@@ -4830,7 +4894,7 @@ def launch_agent(v: dict, phase: str, retours: str | None = None) -> None:
                               extra={"phase": phase})
     except Exception as e:  # noqa: BLE001
         video_write(lambda db: _vd().save(db, v["id"], statut="erreur", erreur=f"Lancement impossible : {str(e)[:300]}"))
-        st.error(f"Le réalisateur IA n'a pas pu être lancé sur GitHub : {str(e)[:200]}", icon=":material/error:")
+        fl_issue("Le réalisateur IA n'a pas pu être lancé", "Rien n'est en cours.", "Réessayez dans un instant.", e)
         return
     what = "écrit le storyboard (5 à 10 minutes)" if phase == "storyboard" else "réalise le film (20 à 60 minutes)"
     st.session_state["vid_flash"] = (f"Le réalisateur IA {what}. Suivez son journal ici." if sent else
@@ -5009,7 +5073,8 @@ def video_brief_form(mode: str = "studio"):
             brief["captures"].append({"ref": f"capture-{i + 1}", "path": path, "nom": f.name,
                                       "description": lines[i] if i < len(lines) else ""})
     except Exception as e:  # noqa: BLE001
-        st.error(f"Envoi des captures impossible : {str(e)[:200]}. Vérifiez SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY.", icon=":material/error:")
+        fl_issue("Les captures n'ont pas pu être envoyées", "La vidéo n'a pas été créée.",
+                 "Vérifiez les secrets SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY.", e)
         return
     video_write(lambda db: vd.save(db, vid, brief=brief))
     st.session_state["vid_current"] = vid
@@ -5179,7 +5244,7 @@ def video_editor(v: dict):
         launch_render(v)
         st.rerun()
     if v["statut"] == "erreur" and v.get("erreur"):
-        st.error(f"Le dernier rendu a échoué : {short(v['erreur'], 300)}", icon=":material/error:")
+        fl_issue("Le dernier rendu a échoué", "La vidéo précédente reste disponible si elle existait.", "Relancez le rendu.", v["erreur"])
     if v["statut"] == "pret":
         st.success("La vidéo est prête : retrouvez-la dans « Mes vidéos ». Relancez le rendu après vos modifications.", icon=":material/check_circle:")
 
@@ -5251,7 +5316,8 @@ def video_agent_view(v: dict):
                 "le travail continue sur GitHub Actions.", icon="smart_toy")
         agent_journal(v["id"], statut)
     if statut == "erreur":
-        st.error(f"Le réalisateur IA s'est arrêté : {short(v.get('erreur') or 'erreur inconnue', 400)}", icon=":material/error:")
+        fl_issue("Le réalisateur IA s'est arrêté", "Le travail en cours n'a pas été terminé.", "Relancez-le ci-dessous.",
+                 v.get("erreur") or "erreur inconnue")
         phase = agent.get("phase") or "storyboard"
         c1, c2 = st.columns(2, gap="medium")
         if c1.button(f"Relancer la phase « {phase} »", icon=":material/replay:", type="primary", width="stretch"):
@@ -5381,7 +5447,7 @@ def page_video_list():
                             st.download_button("Télécharger le MP4", storage.download(v["fichier"]), f"{name}.mp4", mime="video/mp4",
                                                icon=":material/download:", width="stretch", key=f"vid_dl_{v['id']}")
                 elif v["statut"] == "erreur":
-                    st.error(short(v.get("erreur") or "Erreur inconnue", 240), icon=":material/error:")
+                    fl_issue("Le rendu a échoué", details=v.get("erreur") or "Erreur inconnue")
                 elif v["statut"] in ("en_file", "rendu"):
                     st.info("Rendu en cours…" if v["statut"] == "rendu" else "En attente de rendu…", icon=":material/hourglass_top:")
                 elif v["statut"] in AGENT_RUNNING:
@@ -5522,7 +5588,7 @@ def load_pub(db_url: str) -> dict:
 
     P = _pubs()
     out = {"rapports": {}, "actions": [], "reglages": {k: dict(P.platform(k).DEFAULTS) for k in P.PLATFORMS}, "audits": {},
-           "atelier": [], "params": {}, "verifications": {}}
+           "atelier": [], "params": {}, "verifications": {}, "recos": {}}
     try:
         db = DB(db_url, read_only=True)
     except Exception:  # noqa: BLE001
@@ -5540,6 +5606,9 @@ def load_pub(db_url: str) -> dict:
             out["verifications"] = {k: (P.works(db, "verification", k, limit=1) or [None])[0] for k in P.PLATFORMS}
         except Exception:  # noqa: BLE001
             db.conn.rollback()
+        from flugia_tracking import pubs_reco
+
+        out["recos"] = pubs_reco.all_states(db)
         out["params"] = {k: P.param(db, k) for k in ("pubs.atelier.marque", "pubs.atelier.images.fournisseur",
                                                      "pubs.atelier.images.modele")}
         return out
@@ -5557,8 +5626,8 @@ def pub_write(action):
         finally:
             db.close()
     except Exception as e:  # noqa: BLE001
-        st.error(f"Enregistrement impossible ({type(e).__name__} : {str(e)[:160]}). Vérifiez que les tables ui_pubs_* existent "
-                 "(migration supabase/migrations/20261210_publicite.sql).", icon=":material/error:")
+        fl_issue("Le changement n'a pas pu être enregistré", "Rien n'a été modifié sur les comptes publicitaires.",
+                 "Vérifiez les tables ui_pubs_* et les droits d'écriture de la base.", e)
         return False
     finally:
         load_pub.clear()
@@ -5604,7 +5673,7 @@ def pub_launch(mode: str, key: str) -> None:
         sent = P.dispatch(_secret("GITHUB_DISPATCH_TOKEN"), _secret("GITHUB_REPOSITORY") or "pierrevansteen/FLUGIA",
                           _secret("GITHUB_REF") or "claude/laughing-bell-bxh91i", mode, key)
     except Exception as e:  # noqa: BLE001
-        st.error(f"Lancement impossible sur GitHub : {str(e)[:200]}", icon=":material/error:")
+        fl_issue("Le lancement n'a pas abouti", "Rien n'est en cours.", "Réessayez dans un instant.", e)
         return
     st.session_state["pub_flash"] = (
         (f"{mod.LABEL} : actions envoyées, appliquées puis vérifiées d'ici une à deux minutes." if mode == "appliquer" else
@@ -5743,18 +5812,114 @@ def pub_kpis(a: dict, n_pending: int, label: str):
     ], hero=True, hero_label=f"{label} · 7 derniers jours")
 
 
-def pub_synthesis(syn: dict | None, err: str | None):
+def _preco():
+    from flugia_tracking import pubs_reco
+
+    return pubs_reco
+
+
+def reco_cta(key: str, reco: dict, demo: bool) -> None:
+    """Bouton « Appliquer sur … » d'une recommandation : Claude traduit la recommandation en modifications du compte, tout est
+    essayé à blanc puis appliqué et relu ; progression en direct, puis bouton grisé « Modifié »."""
+    P, R = _pubs(), _preco()
+    mod = P.platform(key)
+    rk = R.reco_key(key, reco)
+    data = load_pub(DB_URL)
+    stt = data.get("recos", {}).get(rk) or {}
+    jk = f"pub_reco_{rk}"
+    if job := busy_job(jk):
+        job_live(job.id, "Modification en cours")
+        return
+    statut = stt.get("statut")
+    rows = [x for x in data["actions"] if (x.get("raison") or {}).get("reco") == rk]
+    done = [f"{mod.ACTIONS.get(x['type'], x['type'])} · {x.get('cible_nom') or x.get('cible_id') or ''}"
+            for x in rows if x.get("statut") == "appliquee"] + list(stt.get("deja_fait") or [])
+    manual = [str(m) for m in stt.get("manuel") or []]
+
+    def items(ok, todo):
+        lis = "".join(f"<li>{esc(t)}</li>" for t in ok) + "".join(f'<li class="m">À faire à la main : {esc(t)}</li>' for t in todo)
+        return f'<ul class="fl-reco-done">{lis}</ul>' if lis else ""
+
+    if statut == "fait":
+        st.button("Modifié", icon=":material/check_circle:", disabled=True, width="stretch", key=f"reco_ok_{rk}")
+        if lst := items(done, manual):
+            st.markdown(lst, unsafe_allow_html=True)
+        return
+    if statut == "manuel":
+        st.button("À faire à la main", icon=":material/back_hand:", disabled=True, width="stretch", key=f"reco_man_{rk}")
+        st.markdown(items([], manual or [stt.get("resume") or "Aucune modification automatique possible pour ce point."]),
+                    unsafe_allow_html=True)
+        return
+    retry = statut in ("erreur", "partiel", "en_cours")
+    if statut == "partiel":
+        st.markdown(items(done, []), unsafe_allow_html=True)
+    if retry:
+        fl_issue("Modification partielle" if statut == "partiel" else "La modification n'a pas abouti",
+                 "Les modifications listées au-dessus sont faites ; les autres n'ont pas été appliquées." if statut == "partiel"
+                 else "Rien n'a été modifié sur le compte.", "Réessayez dans un instant.",
+                 stt.get("erreur") or "La tâche s'est interrompue.", level="warn")
+    label = ("Réessayer sur " if retry else "Appliquer sur ") + mod.LABEL
+    if demo:
+        st.button(label, icon=":material/bolt:", disabled=True, width="stretch", key=f"reco_demo_{rk}",
+                  help="Disponible avec un vrai rapport.")
+        return
+    client = mod.client_from_env(_secret)
+    if client is None:
+        st.button(label, icon=":material/bolt:", disabled=True, width="stretch", key=f"reco_na_{rk}",
+                  help=f"L'accès à {mod.LABEL} n'est pas disponible dans l'interface.")
+        return
+    with st.container(key=f"reco_cta_{rk}"), st.popover(label, icon=":material/bolt:", type="primary", width="stretch"):
+        st.markdown(f"**{esc(reco.get('titre') or 'Recommandation')}**")
+        st.caption(f"Claude traduit ce point en modifications de votre compte {mod.LABEL}. Chacune est d'abord essayée à blanc : "
+                   "si l'une est refusée, rien n'est modifié. Les hausses de budget restent plafonnées, et chaque modification "
+                   "peut être annulée depuis l'historique.")
+        if st.button("Confirmer et appliquer", type="primary", icon=":material/check:", width="stretch", key=f"reco_go_{rk}"):
+            by, api, cur = viewer(), _anthropic_key(), (pub_state(key)[0] or {}).get("devise", "EUR")
+
+            def job(j):
+                j.set_progress(0, "Connexion au compte")
+                res = bg_write(lambda db: (P.init(db), R.run(db, key, client, reco, api, by, progress=j.set_progress, log=j.log,
+                                                             devise=cur))[1])
+                if res.get("statut") == "erreur":
+                    raise RuntimeError(res.get("erreur") or "échec")
+                return res
+            start_job(jk, f"{mod.LABEL} : {short(reco.get('titre') or 'recommandation', 60)}", job, page=PUB_PAGES[key],
+                      refresh=(load_pub,))
+            st.rerun()
+
+
+def reco_grid(key: str | None, cards: list[tuple[str, dict]], demo: bool, ncols: int = 2, title: str = "", hint: str = "") -> None:
+    """Cartes de recommandations, chacune avec son bouton d'application (sans plateforme : cartes simples)."""
+    if not cards:
+        return
+    if key is None:
+        st.markdown(fl_cards([h for h, _ in cards], title=title, hint=hint), unsafe_allow_html=True)
+        return
+    if title or hint:
+        st.markdown((f'<div class="fl-ckhead">{esc(title)} <span>{len(cards)}</span></div>' if title else "")
+                    + (f'<div class="fl-ckhint">{esc(hint)}</div>' if hint else ""), unsafe_allow_html=True)
+    for i in range(0, len(cards), ncols):
+        cols = st.columns(ncols, gap="small")
+        for c, (card, reco) in zip(cols, cards[i:i + ncols]):
+            with c.container(border=True):
+                st.markdown(card.replace('class="fl-check', 'class="fl-check plain', 1), unsafe_allow_html=True)
+                reco_cta(key, reco, demo)
+
+
+def pub_synthesis(syn: dict | None, err: str | None, key: str | None = None):
     if err:
-        st.caption(f"⚠️ {err}")
+        fl_issue("La synthèse de Claude n'a pas pu être rédigée", "Les chiffres et les actions ci-dessous restent à jour.",
+                 details=err, level="warn")
     if not syn:
         return
     section("Synthèse", "Rédigée par Claude à partir des chiffres du compte.", icon="summarize")
     st.markdown(f'<div class="fl-focus">{esc(syn.get("resume", ""))}</div>', unsafe_allow_html=True)
     pts = as_items(syn.get("points"), "detail")
     if pts:
-        st.markdown(fl_cards([fl_card(p.get("titre", ""), p.get("detail", ""),
-                                      tags=[(f"Priorité {p['priorite']}", PRIO_COLOR.get(p["priorite"]))] if p.get("priorite") else [])
-                              for p in sorted(pts, key=lambda p: PRIO_ORDER.get(p.get("priorite"), 9))]), unsafe_allow_html=True)
+        reco_grid(key, [(fl_card(p.get("titre", ""), p.get("detail", ""),
+                                 tags=[(f"Priorité {p['priorite']}", PRIO_COLOR.get(p["priorite"]))] if p.get("priorite") else []),
+                         {"titre": p.get("titre", ""), "detail": p.get("detail", "")})
+                        for p in sorted(pts, key=lambda p: PRIO_ORDER.get(p.get("priorite"), 9))], demo=False, ncols=3)
 
 
 PRIO_COLOR = {"haute": "#C62F30", "moyenne": "#B87700", "basse": None}
@@ -5804,6 +5969,10 @@ def pub_check_card(c: dict) -> str:
             f'<p>{esc(pub_check_detail(c.get("detail", "")))}</p>' + (f'<div class="cat">{esc(cat)}</div>' if cat else "") + "</div>")
 
 
+def pub_check_reco(c: dict) -> dict:
+    return {"id": c.get("id", ""), "titre": c.get("titre", ""), "detail": pub_check_detail(c.get("detail", ""))}
+
+
 def pub_check_detail(d: str) -> str:
     """Retire le préfixe « Information manquante : » et la mention « Le contrôle n'est pas noté. », déjà portés par le groupe."""
     d = re.sub(r"^\s*information manquante\s*:\s*", "", d or "", flags=re.I).replace(" Le contrôle n'est pas noté.", "")
@@ -5817,7 +5986,7 @@ def pub_check_group(title: str, items: list, hint: str = "") -> str:
     return f'{head}<div class="fl-ckgrid">{"".join(pub_check_card(c) for c in items)}</div>'
 
 
-def pub_checks(a: dict, source: str):
+def pub_checks(a: dict, source: str, key: str | None = None, demo: bool = True):
     """Contrôles notés par le moteur claude-ads (à corriger, information manquante, conformes) et contrôles complémentaires."""
     allc = a.get("controles", [])
     scored = [c for c in allc if not c.get("hors_score")]
@@ -5832,7 +6001,8 @@ def pub_checks(a: dict, source: str):
         unk = [c for c in scored if c.get("statut") == "unknown"]
         ok = [c for c in scored if c.get("statut") in ("pass", "not_applicable")]
         if bad:
-            st.markdown(pub_check_group("À corriger", bad), unsafe_allow_html=True)
+            reco_grid(key, [(pub_check_card(c), pub_check_reco(c)) for c in sorted(bad, key=lambda c: PUB_GRAV_ORDER.get(c.get("gravite"), 9))],
+                      demo, title="À corriger")
         if unk:
             st.markdown(pub_check_group("Information manquante", unk,
                                         "Déclarez ces points dans Historique et réglages, ou donnez l'accès qui manque."),
@@ -5846,9 +6016,15 @@ def pub_checks(a: dict, source: str):
     if extra:
         st.markdown("**Contrôles complémentaires** <span style='color:var(--muted);font-size:.8rem'>(hors score)</span>",
                     unsafe_allow_html=True)
-        st.markdown(pub_check_group("", extra), unsafe_allow_html=True)
-    for w in a.get("avertissements") or []:
-        st.caption(f"⚠️ Lecture partielle : {w}")
+        reco_grid(key, [(pub_check_card(c), pub_check_reco(c)) for c in sorted(extra, key=lambda c: PUB_GRAV_ORDER.get(c.get("gravite"), 9))],
+                  demo, ncols=3)
+    warns = a.get("avertissements") or []
+    if warns:
+        labels = getattr(_pubs().platform(a.get("plateforme") or ("google" if "customer_id" in a else "meta")), "EXTRA_LABELS", {})
+        names = [labels.get(w.split(" : ", 1)[0], w.split(" : ", 1)[0]) for w in warns]
+        fl_issue(f"{len(warns)} donnée{'s' if len(warns) > 1 else ''} non lue{'s' if len(warns) > 1 else ''} : " + ", ".join(dict.fromkeys(names)),
+                 "Le reste du rapport est complet ; les contrôles qui en dépendent sont marqués « information manquante ».",
+                 "Rien à faire de votre côté : la lecture sera retentée au prochain rapport.", warns, level="warn")
 
 
 def pub_in_progress(key: str, acts: list, cur: str):
@@ -5911,7 +6087,7 @@ def pub_platform_page(key: str):
         st.rerun()
     pending = pub_pending(key, a, acts, demo)
     pub_kpis(a, len(pending), mod.LABEL)
-    pub_synthesis(syn, err)
+    pub_synthesis(syn, err, key)
 
     section("Actions à valider", "Calculées par les règles de claude-ads : une action n'est proposée que si ses cinq garde-fous passent.",
             icon="task_alt")
@@ -5924,43 +6100,72 @@ def pub_platform_page(key: str):
             with c:
                 pub_action_card(key, p, cur, demo)
     pub_in_progress(key, acts, cur)
-    pub_checks(a, mod.LABEL)
+    pub_checks(a, mod.LABEL, key, demo)
     (pub_meta_detail if key == "meta" else pub_google_detail)(mod, a, syn, cur)
 
 
-def pub_metric_block(w7: dict, w28: dict, cur: str, extra: str = "") -> str:
-    return ("<div style='font-size:.8rem;line-height:1.6'>"
-            f"Dépense <b>{pub_money(w7['depense'], cur)}</b> <span style='color:var(--muted)'>/ {pub_money(w28['depense'], cur)}</span><br>"
-            f"Conversions <b>{brand.num(w7['conversions'] or 0, 0)}</b> <span style='color:var(--muted)'>/ "
-            f"{brand.num(w28['conversions'] or 0, 0)}</span> · coût <b>{pub_money(w7['cpa'], cur)}</b><br>"
-            f"Clic <b>{'—' if w7['ctr'] is None else brand.num(w7['ctr'], 2) + ' %'}</b>{extra}"
-            "<br><span style='color:var(--muted)'>7 jours / 28 jours</span></div>")
+def pub_metric_table(r: dict, cur: str, extra=()) -> str:
+    """Petit tableau 7 jours / 28 jours : dépense, conversions, coût par conversion, taux de clic (+ lignes propres à la plateforme)."""
+    w7, w28 = r["7j"], r["28j"]
+    pct = lambda v: "—" if v is None else f"{brand.num(v, 2)} %"
+    rows = [("Dépense", pub_money(w7["depense"], cur), pub_money(w28["depense"], cur)),
+            ("Conversions", brand.num(w7["conversions"] or 0, 0), brand.num(w28["conversions"] or 0, 0)),
+            ("Coût / conversion", pub_money(w7["cpa"], cur), pub_money(w28["cpa"], cur)),
+            ("Taux de clic", pct(w7["ctr"]), pct(w28["ctr"]))] + list(extra)
+    body = "".join(f"<tr><th>{esc(k)}</th><td>{esc(a)}</td><td>{esc(b)}</td></tr>" for k, a, b in rows)
+    return f'<table class="fl-mt"><thead><tr><th></th><th>7 jours</th><th>28 jours</th></tr></thead><tbody>{body}</tbody></table>'
 
 
-def pub_rows(mod, rows: list, cur: str, key: str, order: list, sub, extra=lambda r: ""):
-    filt = st.segmented_control("Afficher", ["Tout"] + [mod.DECISIONS[k][0] for k in order if k in mod.DECISIONS], default="Tout",
-                                key=f"pub_filter_{key}", label_visibility="collapsed")
+def pub_row_card(mod, r: dict, cur: str, sub: str, extra=()) -> str:
+    lbl, color = mod.DECISIONS.get(r["decision"], (r["decision"], "#6B7280"))
+    return (f'<div class="fl-ad"><div class="l"><div class="top"><span class="tag" style="--c:{color}">{esc(lbl)}</span></div>'
+            f'<div class="ttl">{esc(r.get("nom") or "")}</div>' + (f'<div class="sub">{esc(sub)}</div>' if sub else "")
+            + f'<p>{esc(r.get("pourquoi") or "")}</p></div><div class="r">{pub_metric_table(r, cur, extra)}</div></div>')
+
+
+def pub_rows(mod, rows: list, cur: str, key: str, order: list, sub, extra=lambda r: (), group=None):
+    """Lignes (pubs, campagnes, mots-clés) en cartes, regroupées par campagne si `group` est donné, avec filtres."""
+    labels = [mod.DECISIONS[k][0] for k in order if k in mod.DECISIONS]
+    camps = sorted({group(r) or "Sans campagne" for r in rows}) if group else []
+    if group and len(camps) > 1:
+        f1, f2 = st.columns([2.2, 1], vertical_alignment="bottom")
+        filt = f1.segmented_control("Décision", ["Tout"] + labels, default="Tout", key=f"pub_filter_{key}")
+        camp = f2.selectbox("Campagne", ["Toutes les campagnes"] + camps, key=f"pub_camp_{key}")
+    else:
+        filt = st.segmented_control("Décision", ["Tout"] + labels, default="Tout", key=f"pub_filter_{key}",
+                                    label_visibility="collapsed")
+        camp = "Toutes les campagnes"
     idx = {k: i for i, k in enumerate(order)}
-    shown = 0
-    for r in sorted(rows, key=lambda r: (idx.get(r["decision"], 9), -r["7j"]["depense"])):
-        if filt and filt != "Tout" and mod.DECISIONS.get(r["decision"], ("",))[0] != filt:
-            continue
-        shown += 1
-        with st.container(border=True):
-            c1, c2 = st.columns([3, 2], vertical_alignment="top")
-            c1.markdown(f"**{esc(r['nom'] or '')}** &nbsp; {pub_decision(mod, r['decision'])}  \n<span style='color:var(--muted);"
-                        f"font-size:.8rem'>{esc(sub(r))}</span>", unsafe_allow_html=True)
-            c1.caption(r["pourquoi"])
-            c2.markdown(pub_metric_block(r["7j"], r["28j"], cur, extra(r)), unsafe_allow_html=True)
-    if not shown:
+    keep = [r for r in rows if (not filt or filt == "Tout" or mod.DECISIONS.get(r["decision"], ("",))[0] == filt)
+            and (camp == "Toutes les campagnes" or (group(r) or "Sans campagne") == camp)]
+    if not keep:
         empty("Rien dans cette catégorie.")
+        return
+    srt = lambda rs: sorted(rs, key=lambda r: (idx.get(r["decision"], 9), -r["7j"]["depense"]))
+    if not group:
+        st.markdown("".join(pub_row_card(mod, r, cur, sub(r), extra(r)) for r in srt(keep)), unsafe_allow_html=True)
+        return
+    from collections import defaultdict
+
+    by = defaultdict(list)
+    for r in keep:
+        by[group(r) or "Sans campagne"].append(r)
+    for name, rs in sorted(by.items(), key=lambda kv: -sum(r["7j"]["depense"] or 0 for r in kv[1])):
+        dep = sum(r["7j"]["depense"] or 0 for r in rs)
+        conv = sum(r["7j"]["conversions"] or 0 for r in rs)
+        n_cut = sum(1 for r in rs if r["decision"] in ("couper", "renouveler"))
+        st.markdown(f'<div class="fl-adgroup"><div><b>{esc(name)}</b><span>{len(rs)} {"élément" if len(rs) == 1 else "éléments"}'
+                    f'{f" · {n_cut} à traiter" if n_cut else ""}</span></div>'
+                    f'<span class="k">7 jours : {esc(pub_money(dep, cur))} · {brand.num(conv, 0)} conversion{"s" if conv != 1 else ""}</span></div>'
+                    + "".join(pub_row_card(mod, r, cur, sub(r), extra(r)) for r in srt(rs)), unsafe_allow_html=True)
 
 
 def pub_meta_detail(mod, a: dict, syn: dict | None, cur: str):
     section("Toutes les pubs", "Décision par pub, 7 jours comparés à 28 jours.", icon="table_rows")
+    freq = lambda w: "—" if w.get("frequence") is None else brand.num(w["frequence"], 1)
     pub_rows(mod, a["lignes"], cur, "meta", ["couper", "renouveler", "pousser", "surveiller", "garder", "attendre"],
-             lambda r: f"{r.get('campagne') or ''} › {r.get('ensemble') or ''}" + (" · en pause" if r["statut"] != "ACTIVE" else ""),
-             lambda r: f" · fréquence <b>{'—' if r['7j']['frequence'] is None else brand.num(r['7j']['frequence'], 1)}</b>")
+             lambda r: f"Ensemble : {r.get('ensemble') or '—'}" + (" · en pause" if r["statut"] != "ACTIVE" else ""),
+             lambda r: [("Fréquence", freq(r["7j"]), freq(r["28j"]))], group=lambda r: r.get("campagne"))
     section("Nouvelle série à tester", "Proposée par Claude à partir de ce qui marche et de ce qui s'use.", icon="auto_awesome")
     serie = as_items((syn or {}).get("serie"), "angle")
     if not serie:
@@ -5977,6 +6182,7 @@ def pub_meta_detail(mod, a: dict, syn: dict | None, cur: str):
                 st.caption(f"Pourquoi : {s.get('pourquoi', '')}")
 
 
+GADS_MATCH = {"EXACT": "exacte", "PHRASE": "expression", "BROAD": "large"}
 GADS_LABELS = {"SEARCH": "Search", "PERFORMANCE_MAX": "Performance Max", "DISPLAY": "Display", "VIDEO": "Vidéo", "DEMAND_GEN": "Demand Gen",
                "SHOPPING": "Shopping", "MAXIMIZE_CONVERSIONS": "Maximiser les conversions", "TARGET_CPA": "CPA cible",
                "MAXIMIZE_CONVERSION_VALUE": "Maximiser la valeur", "TARGET_ROAS": "ROAS cible", "TARGET_SPEND": "Maximiser les clics",
@@ -5991,19 +6197,21 @@ def pub_google_detail(mod, a: dict, syn: dict | None, cur: str):
             icon="table_rows")
 
     def is_line(r):
-        w = r["7j"]
+        w, w28 = r["7j"], r["28j"]
         if w.get("perte_budget") is None:
-            return ""
-        return (f"<br>Impressions perdues : budget <b>{brand.num((w['perte_budget'] or 0) * 100, 0)} %</b> · classement "
-                f"<b>{brand.num((w['perte_rang'] or 0) * 100, 0)} %</b>")
+            return []
+        p_ = lambda v: "—" if v is None else f"{brand.num((v or 0) * 100, 0)} %"
+        return [("Perdu (budget)", p_(w.get("perte_budget")), p_(w28.get("perte_budget"))),
+                ("Perdu (classement)", p_(w.get("perte_rang")), p_(w28.get("perte_rang")))]
     pub_rows(mod, camps, cur, "google_camp", order,
              lambda r: " · ".join(filter(None, [GADS_LABELS.get(r.get("canal"), r.get("canal")), GADS_LABELS.get(r.get("enchere"), r.get("enchere")),
                                                 f"budget {pub_money(r['budget'], cur)} / jour" if r.get("budget") else "",
                                                 "en pause" if r["statut"] != "ENABLED" else ""])), is_line)
     section("Mots-clés", "Décision par mot-clé : coût par conversion sur 28 jours confirmé sur 7 jours.", icon="key")
     pub_rows(mod, kws, cur, "google_kw", order,
-             lambda r: f"{r.get('campagne') or ''} › {r.get('groupe') or ''} · {(r.get('correspondance') or '').lower()}"
-                       + (f" · qualité {brand.num(r['qs'], 0)}/10" if r.get("qs") else "") + (" · en pause" if r["statut"] != "ENABLED" else ""))
+             lambda r: f"Groupe : {r.get('groupe') or '—'} · correspondance {GADS_MATCH.get(r.get('correspondance'), (r.get('correspondance') or '').lower())}"
+                       + (f" · qualité {brand.num(r['qs'], 0)}/10" if r.get("qs") else "") + (" · en pause" if r["statut"] != "ENABLED" else ""),
+             group=lambda r: r.get("campagne"))
     tm = a.get("termes") or {}
     section("Termes de recherche sans conversion", f"28 jours : {pub_money(tm.get('sans_conversion'), cur)} sur "
             f"{pub_money(tm.get('depense'), cur)} dépensés sans conversion. Les mots qui gaspillent sur plusieurs requêtes sont "
@@ -6164,12 +6372,15 @@ def pub_full_audit(key: str, a: dict):
             if not sel:
                 empty("Rien dans cette catégorie.")
             if sel:
-                st.markdown(fl_cards([fl_card(r.get("titre", ""), r.get("constat", ""), ident=r.get("id", ""),
-                                              tags=[(f"Gravité {_peng().GRAVITE.get(r.get('gravite'), r.get('gravite') or '')}",
-                                                     PUB_GRAV_COLOR.get(r.get("gravite")) if r.get("gravite") in ("critical", "high") else None)]
-                                              if r.get("gravite") else [],
-                                              todo=r.get("action") or "", foot=r.get("categorie", "")) for r in sel]),
-                            unsafe_allow_html=True)
+                reco_grid(key if k == "a_corriger" else None,
+                          [(fl_card(r.get("titre", ""), r.get("constat", ""), ident=r.get("id", ""),
+                                    tags=[(f"Gravité {_peng().GRAVITE.get(r.get('gravite'), r.get('gravite') or '')}",
+                                           PUB_GRAV_COLOR.get(r.get("gravite")) if r.get("gravite") in ("critical", "high") else None)]
+                                    if r.get("gravite") else [],
+                                    todo=r.get("action") or "", foot=r.get("categorie", "")),
+                            {"id": r.get("id", ""), "titre": r.get("titre", ""),
+                             "detail": " ".join(x for x in (r.get("constat"), r.get("action")) if x)}) for r in sel],
+                          demo=False, ncols=3)
 
 
 def page_pub_home():
@@ -6620,7 +6831,7 @@ def atl_render(w: dict) -> None:
     r = w.get("resultat") or {}
     tool = w["outil"]
     if w.get("erreur"):
-        st.error(short(w["erreur"], 300), icon=":material/error:")
+        fl_issue("Ce travail n'a pas abouti", "Aucun résultat n'a été enregistré.", "Relancez l'outil.", w["erreur"])
         return
     if r.get("resume"):
         st.markdown(f'<div class="fl-focus">{esc(r["resume"])}</div>', unsafe_allow_html=True)
@@ -6682,7 +6893,7 @@ def atl_render(w: dict) -> None:
                 if v.get("verifications"):
                     st.caption("À vérifier : " + " · ".join(v["verifications"]))
                 if v.get("erreur"):
-                    st.caption(f"⚠️ {v['erreur']}")
+                    fl_issue("Cette image n'a pas pu être générée", details=v["erreur"], level="warn")
         return
     if tool == "test_ab" and r.get("calcul"):
         c = r["calcul"]
